@@ -62,9 +62,9 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events`, `config`,
-`actions` and `leases` containers, account keys disabled) and a web app on the Free
-(F1) App Service plan.
+It includes a serverless Cosmos DB account (`myag` database, `events`, `archive`,
+`config`, `actions` and `leases` containers, account keys disabled) and a web app on
+the Free (F1) App Service plan.
 
 It also creates a Microsoft Foundry resource (`foundry-myag`, project `proj-myag`,
 keys disabled) and gives the person in `connectUserObjectId` the **Foundry User**
@@ -276,8 +276,11 @@ agent buttons also need the [agent deployed](#deploy-it).
 
 | On | Actions |
 | --- | --- |
-| Email | Mark read or unread, flag (Gmail star), add or remove categories, move to a folder, delete |
+| Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete |
 | Calendar | Create, edit and delete events |
+
+An opened email has the same read, flag and category icons as the toolbar, described
+below, and a **×** on each category to remove it.
 
 To change several items at once, tick their checkboxes in the list, or the one beside
 the shown count to select all of those shown (the count of ticked items appears there
@@ -294,8 +297,8 @@ approved automatically, made in the mailbox itself and saved to Cosmos DB at onc
 Nothing sends mail or invitations:
 
 - You cannot send or reply to mail. **Delete** moves an email to Deleted Items or
-  Trash, where you can recover it, and removes it from this app. Nothing is erased for
-  good.
+  Trash, where you can recover it, and removes it from the lists. Nothing is erased for
+  good: the saved record of a deleted email or event moves to the `archive` container.
 - Events with attendees cannot be edited or deleted here, because that would notify
   them.
 - Editing or deleting a repeating event changes only that occurrence.
@@ -603,6 +606,10 @@ Every email and calendar event is one item. See [the schema](spec/README.md).
 
 A pull creates new items, rewrites changed ones and leaves the rest untouched.
 A pull never deletes items, so an event removed in your calendar app stays in Cosmos DB.
+Deleting in the web app is a soft delete: the item moves from `events` to `archive`
+(same partition key), with `itemId` (its old `id`) and `deletedAt` added. Each
+deletion keeps its own record, and nothing removes them. On the Approvals tab, open a
+delete action to see its archived record.
 A failed pull can leave some items saved; the next pull completes them.
 
 The `config` container holds one item per mailbox (`id` is its name, partition key

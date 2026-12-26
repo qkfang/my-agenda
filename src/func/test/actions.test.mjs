@@ -33,12 +33,13 @@ function memoryStore() {
     calendars: [{ id: "c1", name: "Home", events: [{ id: "e1", start: "2026-12-27T01:00:00Z" }] }],
   }, mailbox);
   const saved = new Map(items.map((item) => [item.id, item]));
+  const archived = [];
   return {
-    saved, email: items[0], event: items[1],
+    saved, archived, email: items[0], event: items[1],
     read: async (id, type) => (saved.get(id)?.type === type ? saved.get(id) : undefined),
     create: async (item) => !saved.has(item.id) && Boolean(saved.set(item.id, item)),
     replace: async (item) => { saved.set(item.id, item); },
-    remove: async (id) => { saved.delete(id); },
+    archive: async (item, deletedAt) => { archived.push({ ...item, deletedAt }); saved.delete(item.id); },
   };
 }
 
@@ -131,10 +132,25 @@ test("deleting an email only moves it to the bin, in Outlook and Gmail", async (
   assert.deepEqual(outlook.requests.map(({ method, body }) => [method, body]),
     [["POST", { destinationId: "deleteditems" }]]);
   assert.ok(!store.saved.has(store.email.id));
+  assert.deepEqual(store.archived, [{ ...store.email, deletedAt: "2026-12-26T05:00:00.000Z" }]);
 
   const gmail = server(["POST", /messages\/m1\/trash$/, {}]);
   await googleWriter("token", gmail.options).deleteMessage("m1");
   assert.equal(gmail.requests.length, 1);
+});
+
+test("deletes nothing without an archive, and keeps the item when the mailbox refuses", async () => {
+  const store = memoryStore();
+  const body = { type: "email", action: "delete", id: store.email.id };
+  const { requests, options } = server(["POST", /messages\/m1\/move$/, {}, 403]);
+  const writer = graphWriter("token", options);
+
+  await assert.rejects(run({ ...store, archive: undefined }, writer, body), (error) => error.status === 500);
+  assert.equal(requests.length, 0);
+
+  await assert.rejects(run(store, writer, body), (error) => error.status === 409);
+  assert.ok(store.saved.has(store.email.id));
+  assert.equal(store.archived.length, 0);
 });
 
 test("uses Gmail labels for categories and folders, without sending updates", async () => {

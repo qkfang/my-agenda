@@ -420,22 +420,36 @@ async function load(offset = 0) {
   }
 }
 
-/** Runs one change, keeping the controls disabled so it is not sent twice. */
+/**
+ * Runs one change, or several in turn, keeping the controls disabled so none is sent twice.
+ */
 async function act(body, done) {
   const request = detailRequest;
   const message = detail.querySelector(".message");
   const controls = [...detail.querySelectorAll("button, input, select")].filter((node) => !node.disabled);
   controls.forEach((node) => { node.disabled = true; });
   message.textContent = "Saving…";
+  let applied;
   try {
-    const result = await api("/api/actions", body);
+    let queued = false;
+    for (const each of [body].flat()) {
+      const result = await api("/api/actions", each);
+      if (result.item || result.deleted) applied = result;
+      else queued = true;
+    }
     await load();
     // Another record may have been opened meanwhile.
     if (request !== detailRequest) return;
     // Without a result, the change is still in the queue.
-    if (result.item || result.deleted) done(result);
-    else message.textContent = "Queued; it will be applied shortly.";
+    if (queued) message.textContent = "Queued; it will be applied shortly.";
+    else done(applied);
   } catch (error) {
+    // Show what did change before the failure.
+    if (applied?.item) {
+      await load();
+      if (request === detailRequest) show(applied.item, error.message);
+      return;
+    }
     message.textContent = error.message;
     controls.forEach((node) => { node.disabled = false; });
   }
@@ -443,40 +457,28 @@ async function act(body, done) {
 
 const saved = ({ item }) => show(item, "Saved.");
 
+/** A copy of one of the toolbar's icon menus, for the open record. */
+function recordMenu(name, choose) {
+  const trigger = bulk.querySelector(`[popovertarget="menu-${name}"]`).cloneNode(true);
+  const menu = bulk.querySelector(`#menu-${name}`).cloneNode(true);
+  menu.id = `record-menu-${name}`;
+  trigger.setAttribute("popovertarget", menu.id);
+  trigger.removeAttribute("data-only");
+  trigger.disabled = false;
+  for (const option of menu.querySelectorAll("button")) {
+    option.disabled = false;
+    option.addEventListener("click", () => {
+      menu.hidePopover();
+      choose(option.dataset.value);
+    });
+  }
+  return [trigger, menu];
+}
+
 function emailActions(record) {
   const { id, data } = record;
   const change = (action, fields) => act({ type: "email", action, id, ...fields }, saved);
   const panel = element("section", undefined, "actions");
-
-  const toggles = element("div", undefined, "row");
-  toggles.append(
-    button(data.isRead ? "Mark unread" : "Mark read", () => change("read", { value: !data.isRead })),
-    button(data.isFlagged ? "Remove flag" : "Flag", () => change("flag", { value: !data.isFlagged })),
-    button("Delete", async () => {
-      if (!await ask(`Delete "${data.subject || "(no subject)"}"? It moves to Deleted Items or Trash.`)) return;
-      act({ type: "email", action: "delete", id }, () => {
-        detail.hidden = true;
-      });
-    }, "danger"),
-  );
-
-  const categories = element("div", undefined, "row");
-  for (const name of data.categories ?? []) {
-    const chip = button(`${name} ×`, () => change("removeCategory", { category: name }), "tag category");
-    chip.title = `Remove category ${name}`;
-    categories.append(chip);
-  }
-  const add = element("form", undefined, "row");
-  const input = element("input");
-  input.placeholder = "Category";
-  input.setAttribute("aria-label", "Category to add");
-  input.maxLength = 100;
-  input.required = true;
-  add.append(input, element("button", "Add category"));
-  add.addEventListener("submit", (event) => {
-    event.preventDefault();
-    change("addCategory", { category: input.value });
-  });
 
   const move = element("form", undefined, "row");
   const folder = element("select");
@@ -492,7 +494,34 @@ function emailActions(record) {
     folder.replaceChildren(new Option("Move to…", ""), ...folders.map((item) => new Option(item.name, item.id)));
   }).catch((error) => folder.replaceChildren(new Option(`No folders: ${error.message}`, "")));
 
-  panel.append(toggles, categories, add, move);
+  const flag = recordMenu("flag", (value) => change("flag", { value: value === "true" }));
+  if (data.isFlagged) flag[0].classList.add("flag");
+
+  const toolbar = element("div", undefined, "row");
+  toolbar.append(
+    ...recordMenu("read", (value) => change("read", { value: value === "true" })),
+    ...flag,
+    ...recordMenu("category", (value) => {
+      const changes = categoryChanges(data, value).map((each) => ({ type: "email", id, ...each }));
+      if (changes.length) act(changes, saved);
+    }),
+    move,
+    button("Delete", async () => {
+      if (!await ask(`Delete "${data.subject || "(no subject)"}"? It moves to Deleted Items or Trash.`)) return;
+      act({ type: "email", action: "delete", id }, () => {
+        detail.hidden = true;
+      });
+    }, "danger"),
+  );
+
+  const categories = element("div", undefined, "row");
+  for (const name of data.categories ?? []) {
+    const chip = button(`${name} ×`, () => change("removeCategory", { category: name }), "tag category");
+    chip.title = `Remove category ${name}`;
+    categories.append(chip);
+  }
+
+  panel.append(toolbar, categories);
   return panel;
 }
 
@@ -988,16 +1017,17 @@ async function openAction(entry) {
 
   const kind = action.type === "email" ? "email" : "event";
   const id = entry.itemId ?? action.id;
-  if (action.action === "delete" && status === "done") {
-    record.append(element("p", `The ${kind} was deleted.`, "about"));
-  } else if (!id) {
+  if (!id) {
     record.append(element("p", "There is no saved event yet.", "about"));
   } else {
     record.append(element("p", "Loading…"));
     try {
       const item = await api(`/api/items/${action.type}/${id}`);
       if (request !== actionRequest) return;
-      record.replaceChildren(element("h3", item.data.subject || "(no subject)"), ...recordDetails(item));
+      const archived = item.deletedAt
+        ? [element("p", `Deleted ${when(item.deletedAt)}. This is the copy kept in the archive.`, "about")]
+        : [];
+      record.replaceChildren(element("h3", item.data.subject || "(no subject)"), ...archived, ...recordDetails(item));
     } catch (error) {
       if (request !== actionRequest) return;
       record.replaceChildren(element("p", `Could not load the ${kind}: ${error.message}`));
