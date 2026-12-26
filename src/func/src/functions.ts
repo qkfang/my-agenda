@@ -7,8 +7,8 @@ import { IntegrationError } from "./errors.js";
 import { listMailboxes, recordPull } from "./mailboxes.js";
 import type { PullOutcome } from "./mailboxes.js";
 import { openMailbox, pullAccount } from "./pull.js";
-import { decide, enqueue, parseDecision, parseRequester, runAction, runWaiting } from "./queue.js";
-import type { Worker } from "./queue.js";
+import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
+import type { QueuedAction, Worker } from "./queue.js";
 import { actionStore, itemStore, snapshotFile, statusStore } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -76,14 +76,16 @@ function worker(context: InvocationContext): Worker {
   return { queue, store: items, open, report: (error) => report(error, context) };
 }
 
-/** Runs an approved change straight away, so the web app can show the result. */
-async function carryOut(id: string, context: InvocationContext): Promise<HttpResponseInit> {
-  const dependencies = worker(context);
-  const outcome = await runAction(id, dependencies);
-  if (!outcome) return { status: 202, jsonBody: { action: await dependencies.queue.read(id) } };
-  const { failure, ...body } = outcome;
-  if (failure) return { status: failure.status, jsonBody: { ...body, error: failure.message } };
-  return { jsonBody: body };
+/** The result of an approved change for the web app, waiting briefly if a worker is still on it. */
+async function outcome(id: string): Promise<HttpResponseInit> {
+  const { queue, items } = stores();
+  const action = await waitForAction(id, queue);
+  if (action?.status === "failed") {
+    return { status: action.errorStatus ?? 500, jsonBody: { action, error: action.error } };
+  }
+  if (action?.status !== "done") return { status: 202, jsonBody: { action } };
+  if (action.action.action === "delete") return { jsonBody: { action, deleted: true } };
+  return { jsonBody: { action, item: await items.read(action.itemId!, action.action.type) } };
 }
 
 const requestBody = (request: HttpRequest) => request.json().catch(() => undefined);
@@ -143,7 +145,9 @@ app.http("mailActions", {
   handler: http(async (request, context) => {
     const action = parseAction(await requestBody(request));
     const { id } = await enqueue(action, { source: "web" }, stores());
-    return carryOut(id, context);
+    // Immediate: run now, not when the change feed reports it.
+    await runAction(id, worker(context));
+    return outcome(id);
   }),
 });
 
@@ -165,14 +169,31 @@ app.http("mailDecisions", {
   route: "decisions",
   methods: ["POST"],
   authLevel: "function",
-  handler: http(async (request, context) => {
+  handler: http(async (request) => {
     const { id, approve } = parseDecision(await requestBody(request));
     const action = await decide(id, approve, stores().queue);
-    return approve ? carryOut(id, context) : { jsonBody: { action } };
+    return approve ? outcome(id) : { jsonBody: { action } };
   }),
 });
 
-app.timer("mailActionWorker", {
+// The worker: Cosmos DB's change feed calls it when queued actions are added or changed.
+app.cosmosDB("mailActionFeed", {
+  connection: "COSMOS_CONNECTION",
+  databaseName: "%COSMOS_DATABASE%",
+  containerName: "%COSMOS_ACTIONS_CONTAINER%",
+  leaseContainerName: "leases",
+  feedPollDelay: 1000,
+  handler: async (documents: unknown[], context: InvocationContext) => {
+    try {
+      await runFromFeed(documents as QueuedAction[], worker(context));
+    } catch (error) {
+      // The feed moves on; the timer below picks up anything still approved.
+      report(error, context);
+    }
+  },
+});
+
+app.timer("mailActionSweep", {
   schedule: "0 */5 * * * *",
   handler: async (_timer, context) => {
     if (actionStore() && itemStore()) await runWaiting(worker(context));

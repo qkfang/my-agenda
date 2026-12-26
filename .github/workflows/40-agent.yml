@@ -1,0 +1,51 @@
+name: 40-agent
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/email-agent/**
+      - azure.yaml
+      - deploy/publish-agent.ps1
+      - infra/register-email-agent.ps1
+      - .github/workflows/40-agent.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: 40-agent
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: dev
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install azd
+        uses: Azure/setup-azd@v2
+
+      - name: Install azd Foundry extensions
+        run: azd extension install azure.ai.agents azure.ai.connections
+
+      - name: Azure CLI Login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Log in with azd
+        env:
+          AZURE_CREDENTIALS: ${{ secrets.AZURE_CREDENTIALS }}
+        run: |
+          azd auth login \
+            --client-id "$(jq -r .clientId <<< "$AZURE_CREDENTIALS")" \
+            --client-secret "$(jq -r .clientSecret <<< "$AZURE_CREDENTIALS")" \
+            --tenant-id "$(jq -r .tenantId <<< "$AZURE_CREDENTIALS")"
+
+      - name: Deploy hosted agent
+        shell: pwsh
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          GITHUB_COPILOT_MODEL: ${{ vars.COPILOT_MODEL }}
+        run: ./deploy/publish-agent.ps1

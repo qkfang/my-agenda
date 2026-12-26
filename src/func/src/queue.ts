@@ -6,6 +6,8 @@ import type { ItemStore } from "./items.js";
 
 // Longer than the function timeout, so a change still "running" by now was interrupted.
 const STALE_AFTER = 15 * 60_000;
+// How long the request that added an immediate change has to start it, before the timer does.
+const IMMEDIATE_GRACE = 60_000;
 
 export type Status = "pending" | "approved" | "running" | "done" | "failed" | "rejected";
 
@@ -16,6 +18,8 @@ export type Requester = { source: "web" } | { source: "agent"; requestedBy: stri
 export type QueuedAction = Requester & {
   id: string;
   status: Status;
+  /** Run by the request that added it, so the change feed trigger skips it. */
+  immediate: boolean;
   action: Action;
   /** What the change applies to, as it was when requested, for the reviewer. */
   target: {
@@ -30,8 +34,11 @@ export type QueuedAction = Requester & {
   };
   createdAt: string;
   updatedAt: string;
-  /** Why the change could not be made. */
+  /** The saved item the change created or updated. */
+  itemId?: string;
+  /** Why the change could not be made, and the HTTP status that describes it. */
   error?: string;
+  errorStatus?: number;
   /** Set by Cosmos DB. */
   _etag?: string;
 };
@@ -85,6 +92,7 @@ export async function enqueue(
     ...requester,
     id: randomUUID(),
     status: requester.source === "web" ? "approved" : "pending",
+    immediate: requester.source === "web",
     action,
     target: await describe(action, stores.items),
     createdAt,
@@ -114,20 +122,38 @@ export interface Worker extends Dependencies {
  */
 export async function runAction(id: string, { queue, report, ...dependencies }: Worker) {
   const { now = new Date() } = dependencies;
-  const finish = (action: QueuedAction, status: Status, error?: string) =>
-    queue.replace({ ...action, status, ...(error && { error }), updatedAt: now.toISOString() });
+  const save = (action: QueuedAction, changes: { status: Status; itemId?: string; error?: string; errorStatus?: number }) =>
+    queue.replace({ ...action, ...changes, updatedAt: now.toISOString() });
   const waiting = await queue.read(id);
-  const claimed = waiting?.status === "approved" ? await finish(waiting, "running") : undefined;
+  const claimed = waiting?.status === "approved" ? await save(waiting, { status: "running" }) : undefined;
   if (!claimed) return undefined;
 
   let result;
   try {
     result = await applyAction(claimed.action, dependencies);
   } catch (error) {
-    const failure = report(error);
-    return { action: await finish(claimed, "failed", failure.message), failure };
+    const { message, status } = report(error);
+    return save(claimed, { status: "failed", error: message, errorStatus: status });
   }
-  return { action: await finish(claimed, "done"), ...result };
+  return save(claimed, { status: "done", ...("item" in result && { itemId: result.item.id }) });
+}
+
+/** Runs the approved changes the change feed reports. Immediate ones are left to the request that added them. */
+export async function runFromFeed(actions: Pick<QueuedAction, "id" | "status" | "immediate">[], worker: Worker) {
+  for (const { id, status, immediate } of actions) {
+    if (status === "approved" && !immediate) await runAction(id, worker);
+  }
+}
+
+/** Waits for the worker to finish a change. After the timeout, returns it as it is. */
+export async function waitForAction(id: string, queue: ActionStore, { timeout = 30_000, interval = 500 } = {}) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    const action = await queue.read(id);
+    const unfinished = action?.status === "approved" || action?.status === "running";
+    if (!unfinished || Date.now() >= deadline) return action;
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
 }
 
 /** Runs the approved changes left waiting, and closes those whose worker stopped part way. */
@@ -140,5 +166,8 @@ export async function runWaiting(worker: Worker) {
       error: "The worker stopped before finishing. Check the mailbox before trying again.",
     });
   }
-  for (const { id } of await queue.list("approved")) await runAction(id, worker);
+  for (const { id, immediate, updatedAt } of await queue.list("approved")) {
+    if (immediate && now.getTime() - Date.parse(updatedAt) < IMMEDIATE_GRACE) continue;
+    await runAction(id, worker);
+  }
 }

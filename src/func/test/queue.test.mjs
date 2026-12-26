@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { parseAction } from "../dist/actions.js";
 import { IntegrationError } from "../dist/errors.js";
 import { toItems } from "../dist/items.js";
-import { decide, enqueue, parseRequester, runAction, runWaiting } from "../dist/queue.js";
+import { decide, enqueue, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "../dist/queue.js";
 
 const mailbox = { name: "home", provider: "outlook", address: "me@hotmail.com" };
 const now = new Date("2026-12-26T05:00:00Z");
@@ -49,7 +49,7 @@ test("web changes run at once, but an agent's wait for approval and rejected one
 
   const web = await request({ source: "web" });
   const done = await runAction(web.id, worker);
-  assert.deepEqual([done.action.status, done.item.data.isRead], ["done", true]);
+  assert.deepEqual([done.status, done.itemId], ["done", web.action.id]);
 
   const proposed = await request(agent);
   assert.deepEqual([proposed.status, proposed.requestedBy, proposed.target.subject], ["pending", "triage", "Bill"]);
@@ -77,8 +77,32 @@ test("an action is carried out once, even with two workers, and a failure is not
   const broken = setup({ fail: true });
   const queued = await broken.request({ source: "web" });
   const outcome = await runAction(queued.id, broken.worker);
-  assert.deepEqual([outcome.action.status, outcome.action.error], ["failed", "Outlook refused."]);
+  assert.deepEqual([outcome.status, outcome.error, outcome.errorStatus], ["failed", "Outlook refused.", 409]);
   assert.equal(await runAction(queued.id, broken.worker), undefined);
+});
+
+test("the change feed skips immediate changes and runs those approved after review", async () => {
+  const { changes, queue, worker, request } = setup();
+  const web = await request({ source: "web" });
+  const proposed = await request(agent);
+  assert.deepEqual([web.immediate, proposed.immediate], [true, false]);
+
+  await runFromFeed([web, proposed], worker);
+  assert.equal(changes.length, 0);
+
+  const approved = await decide(proposed.id, true, queue);
+  const short = { timeout: 20, interval: 5 };
+  // Without a worker, the request gives up and reports the change as still queued.
+  assert.equal((await waitForAction(approved.id, queue, short)).status, "approved");
+
+  const waiting = waitForAction(approved.id, queue, { timeout: 5000, interval: 5 });
+  await runFromFeed([web, approved], worker);
+  assert.equal((await waiting).status, "done");
+  assert.equal((await queue.read(web.id)).status, "approved");
+
+  // The feed also reports the worker's own updates, which must not run again.
+  await runFromFeed([await queue.read(approved.id)], worker);
+  assert.equal(changes.length, 1);
 });
 
 test("the timer runs what was left waiting and closes interrupted changes without repeating them", async () => {
@@ -87,10 +111,11 @@ test("the timer runs what was left waiting and closes interrupted changes withou
   await queue.replace({ ...interrupted, status: "running" });
   const waiting = await request({ source: "web" });
 
+  // An immediate change that was only just added is left to its request.
   await runWaiting(worker);
-  assert.deepEqual([saved.get(interrupted.id).status, saved.get(waiting.id).status], ["running", "done"]);
+  assert.deepEqual([saved.get(interrupted.id).status, saved.get(waiting.id).status], ["running", "approved"]);
 
   await runWaiting({ ...worker, now: new Date(now.getTime() + 16 * 60_000) });
-  assert.equal(saved.get(interrupted.id).status, "failed");
+  assert.deepEqual([saved.get(interrupted.id).status, saved.get(waiting.id).status], ["failed", "done"]);
   assert.equal(changes.length, 1);
 });

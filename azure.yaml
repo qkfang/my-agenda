@@ -44,7 +44,8 @@ services:
       - protocol: responses
         version: 2.0.0
     env:
-      COPILOT_GITHUB_TOKEN: ${{connections.github-copilot.credentials.token}}
+      # "$$" stops azd expanding this; Foundry resolves it when the agent starts.
+      COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
       GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=auto}
       COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
       PYTHONNOUSERSITE: "1"

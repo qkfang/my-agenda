@@ -106,6 +106,18 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
         }
       }
     }
+
+    // Where the worker's trigger keeps its place in the actions change feed.
+    // The app's identity cannot create containers, so it is created here.
+    resource leases 'containers' = {
+      name: 'leases'
+      properties: {
+        resource: {
+          id: 'leases'
+          partitionKey: { paths: ['/id'], kind: 'Hash' }
+        }
+      }
+    }
   }
 }
 
@@ -155,6 +167,8 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'COSMOS_CONFIG_CONTAINER', value: cosmos::database::config.name }
+        // The change feed trigger signs in with the Function App's identity.
+        { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
       ]
     }
@@ -220,7 +234,7 @@ resource webPlan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: 'plan-web-myag'
   location: location
   kind: 'linux'
-  sku: { tier: 'Free', name: 'F1' }
+  sku: { tier: 'Standard', name: 'S1' }
   properties: { reserved: true }
 }
 
@@ -235,6 +249,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
     siteConfig: {
       linuxFxVersion: 'NODE|24-lts'
       appCommandLine: 'node dist/server.js'
+      alwaysOn: true
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       appSettings: [

@@ -16,6 +16,7 @@ flowchart LR
   F --> B[(Private blobs<br/>snapshots)]
   F --> C[(Cosmos DB<br/>events, config, actions)]
   C -- read only --> W[Web app]
+  C -- change feed runs the worker --> F
   W -- changes, decisions and pulls --> F
   N[Other agents] -- proposed changes --> F
   Y[You, signed in with Entra ID] --> W
@@ -31,7 +32,7 @@ refreshes the sign-in by itself on every pull.
 | `src/email-agent` | A [Foundry hosted agent](#email-agent) that answers questions about the saved emails. `azure.yaml` deploys it |
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
 | `infra` | Bicep template, parameter file and registration scripts |
-| `deploy` | Scripts that create the Azure resources and publish both apps |
+| `deploy` | Scripts that create the Azure resources and publish the apps and the agent |
 | `.github/workflows` | [GitHub Actions](#deploy-with-github-actions) that run those scripts |
 | `script` | `run.ps1` runs the web app on your computer |
 
@@ -60,9 +61,9 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events`, `config` and
-`actions` containers, account keys disabled) and a web app on the Free (F1) App
-Service plan.
+It includes a serverless Cosmos DB account (`myag` database, `events`, `config`,
+`actions` and `leases` containers, account keys disabled) and a web app on the
+Standard (S1) App Service plan.
 
 It also creates a Microsoft Foundry resource (`foundry-myag`, project `proj-myag`,
 keys disabled) and gives the person in `connectUserObjectId` the **Foundry User**
@@ -117,6 +118,7 @@ linked guide describes.
 | `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
 | `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func`, including `accounts.json` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
+| `40-agent` | `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `infra/register-email-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
 the **Actions** tab.
@@ -132,24 +134,35 @@ This creates the `sp-github-01` service principal but assigns it no roles. Give 
 **Contributor** and **Role Based Access Control Administrator** on `rg-my-agenda`
 (**Access control (IAM) > Add role assignment** in the portal).
 
-The workflows run in the `dev` GitHub environment. Add the five values it prints as
-secrets of that environment (**Settings > Environments > dev**) or as repository
-secrets:
+`40-agent` also needs the **Foundry Project Manager** role on the Foundry project.
+Once `deploy.ps1` has created the project:
+
+```powershell
+$sp = az ad sp list --display-name sp-github-01 --query "[0].id" -o tsv
+$projectId = az resource show -g rg-my-agenda --namespace Microsoft.CognitiveServices `
+  --parent accounts/foundry-myag --resource-type projects -n proj-myag --query id -o tsv
+az role assignment create --assignee-object-id $sp --assignee-principal-type ServicePrincipal `
+  --role "Foundry Project Manager" --scope $projectId
+```
+
+The workflows run in the `dev` GitHub environment. Add the two values the script
+prints, and your [Copilot token](#email-agent), as secrets of that environment
+(**Settings > Environments > dev**) or as repository secrets:
 
 | Secret | Value |
 | --- | --- |
-| `clientId` | The service principal's application (client) ID |
-| `clientSecret` | Its client secret |
-| `tenantId` | Your Entra tenant ID |
-| `subscriptionId` | The subscription that holds `rg-my-agenda` |
+| `AZURE_CREDENTIALS` | JSON with the service principal's `clientId`, `clientSecret`, `tenantId` and `subscriptionId` |
 | `CONNECT_USER_OBJECT_ID` | Your own object ID. Without it, the pipeline would give web app access to itself instead of you |
+| `COPILOT_GITHUB_TOKEN` | The token the email agent signs in to GitHub Copilot with. Used by `40-agent` |
 
 The client secret expires after one year. Run the script again to replace it, then
-update `clientSecret`.
+update `AZURE_CREDENTIALS`. When the Copilot token expires, update
+`COPILOT_GITHUB_TOKEN` and run `40-agent`. To use a particular Copilot model, add an
+environment variable named `COPILOT_MODEL`; the default is `auto`.
 
 The workflows run independently. When one push changes more than the infrastructure,
-or on a first deployment, check that `10-infra` succeeded, then re-run `20-func` or
-`30-web` if it failed.
+or on a first deployment, check that `10-infra` succeeded, then re-run `20-func`,
+`30-web` or `40-agent` if it failed.
 
 ## Mailboxes
 
@@ -209,8 +222,8 @@ with. Only that account is allowed. The bar at the top switches between **Agenda
 filter by type, mailbox and upcoming dates, search, and open any record to see all
 its fields and JSON.
 
-The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
-it has a daily CPU limit.
+The S1 plan is billed for every hour it exists, even when nobody uses the app.
+Always On keeps the app loaded, so it does not sleep when idle.
 
 ### Control plane
 
@@ -275,10 +288,10 @@ No change goes straight to a mailbox. It is first saved as an item in the `actio
 container, and a worker in the Function App (`src/func/src/queue.ts`) carries out
 the approved ones.
 
-| From | Approval |
-| --- | --- |
-| Web app | Automatic; the worker runs it straight away |
-| Another agent | Waits on the **Approvals** tab until you approve or reject it |
+| From | Approval | Carried out by |
+| --- | --- | --- |
+| Web app | Automatic; saved with `immediate: true` | The API call that added it, at once |
+| Another agent | Waits on the **Approvals** tab until you approve or reject it | The change feed trigger |
 
 The Approvals tab also lists the 20 latest other actions with how they ended,
 including why one failed.
@@ -292,10 +305,18 @@ including why one failed.
 | `failed` | The change failed; `error` says why |
 | `rejected` | You rejected it; it never runs |
 
-An action is claimed before it runs, so two workers cannot both make it, and it is
-never retried. A timer runs every 5 minutes to pick up any approved action left
-waiting. It marks one still `running` after 15 minutes as failed, so check the
-mailbox before asking for that change again.
+The trigger (`mailActionFeed`) follows the Cosmos DB
+[change feed](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed) of the
+`actions` container; the `leases` container records how far it has read. It skips
+`immediate` actions. After you approve a proposal, the request waits up to 30 seconds
+for the trigger, then reports the change as queued. Expect a short delay, which is
+longer for the first one after the Function App has been idle.
+
+An action is claimed before it runs, so it cannot be made twice, and it is never
+retried. A timer (`mailActionSweep`) runs every 5 minutes to pick up any approved
+action left waiting, including an immediate one not started within a minute. It marks
+one still `running` after 15 minutes as failed, so check the mailbox before asking
+for that change again.
 
 ### Propose a change from an agent
 
@@ -323,7 +344,8 @@ That key can only propose. **Never give an agent the app's function key**, which
 also make and approve changes, or write access to Cosmos DB, which can mark its own
 actions approved.
 
-Deploy the new container before publishing: run `deploy.ps1`, then publish both apps.
+Deploy the new containers and settings before publishing: run `deploy.ps1`, then
+publish both apps.
 
 ## Function App
 
@@ -341,10 +363,11 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `mailScheduledPull` | Pull all mailboxes every hour |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
-| `POST /api/actions` | Queue one change as approved and carry it out; used by the web app |
+| `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
 | `POST /api/decisions` | Approve or reject a proposed change (`id`, `decision`) |
-| `mailActionWorker` | Every 5 minutes, carry out approved changes left waiting |
+| `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
+| `mailActionSweep` | Every 5 minutes, carry out any approved changes left waiting |
 
 Anyone with the function key can use these, including making and approving changes.
 The web app keeps a copy of the key in its settings. A key made for `mailProposals`
@@ -404,33 +427,23 @@ before `python main.py`.
 
 ### Deploy it
 
-Needs the [Azure Developer CLI](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
-1.37+ and a Foundry project, such as `proj-myag` from `deploy.ps1`. From the
-repository root:
+The [`40-agent` workflow](#deploy-with-github-actions) does this. To deploy from your
+computer instead, install the
+[Azure Developer CLI](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
+1.37+, then run from the repository root:
 
 ```powershell
-azd extension install azure.ai.agents
+azd extension install azure.ai.agents azure.ai.connections
 azd auth login
-azd env new my-agenda
-
-$subscription = az account show --query id -o tsv
-$project = "https://foundry-myag.services.ai.azure.com/api/projects/proj-myag"
-azd env set AZURE_SUBSCRIPTION_ID $subscription
-azd env set AZURE_LOCATION australiaeast
-azd env set AZURE_AI_PROJECT_ENDPOINT $project
-azd env set AZURE_AI_PROJECT_ID "/subscriptions/$subscription/resourceGroups/rg-my-agenda/providers/Microsoft.CognitiveServices/accounts/foundry-myag/projects/proj-myag"
-azd env set COSMOS_ENDPOINT https://cosmos-myag.documents.azure.com:443/
-azd env set COPILOT_GITHUB_TOKEN (Read-Host "GitHub token" -MaskInput)
-
-azd provision              # stores the token in a project connection
-azd deploy email-agent
-.\infra\register-email-agent.ps1 -ProjectEndpoint $project   # lets the agent read Cosmos DB
+$env:COPILOT_GITHUB_TOKEN = Read-Host "GitHub token" -MaskInput
+.\deploy\publish-agent.ps1
 azd ai agent invoke email-agent "What needs my attention this week?"
 ```
 
-`azd` keeps the token in `.azure/`, which Git ignores. To replace an expired token,
-set it again and run `azd provision`. To use a particular Copilot model, run
-`azd env set GITHUB_COPILOT_MODEL <model>` and deploy again; the default is `auto`.
+The script stores the token in a connection of the `proj-myag` Foundry project,
+deploys the agent and lets it read Cosmos DB. `azd` also keeps the token in
+`.azure/`, which Git ignores. To replace an expired token or use another model
+(`$env:GITHUB_COPILOT_MODEL`), run the script again.
 
 ## Cosmos DB items
 
