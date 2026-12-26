@@ -9,7 +9,7 @@ database. Run it after the first "azd deploy", against the Azure CLI
 subscription that holds the Cosmos DB account.
 
 .EXAMPLE
-.\infra\register-email-agent.ps1 -ProjectEndpoint https://<account>.services.ai.azure.com/api/projects/<project>
+.\script\register-email-agent.ps1 -ProjectEndpoint https://<account>.services.ai.azure.com/api/projects/<project>
 #>
 [CmdletBinding()]
 param(

@@ -9,9 +9,10 @@ from azure.cosmos.aio import CosmosClient
 from azure.cosmos.exceptions import CosmosResourceNotFoundError
 from azure.identity.aio import DefaultAzureCredential
 
+from email_filter import EmailFilter, conditions
+
 _MAX_RESULTS = 50
 _MAX_BODY_CHARS = 20_000
-_SEARCH_FIELDS = ("c.data.subject", "c.data.preview", "c.data.body", 'c.data["from"].name', 'c.data["from"].address')
 
 
 @cache
@@ -48,32 +49,14 @@ async def search_emails(
     limit: Annotated[int, f"Maximum results, up to {_MAX_RESULTS}"] = 20,
 ) -> list[dict]:
     """Search the saved emails, newest first. Returns summaries without bodies."""
-    where = ["c.type = 'email'"]
-    parameters = [
+    where, parameters = conditions(EmailFilter(
+        mailbox=mailbox, search=search, since=since, before=before, category=category,
+        unread_only=unread_only, flagged_only=flagged_only,
+    ))
+    parameters += [
         {"name": "@offset", "value": max(offset, 0)},
         {"name": "@limit", "value": min(max(limit, 1), _MAX_RESULTS)},
     ]
-
-    def add(clause: str, name: str, value: str) -> None:
-        where.append(clause)
-        parameters.append({"name": name, "value": value})
-
-    if search:
-        add(f"({' OR '.join(f'CONTAINS({field}, @search, true)' for field in _SEARCH_FIELDS)})", "@search", search)
-    if mailbox:
-        add("c.mailbox.name = @mailbox", "@mailbox", mailbox)
-    if since:
-        add("c.dateTime >= @since", "@since", since)
-    if before:
-        add("c.dateTime < @before", "@before", before)
-    if category:
-        add("EXISTS(SELECT VALUE name FROM name IN c.data.categories WHERE StringEquals(name, @category, true))",
-            "@category", category)
-    if unread_only:
-        where.append("c.data.isRead = false")
-    if flagged_only:
-        where.append("c.data.isFlagged = true")
-
     items = container("COSMOS_CONTAINER", "events").query_items(
         query='SELECT c.id, c.mailbox.name AS mailbox, c.dateTime, c.data.subject, c.data["from"] AS sender, '
         "c.data.preview, c.data.isRead, c.data.isFlagged, c.data.hasAttachments, c.data.categories, "

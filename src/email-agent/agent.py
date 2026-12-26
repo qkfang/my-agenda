@@ -13,7 +13,8 @@ from copilot import CopilotClient, ToolSet
 from copilot.generated.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
 
 from email_tool import list_mailboxes, read_email, search_emails
-from triage import triage_tool
+from payload import payload_middleware
+from triage import triage_runner, triage_tool
 
 _SYSTEM_PROMPT = """You are the user's email assistant. You work with the emails saved from their mailboxes.
 Your main job is triage: deciding how each email should be processed and labelling it Action (the user must review
@@ -60,13 +61,14 @@ def _build_agent() -> GitHubCopilotAgent:
         raise EnvironmentError("COPILOT_GITHUB_TOKEN is not set. Configure it using .env.template.")
 
     client = CopilotClient(github_token=token, use_logged_in_user=False)
+    run_triage = triage_runner(client)
     # The model comes from GITHUB_COPILOT_MODEL, read by the agent framework.
     return GitHubCopilotAgent(
         instructions=_SYSTEM_PROMPT,
         client=client,
         name="email-agent",
-        tools=[list_mailboxes, search_emails, read_email, triage_tool(client)],
-        middleware=[_send_new_messages_only],
+        tools=[list_mailboxes, search_emails, read_email, triage_tool(run_triage)],
+        middleware=[payload_middleware(run_triage), _send_new_messages_only],
         default_options={
             # A triage batch reviews many emails within one reply.
             "timeout": float(os.environ.get("COPILOT_TIMEOUT_SECONDS", "1800")),

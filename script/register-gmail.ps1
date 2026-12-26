@@ -12,10 +12,10 @@ reuse it. Each sign-in asks for the client secret.
 Short mailbox name, for example "gmail".
 
 .EXAMPLE
-.\infra\register-gmail.ps1 -Name gmail -ClientId 123-abc.apps.googleusercontent.com
+.\script\register-gmail.ps1 -Name gmail -ClientId 123-abc.apps.googleusercontent.com
 
 .EXAMPLE
-.\infra\register-gmail.ps1 -Name gmail2
+.\script\register-gmail.ps1 -Name gmail2
 #>
 [CmdletBinding()]
 param(

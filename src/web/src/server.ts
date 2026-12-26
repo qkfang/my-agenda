@@ -97,13 +97,14 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
 async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const url = new URL(request.url ?? "/", "http://localhost");
-  const posts = ["/api/actions", "/api/decisions", "/api/control/pull"];
+  const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request);
     if (body === undefined) return json(response, 413, { error: "The request is too large." });
     if (url.pathname === "/api/actions") return forward(response, options, "actions", body);
     if (url.pathname === "/api/decisions") return forward(response, options, "decisions", body);
+    if (url.pathname === "/api/control/triage") return forward(response, options, "triage", body);
     const mailbox = url.searchParams.get("mailbox");
     // Without a name, the Function App would pull every mailbox in one long request.
     if (!mailbox) return json(response, 400, { error: "Choose a mailbox." });
@@ -115,6 +116,12 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     return forward(response, options, `options?${account}`);
   }
   if (url.pathname === "/api/control/mailboxes") return forward(response, options, "mailboxes");
+  if (url.pathname === "/api/control/triage") {
+    const id = url.searchParams.get("id") ?? "";
+    // The ID becomes part of the Function App's path.
+    if (!/^[A-Za-z0-9_-]{1,200}$/.test(id)) return json(response, 400, { error: "Choose an agent run." });
+    return forward(response, options, `triage/${id}`);
+  }
 
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
   if (file) {

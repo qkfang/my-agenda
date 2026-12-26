@@ -31,10 +31,10 @@ refreshes the sign-in by itself on every pull.
 | `src/web` | The web app that shows the saved records |
 | `src/email-agent` | A [Foundry hosted agent](#email-agent) that labels emails `Action`, `Info` or `Clean`. `azure.yaml` deploys it |
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
-| `infra` | Bicep template, parameter file and registration scripts |
+| `infra` | Bicep template and parameter file |
 | `deploy` | Scripts that create the Azure resources and publish the apps and the agent |
 | `.github/workflows` | [GitHub Actions](#deploy-with-github-actions) that run those scripts |
-| `script` | `run.ps1` runs the web app on your computer |
+| `script` | Registration scripts, and `run.ps1`, which runs the web app on your computer |
 
 ## Set up
 
@@ -47,7 +47,7 @@ applications. Run everything from the repository root.
 
 ```powershell
 az login
-.\infra\register-web.ps1
+.\script\register-web.ps1
 ```
 
 Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
@@ -119,7 +119,7 @@ linked guide describes.
 | `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
 | `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func`, including `accounts.json` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
-| `40-agent` | Tests, then `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `infra/register-email-agent.ps1` |
+| `40-agent` | Tests, then `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `script/register-email-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
 the **Actions** tab.
@@ -128,23 +128,16 @@ Set up once:
 
 ```powershell
 az login
-.\infra\register-github.ps1
+.\script\register-github.ps1
 ```
 
 This creates the `sp-github-01` service principal but assigns it no roles. Give it
 **Contributor** and **Role Based Access Control Administrator** on `rg-my-agenda`
 (**Access control (IAM) > Add role assignment** in the portal).
 
-`40-agent` also needs the **Foundry Project Manager** role on the Foundry project.
-Once `deploy.ps1` has created the project:
-
-```powershell
-$sp = az ad sp list --display-name sp-github-01 --query "[0].id" -o tsv
-$projectId = az resource show -g rg-my-agenda --namespace Microsoft.CognitiveServices `
-  --parent accounts/foundry-myag --resource-type projects -n proj-myag --query id -o tsv
-az role assignment create --assignee-object-id $sp --assignee-principal-type ServicePrincipal `
-  --role "Foundry Project Manager" --scope $projectId
-```
+When `10-infra` deploys the template, it gives the service principal the **Foundry
+Project Manager** role on the Foundry project, which `40-agent` needs. Do not assign
+that role by hand as well: the deployment would fail because it already exists.
 
 The workflows run in the `dev` GitHub environment. Add the two values the script
 prints as secrets of that environment (**Settings > Environments > dev**) or as
@@ -170,9 +163,9 @@ Each type has a script that adds a mailbox to `src/func/data/accounts.json`,
 registers the app if needed and opens the browser to sign in:
 
 ```powershell
-.\infra\register-outlook.ps1 -Name hotmail-work
-.\infra\register-m365.ps1 -Name work
-.\infra\register-gmail.ps1 -Name gmail -ClientId <Google client ID>
+.\script\register-outlook.ps1 -Name hotmail-work
+.\script\register-m365.ps1 -Name work
+.\script\register-gmail.ps1 -Name gmail -ClientId <Google client ID>
 .\deploy\publish-func.ps1   # the Function App reads the list it was published with
 ```
 
@@ -203,7 +196,7 @@ If you signed in before the sign-ins moved to Key Vault, they are still in the
 `mail-auth` blob container. After `deploy.ps1` and `publish-func.ps1`, move them once:
 
 ```powershell
-.\infra\move-sign-ins.ps1
+.\script\move-sign-ins.ps1
 ```
 
 It saves each one as a secret and then deletes the blob. Until it has run, pulls
@@ -244,8 +237,18 @@ Lists every mailbox in `accounts.json` with when it was last fetched and whether
 latest pull worked. **Pull now** fetches one mailbox straight away, and **Pull all**
 does each in turn. A mailbox shows **Never** until it is pulled successfully.
 
+**Triage with agent** starts a session of the [email agent](#email-agent) for that
+mailbox. It labels up to 20 of the newest emails that have no `Action`, `Info` or
+`Clean` label, and the row shows how many got each.
+
+In **Email**, tick one or more emails and choose **Process with agent** to have the
+agent decide on exactly those, up to 50 at a time. Emails already labelled are
+reviewed again. The page follows the run; leaving or reloading it does not stop the
+agent.
+
 It needs the Function App, so it is not available with `run.ps1 -ReadOnly`. After
-updating from a version without it, run `deploy.ps1` and publish both apps.
+updating from a version without it, run `deploy.ps1` and publish both apps. The
+agent buttons also need the [agent deployed](#deploy-it).
 
 ### Changes you can make
 
@@ -280,7 +283,7 @@ A mailbox must allow changes first. Sign-ins made before this feature, or a
 script for its type and its name in `accounts.json`:
 
 ```powershell
-.\infra\register-outlook.ps1 -Name hotmail-qkfang
+.\script\register-outlook.ps1 -Name hotmail-qkfang
 ```
 
 Pulls ask only for read access. Changes use `Mail.ReadWrite` and
@@ -308,8 +311,14 @@ the approved ones.
 | Web app | Automatic; saved with `immediate: true` | The API call that added it, at once |
 | Another agent | Waits on the **Approvals** tab until you approve or reject it | The change feed trigger |
 
-The Approvals tab also lists the 20 latest other actions with how they ended,
-including why one failed.
+The Approvals tab also has a **Failed** section, with the latest 50 failed actions and
+why each failed, and lists the 20 latest other actions. **Retry** runs a failed action
+again at once; tick several, or **Select all**, then **Retry selected**. A failed
+change may already have reached the mailbox, so a retry that creates an event asks you
+to check your calendar first.
+
+Select a row to open it beside the list: the request, its status and any error, with
+the whole email or event it changes, and the same buttons.
 
 | Status | Meaning |
 | --- | --- |
@@ -327,8 +336,9 @@ The trigger (`mailActionFeed`) follows the Cosmos DB
 for the trigger, then reports the change as queued. Expect a short delay, which is
 longer for the first one after the Function App has been idle.
 
-An action is claimed before it runs, so it cannot be made twice, and it is never
-retried. A timer (`mailActionSweep`) runs every 5 minutes to pick up any approved
+An action is claimed before it runs, so two workers cannot both make it, and a failed
+one is retried only when you ask. A timer (`mailActionSweep`) runs every 5 minutes to
+pick up any approved
 action left waiting, including an immediate one not started within a minute. It marks
 one still `running` after 15 minutes as failed, so check the mailbox before asking
 for that change again.
@@ -380,7 +390,9 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
-| `POST /api/decisions` | Approve or reject a proposed change (`id`, `decision`) |
+| `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |
+| `POST /api/triage` | Start an [agent session](#agent-input) that triages emails; returns its run ID at once |
+| `GET /api/triage/<id>` | The run's `status`, and its `report` when completed |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
 | `mailActionSweep` | Every 5 minutes, carry out any approved changes left waiting |
 
@@ -421,8 +433,9 @@ of these labels, newest first:
 As soon as it decides on an email, it adds the label through the Function App
 (`POST /api/actions`): an Outlook category or a Gmail label, also saved in Cosmos DB.
 No approval is asked, and nothing is moved or deleted. When unsure it picks `Action`
-over `Info`, and `Info` over `Clean`. To have an email reviewed again, remove its
-label.
+over `Info`, and `Info` over `Clean`. To have an email reviewed again, select it and
+choose **Process with agent**, or remove its label. A new label replaces the earlier
+triage label.
 
 To check its work, open an email in the web app and expand **Full record (JSON)**,
 or query Cosmos DB. The [`agent` node](spec/README.md) holds the decision, the
@@ -446,6 +459,35 @@ It needs a
 [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
 owned by your own account, with the **Copilot Requests** account permission.
 Classic (`ghp_`) tokens do not work.
+
+### Agent input
+
+The web app sends the agent a JSON request as its `input`
+([schema](spec/agent-input.schema.json)). The agent runs it as given, without asking
+the model to interpret it, and replies with a JSON report. Any other input is chat.
+
+```json
+{
+  "task": "triage",
+  "filter": { "mailbox": "hotmail-qkfang", "since": "2026-12-01", "unreadOnly": true },
+  "limit": 20
+}
+```
+
+`filter` sets the Cosmos DB search conditions, and every one given must match:
+
+| Field | Matches emails |
+| --- | --- |
+| `ids` | With one of these item IDs, up to 50 |
+| `mailbox` | In this mailbox |
+| `search` | With this word or phrase in the subject, preview, body or sender |
+| `since`, `before` | Received at or after, or before, this UTC date or time |
+| `category` | With this category |
+| `unreadOnly`, `flaggedOnly` | That are unread, or flagged |
+| `unlabelledOnly` | Without a triage label. Defaults to `true`, or `false` with `ids` |
+
+An empty `filter` matches all emails that have no triage label. An unknown field is
+refused, so a typo cannot widen the search. `limit` is 1-50.
 
 ### Store the token
 

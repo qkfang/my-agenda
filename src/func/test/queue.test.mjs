@@ -8,7 +8,7 @@ import { decide, enqueue, parseRequester, runAction, runFromFeed, runWaiting, wa
 const mailbox = { name: "home", provider: "outlook", address: "me@hotmail.com" };
 const now = new Date("2026-12-26T05:00:00Z");
 
-function setup({ fail } = {}) {
+function setup({ failures = 0 } = {}) {
   const [email] = toItems({
     pulledAt: "2026-12-26T00:00:00Z",
     emails: [{ id: "m1", receivedAt: "2026-12-25T10:00:00Z", subject: "Bill", isRead: false }],
@@ -33,7 +33,7 @@ function setup({ fail } = {}) {
 
   const changes = [];
   const writer = { setRead: async (id, value) => {
-    if (fail) throw new IntegrationError("Outlook refused.", 409);
+    if (failures-- > 0) throw new IntegrationError("Outlook refused.", 409);
     changes.push([id, value]);
   } };
   const worker = { queue, store: items, open: async () => ({ writer, mailbox }), report: (error) => error, now };
@@ -56,16 +56,33 @@ test("web changes run at once, but an agent's wait for approval and rejected one
   assert.equal(await runAction(proposed.id, worker), undefined);
   assert.equal(changes.length, 1);
 
-  await decide(proposed.id, true, queue);
+  await decide(proposed.id, "approve", queue);
   await runAction(proposed.id, worker);
   assert.equal(changes.length, 2);
 
   const unwanted = await request(agent);
-  await decide(unwanted.id, false, queue);
+  await decide(unwanted.id, "reject", queue);
   await runWaiting(worker);
   assert.equal(saved.get(unwanted.id).status, "rejected");
   assert.equal(changes.length, 2);
-  await assert.rejects(decide(unwanted.id, true, queue), (error) => error.status === 409);
+  await assert.rejects(decide(unwanted.id, "approve", queue), (error) => error.status === 409);
+});
+
+test("only a failed action can be retried, and it then runs at once", async () => {
+  const { changes, queue, worker, request } = setup({ failures: 1 });
+  const proposed = await request(agent);
+  await assert.rejects(decide(proposed.id, "retry", queue), (error) => error.status === 409);
+  await decide(proposed.id, "approve", queue);
+  await runAction(proposed.id, worker);
+
+  const retried = await decide(proposed.id, "retry", queue);
+  assert.deepEqual([retried.status, retried.immediate, retried.error, retried.errorStatus],
+    ["approved", true, undefined, undefined]);
+  await runFromFeed([retried], worker);
+  assert.equal(changes.length, 0);
+  assert.equal((await runAction(proposed.id, worker)).status, "done");
+  assert.equal(changes.length, 1);
+  await assert.rejects(decide(proposed.id, "retry", queue), (error) => error.status === 409);
 });
 
 test("an action is carried out once, even with two workers, and a failure is not retried", async () => {
@@ -74,7 +91,7 @@ test("an action is carried out once, even with two workers, and a failure is not
   await Promise.all([runAction(id, worker), runAction(id, worker)]);
   assert.equal(changes.length, 1);
 
-  const broken = setup({ fail: true });
+  const broken = setup({ failures: 1 });
   const queued = await broken.request({ source: "web" });
   const outcome = await runAction(queued.id, broken.worker);
   assert.deepEqual([outcome.status, outcome.error, outcome.errorStatus], ["failed", "Outlook refused.", 409]);
@@ -90,7 +107,7 @@ test("the change feed skips immediate changes and runs those approved after revi
   await runFromFeed([web, proposed], worker);
   assert.equal(changes.length, 0);
 
-  const approved = await decide(proposed.id, true, queue);
+  const approved = await decide(proposed.id, "approve", queue);
   const short = { timeout: 20, interval: 5 };
   // Without a worker, the request gives up and reports the change as still queued.
   assert.equal((await waitForAction(approved.id, queue, short)).status, "approved");

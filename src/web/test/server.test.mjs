@@ -8,7 +8,7 @@ const store = {
   mailboxes: async () => [{ name: "home" }],
   list: async () => [{ id }],
   get: async (itemId, type) => (itemId === id && type === "email" ? { id, data: {} } : undefined),
-  approvals: async () => ({ pending: [{ id: "p1" }], recent: [] }),
+  approvals: async () => ({ pending: [{ id: "p1" }], failed: [], recent: [] }),
 };
 const servers = [];
 after(() => servers.forEach((server) => server.close()));
@@ -96,6 +96,30 @@ test("the control plane lists mailboxes and pulls one at a time, only for this s
   assert.deepEqual(sent, [
     ["https://func.example/api/mailboxes", "GET"],
     ["https://func.example/api/pull?account=a%26b", "POST"],
+  ]);
+});
+
+test("starts and follows agent runs, only for this site and well-formed run IDs", async () => {
+  const sent = [];
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url, init) => {
+    sent.push([url, init.method, init.body]);
+    return Response.json({ id: "caresp_1", status: "queued" }, { status: 202 });
+  } };
+  const base = await start({ hosted: false, functionApp });
+  const post = (origin) => fetch(`${base}/api/control/triage`,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: '{"task":"triage"}' });
+
+  assert.equal((await post("https://evil.example")).status, 403);
+  for (const query of ["", "?id=..%2Fpull", "?id=a%3Fb"]) {
+    assert.equal((await fetch(`${base}/api/control/triage${query}`)).status, 400, query);
+  }
+  assert.equal(sent.length, 0);
+
+  assert.equal((await post(base)).status, 202);
+  await fetch(`${base}/api/control/triage?id=caresp_1`);
+  assert.deepEqual(sent, [
+    ["https://func.example/api/triage", "POST", '{"task":"triage"}'],
+    ["https://func.example/api/triage/caresp_1", "GET", undefined],
   ]);
 });
 

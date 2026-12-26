@@ -58,11 +58,15 @@ export function parseRequester(value: unknown): Requester {
   return { source: "agent", requestedBy: text(body.requestedBy, "requestedBy", 60), ...(reason && { reason }) };
 }
 
-export function parseDecision(value: unknown): { id: string; approve: boolean } {
+export type Decision = "approve" | "reject" | "retry";
+
+export function parseDecision(value: unknown): { id: string; decision: Decision } {
   const { id, decision } = (value ?? {}) as Record<string, unknown>;
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw invalid("\"id\" is not an action ID");
-  if (decision !== "approve" && decision !== "reject") throw invalid("\"decision\" must be approve or reject");
-  return { id, approve: decision === "approve" };
+  if (decision !== "approve" && decision !== "reject" && decision !== "retry") {
+    throw invalid("\"decision\" must be approve, reject or retry");
+  }
+  return { id, decision };
 }
 
 async function describe(action: Action, items: ItemStore): Promise<QueuedAction["target"]> {
@@ -100,13 +104,24 @@ export async function enqueue(
   });
 }
 
-/** Approves or rejects a change that is waiting for review. */
-export async function decide(id: string, approve: boolean, queue: ActionStore, now = new Date()) {
+/** Approves or rejects a change waiting for review, or queues a failed one again. */
+export async function decide(id: string, decision: Decision, queue: ActionStore, now = new Date()) {
   const action = await queue.read(id);
   if (!action) throw new IntegrationError("That action is not in the queue.", 404);
-  const decided = action.status === "pending" && await queue.replace(
-    { ...action, status: approve ? "approved" : "rejected", updatedAt: now.toISOString() });
-  if (!decided) throw new IntegrationError("That action has already been decided.", 409);
+  const retry = decision === "retry";
+  const expected: Status = retry ? "failed" : "pending";
+  const refused = retry ? "Only a failed action can be retried." : "That action has already been decided.";
+  if (action.status !== expected) throw new IntegrationError(refused, 409);
+
+  const { error: _, errorStatus: __, ...rest } = action;
+  const decided = await queue.replace({
+    ...rest,
+    status: decision === "reject" ? "rejected" : "approved",
+    // A retry is asked for in the web app, so like its other changes it runs at once.
+    ...(retry && { immediate: true }),
+    updatedAt: now.toISOString(),
+  });
+  if (!decided) throw new IntegrationError(refused, 409);
   return decided;
 }
 
@@ -118,7 +133,7 @@ export interface Worker extends Dependencies {
 
 /**
  * Carries out one approved change. Returns undefined if it is not waiting, or another worker took it.
- * A change is never retried, so it is not applied twice.
+ * A failed change is not retried unless the user asks, so it is not applied twice by itself.
  */
 export async function runAction(id: string, { queue, report, ...dependencies }: Worker) {
   const { now = new Date() } = dependencies;

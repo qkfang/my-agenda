@@ -12,6 +12,7 @@ from aiohttp.test_utils import TestServer
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import triage  # noqa: E402
+from email_filter import EmailFilter  # noqa: E402
 
 
 class Emails:
@@ -50,6 +51,16 @@ class Model:
 
 
 class TriageTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_new_review_replaces_the_earlier_triage_label(self):
+        emails = Emails(("a", "home"))
+        emails.items["a"]["data"]["categories"] = ["Bills", "action", "Info"]
+        _, posted = await self.run_triage(emails, Model())
+
+        self.assertEqual(
+            [(body["action"], body["category"]) for _, body in posted],
+            [("addCategory", "Clean"), ("removeCategory", "action"), ("removeCategory", "Info")],
+        )
+
     async def run_triage(self, emails, model, limit=20, statuses=None):
         posted = []
 
@@ -64,7 +75,7 @@ class TriageTest(unittest.IsolatedAsyncioTestCase):
         async with TestServer(app) as server:
             settings = {"FUNCTION_URL": str(server.make_url("/")), "FUNCTION_KEY": "key"}
             with mock.patch.dict(os.environ, settings), mock.patch.object(triage, "container", lambda *_: emails):
-                return await triage.triage(model, model, limit), posted
+                return await triage.triage(model, model, limit, EmailFilter(unlabelled_only=True)), posted
 
     async def test_labels_each_email_up_to_the_limit(self):
         model = Model(reply='{"label": "clean", "reason": "An advert.\\nFor shoes."}')

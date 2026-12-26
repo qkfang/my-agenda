@@ -20,7 +20,8 @@ services:
     target: https://api.githubcopilot.com
     authType: CustomKeys
     credentials:
-      token: ${COPILOT_GITHUB_TOKEN}
+      keys:
+        token: ${COPILOT_GITHUB_TOKEN}
 
   # Lets the agent label emails through the Function App.
   mail-service:
@@ -31,7 +32,8 @@ services:
     target: ${FUNCTION_URL}
     authType: CustomKeys
     credentials:
-      key: ${FUNCTION_KEY}
+      keys:
+        key: ${FUNCTION_KEY}
 
   email-agent:
     host: azure.ai.agent

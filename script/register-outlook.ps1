@@ -11,7 +11,7 @@ your "az login" account. The first mailbox creates sp-my-agenda-outlook.
 Short mailbox name, for example "hotmail".
 
 .EXAMPLE
-.\infra\register-outlook.ps1 -Name hotmail
+.\script\register-outlook.ps1 -Name hotmail
 #>
 [CmdletBinding()]
 param(

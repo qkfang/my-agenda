@@ -15,6 +15,8 @@ param deployGptModel bool = true
 var foundryName = 'foundry-myag'
 var foundryUser = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
 var foundryProjectManager = 'eadc314b-1a2d-4efa-be10-5d325db5065e'
+// Can call agents, but not create or change them.
+var foundryAgentConsumer = 'eed3b665-ab3a-47b6-8f48-c9382fb1dad6'
 var acrPull = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
 var developerRegistryRoles = {
   // Push a locally built image.
@@ -173,6 +175,8 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
         { name: 'MAIL_KEY_VAULT_URL', value: vault.properties.vaultUri }
+        // The hosted email agent, which azd deploys (deploy/publish-agent.ps1).
+        { name: 'AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/email-agent/endpoint/protocols/openai' }
       ]
     }
     functionAppConfig: {
@@ -348,6 +352,17 @@ resource connectUserFoundryAccess 'Microsoft.Authorization/roleAssignments@2022-
   }
 }
 
+// The web app's "Process with agent" buttons reach the agent through the Function App.
+resource appAgentAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: foundry::project
+  name: guid(foundry::project.id, functionApp.id, foundryAgentConsumer)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryAgentConsumer)
+  }
+}
+
 // Holds the container images that Foundry runs as hosted agents.
 resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
   name: 'acrmyag'
@@ -414,6 +429,17 @@ resource connectUserProjectAccess 'Microsoft.Authorization/roleAssignments@2022-
   name: guid(foundry::project.id, connectUserObjectId, foundryProjectManager)
   properties: {
     principalId: connectUserObjectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryProjectManager)
+  }
+}
+
+// The pipeline that deploys this template also creates the email agent. When you deploy it
+// yourself, the assignment above already covers you.
+resource deployerProjectAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployer().objectId != connectUserObjectId) {
+  scope: foundry::project
+  name: guid(foundry::project.id, deployer().objectId, foundryProjectManager)
+  properties: {
+    principalId: deployer().objectId
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryProjectManager)
   }
 }

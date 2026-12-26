@@ -90,5 +90,5 @@ try {
 }
 finally { Pop-Location }
 
-& (Join-Path $PSScriptRoot '..\infra\register-email-agent.ps1') -ProjectEndpoint $endpoint `
+& (Join-Path $PSScriptRoot '..\script\register-email-agent.ps1') -ProjectEndpoint $endpoint `
   -ResourceGroupName $ResourceGroupName -CosmosAccountName $CosmosAccountName

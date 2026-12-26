@@ -1,8 +1,11 @@
 import { app } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
+import { DefaultAzureCredential } from "@azure/identity";
 import { findAccount, loadAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { parseAction } from "./actions.js";
+import { parseTriage, readTriage, startTriage } from "./agent.js";
+import type { AgentService } from "./agent.js";
 import { IntegrationError } from "./errors.js";
 import { listMailboxes, recordPull } from "./mailboxes.js";
 import type { PullOutcome } from "./mailboxes.js";
@@ -169,11 +172,41 @@ app.http("mailDecisions", {
   route: "decisions",
   methods: ["POST"],
   authLevel: "function",
-  handler: http(async (request) => {
-    const { id, approve } = parseDecision(await requestBody(request));
-    const action = await decide(id, approve, stores().queue);
-    return approve ? outcome(id) : { jsonBody: { action } };
+  handler: http(async (request, context) => {
+    const { id, decision } = parseDecision(await requestBody(request));
+    const action = await decide(id, decision, stores().queue);
+    if (decision === "reject") return { jsonBody: { action } };
+    if (decision === "retry") await runAction(id, worker(context));
+    return outcome(id);
   }),
+});
+
+let credential: DefaultAzureCredential | undefined;
+
+function agentService(): AgentService {
+  const endpoint = process.env.AGENT_ENDPOINT;
+  if (!endpoint) throw new IntegrationError("The email agent is not configured.", 501);
+  credential ??= new DefaultAzureCredential();
+  const azure = credential;
+  return { endpoint, token: async () => (await azure.getToken("https://ai.azure.com/.default")).token };
+}
+
+app.http("mailTriage", {
+  route: "triage",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const triage = parseTriage(await requestBody(request));
+    if (triage.filter.mailbox) findAccount(await loadAccounts(), triage.filter.mailbox);
+    return { status: 202, jsonBody: await startTriage(triage, agentService()) };
+  }),
+});
+
+app.http("mailTriageStatus", {
+  route: "triage/{id}",
+  methods: ["GET"],
+  authLevel: "function",
+  handler: http(async (request) => ({ jsonBody: await readTriage(request.params.id ?? "", agentService()) })),
 });
 
 // The worker: Cosmos DB's change feed calls it when queued actions are added or changed.

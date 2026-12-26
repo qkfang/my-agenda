@@ -33,6 +33,7 @@
     <div id="bulk" role="group" aria-label="Actions for selected items">
       <label><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled>
         <span id="selected-count">Select all</span></label>
+      <button id="bulk-agent" type="button" data-only="email" disabled>Process with agent</button>
       <button type="button" data-only="email" data-action="read" data-value="true" disabled>Mark read</button>
       <button type="button" data-only="email" data-action="read" data-value="false" disabled>Mark unread</button>
       <button type="button" data-only="email" data-action="flag" data-value="true" disabled>Flag</button>
@@ -49,6 +50,7 @@
       </form>
       <button id="bulk-delete" type="button" data-only="calendar" class="danger" disabled>Delete events</button>
       <span id="bulk-status" role="status"></span>
+      <span id="agent-status" role="status" data-only="email"></span>
     </div>
   </header>
   <main>
@@ -60,13 +62,26 @@
     <article id="detail" aria-label="Record" hidden></article>
   </main>
   </div>
-  <section id="approvals-page" class="page" aria-labelledby="approvals-title" hidden>
-    <h2 id="approvals-title">Waiting for approval</h2>
-    <p id="approvals-status" role="status"></p>
-    <ul id="pending-actions" class="queue"></ul>
-    <h2>Recent actions</h2>
-    <ul id="recent-actions" class="queue"></ul>
-  </section>
+  <div id="approvals-page" class="page" hidden>
+  <div class="split">
+    <section id="approvals-list" aria-labelledby="approvals-title">
+      <h2 id="approvals-title">Waiting for approval</h2>
+      <p id="approvals-status" role="status"></p>
+      <ul id="pending-actions" class="queue"></ul>
+      <section id="failed-section" aria-labelledby="failed-title" hidden>
+        <h2 id="failed-title">Failed</h2>
+        <div class="row">
+          <label><input id="select-failed" type="checkbox" aria-label="Select all failed actions"> Select all</label>
+          <button id="retry-selected" type="button" disabled>Retry selected</button>
+        </div>
+        <ul id="failed-actions" class="queue"></ul>
+      </section>
+      <h2>Recent actions</h2>
+      <ul id="recent-actions" class="queue"></ul>
+    </section>
+    <article id="action-detail" aria-label="Action" hidden></article>
+  </div>
+  </div>
   <section id="control-page" class="page" aria-labelledby="control-title" hidden>
     <div class="row">
       <h2 id="control-title">Mailboxes</h2>

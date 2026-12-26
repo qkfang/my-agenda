@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Email agent input",
+  "description": "Sent as the input of a request to the email agent, as a JSON string. Any other input is chat.",
+  "type": "object",
+  "required": ["task"],
+  "additionalProperties": false,
+  "properties": {
+    "task": { "const": "triage" },
+    "filter": {
+      "description": "Which saved emails to review. Every condition given must match.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ids": {
+          "description": "Only these items (c.id).",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 50,
+          "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+        },
+        "mailbox": { "description": "Mailbox name (c.mailbox.name).", "$ref": "#/$defs/text" },
+        "search": { "description": "Word or phrase in the subject, preview, body or sender, ignoring case.", "$ref": "#/$defs/text" },
+        "since": { "description": "Received at or after this UTC date or time (c.dateTime).", "$ref": "#/$defs/time" },
+        "before": { "description": "Received before this UTC date or time (c.dateTime).", "$ref": "#/$defs/time" },
+        "category": { "description": "Has this category, ignoring case (c.data.categories).", "$ref": "#/$defs/text" },
+        "unreadOnly": { "type": "boolean" },
+        "flaggedOnly": { "type": "boolean" },
+        "unlabelledOnly": {
+          "description": "Only emails without an Action, Info or Clean category. Defaults to false with ids, otherwise true.",
+          "type": "boolean"
+        }
+      }
+    },
+    "limit": {
+      "description": "Most emails to review, newest first. Defaults to the number of ids, otherwise 20.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "time": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}(T\\d{2}:\\d{2}:\\d{2}Z)?$" }
+  }
+}

@@ -11,7 +11,7 @@ tenant of your "az login" account. The first mailbox creates sp-my-agenda-micros
 Short mailbox name, for example "work".
 
 .EXAMPLE
-.\infra\register-m365.ps1 -Name work
+.\script\register-m365.ps1 -Name work
 #>
 [CmdletBinding()]
 param(

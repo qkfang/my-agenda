@@ -17,8 +17,8 @@ export interface Store {
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
   get(id: string, type: string): Promise<object | undefined>;
-  /** Queued changes waiting for review, and the latest of the others. */
-  approvals(): Promise<{ pending: object[]; recent: object[] }>;
+  /** Queued changes waiting for review, those that failed, and the latest of the others. */
+  approvals(): Promise<{ pending: object[]; failed: object[]; recent: object[] }>;
 }
 
 export function listQuery(filter: Filter): { query: string; parameters: SqlParameter[] } {
@@ -61,11 +61,12 @@ export function cosmosStore(endpoint: string, database: string, name: string, ac
     },
     async approvals() {
       const actions = db.container(actionsName);
-      const [pending, recent] = await Promise.all([
+      const [pending, failed, recent] = await Promise.all([
         all("SELECT * FROM c WHERE c.status = 'pending' ORDER BY c.createdAt", actions),
-        all("SELECT TOP 20 * FROM c WHERE c.status != 'pending' ORDER BY c.updatedAt DESC", actions),
+        all("SELECT TOP 50 * FROM c WHERE c.status = 'failed' ORDER BY c.updatedAt DESC", actions),
+        all("SELECT TOP 20 * FROM c WHERE c.status NOT IN ('pending', 'failed') ORDER BY c.updatedAt DESC", actions),
       ]);
-      return { pending, recent };
+      return { pending, failed, recent };
     },
   };
 }

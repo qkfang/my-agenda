@@ -17,6 +17,15 @@ const bulkCategory = document.querySelector("#bulk-category");
 const bulkMove = document.querySelector("#bulk-move");
 const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
+const bulkAgent = document.querySelector("#bulk-agent");
+const agentStatus = document.querySelector("#agent-status");
+
+const AGENT_BATCH = 50;
+const POLL_EVERY = 3_000;
+const POLL_FOR = 20 * 60_000;
+// The latest agent run started for each mailbox from this page.
+const agentRuns = new Map();
+let agentBusy = false;
 
 // The items in the list, and the IDs ticked among them.
 const items = new Map();
@@ -31,10 +40,20 @@ const approvalsPage = document.querySelector("#approvals-page");
 const approvalsStatus = document.querySelector("#approvals-status");
 const pendingActions = document.querySelector("#pending-actions");
 const recentActions = document.querySelector("#recent-actions");
+const failedSection = document.querySelector("#failed-section");
+const failedActions = document.querySelector("#failed-actions");
+const selectFailed = document.querySelector("#select-failed");
+const retrySelected = document.querySelector("#retry-selected");
+const actionDetail = document.querySelector("#action-detail");
 const pendingCount = document.querySelector("#pending-count");
 
 let next = null;
 let approvalsRequest = 0;
+let failedEntries = [];
+const selectedFailed = new Set();
+let retrying = false;
+let shownAction = null;
+let actionRequest = 0;
 let statuses = [];
 let statusRequest = 0;
 const pulling = new Set();
@@ -204,7 +223,82 @@ function renderBulk() {
     control.disabled = bulkBusy || emails.length === 0;
   }
   bulkDelete.disabled = bulkBusy || selection("calendar").length === 0;
+  bulkAgent.disabled = bulkBusy || agentBusy || emails.length === 0;
   renderFolders(emails);
+}
+
+/** Starts a hosted agent session for the emails matching the filter, and waits for its report. */
+async function runTriage(filter) {
+  let run = await api("/api/control/triage", { task: "triage", filter });
+  const deadline = Date.now() + POLL_FOR;
+  let errors = 0;
+  while (run.status === "queued" || run.status === "in_progress") {
+    if (Date.now() > deadline) throw new Error("The agent is still working. Reload later to see the labels.");
+    await new Promise((resolve) => setTimeout(resolve, POLL_EVERY));
+    try {
+      run = await api(`/api/control/triage?${new URLSearchParams({ id: run.id })}`);
+      errors = 0;
+    } catch (error) {
+      // One failed check must not lose sight of a run that is still going.
+      if (++errors >= 3) throw error;
+    }
+  }
+  if (!run.report) throw new Error(run.error ?? "The agent run did not finish.");
+  return run.report;
+}
+
+function triageSummary({ matched, counts, failed, remaining, stopped }) {
+  if (!matched) return "Agent: no emails to review.";
+  const labels = Object.entries(counts).map(([label, count]) => `${count} ${label}`).join(", ");
+  return [
+    `Agent: ${labels}.`,
+    remaining && `${remaining} not reviewed.`,
+    failed.length && `${failed.length} failed: ${failed[0].error}`,
+    stopped,
+  ].filter(Boolean).join(" ");
+}
+
+async function processSelected() {
+  const emails = selection("email");
+  if (agentBusy || emails.length === 0) return;
+  if (emails.length > AGENT_BATCH) {
+    agentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
+    return;
+  }
+  const ids = emails.map((item) => item.id);
+  agentBusy = true;
+  renderBulk();
+  agentStatus.textContent = `Agent is processing ${ids.length} email(s)…`;
+  try {
+    agentStatus.textContent = triageSummary(await runTriage({ ids }));
+  } catch (error) {
+    agentStatus.textContent = `Agent: ${error.message}`;
+  }
+  // Show the new labels, including any added before a failure.
+  for (const id of ids.filter((each) => items.has(each))) {
+    try {
+      const record = await api(`/api/items/email/${id}`);
+      if (items.has(id)) replaceRow(record);
+    } catch {
+      // The row keeps its old labels until the list is reloaded.
+    }
+  }
+  agentBusy = false;
+  renderBulk();
+}
+
+async function triageMailbox(name) {
+  if (agentRuns.get(name)?.busy) return;
+  agentRuns.set(name, { busy: true, text: "Agent is processing…" });
+  renderMailboxes();
+  try {
+    const report = await runTriage({ mailbox: name, unlabelledOnly: true });
+    agentRuns.set(name, { text: triageSummary(report), failed: report.failed?.length > 0 });
+  } catch (error) {
+    agentRuns.set(name, { text: `Agent: ${error.message}`, failed: true });
+  }
+  renderMailboxes();
+  load();
 }
 
 function rowFor(id) {
@@ -503,6 +597,10 @@ function fields(record) {
     );
   }
   rows.push(["First fetched", when(record.fetchedAt)], ["Last changed", when(record.updatedAt)]);
+  return definitions(rows);
+}
+
+function definitions(rows) {
   const table = element("dl");
   for (const [name, value] of rows) {
     if (value) table.append(element("dt", name), element("dd", value));
@@ -510,18 +608,9 @@ function fields(record) {
   return table;
 }
 
-function show(record, message = "") {
-  detailRequest++;
-  shownId = record.id;
-  detail.hidden = false;
-  highlight(record.id);
-  const parts = [
-    button("Close", () => { detail.hidden = true; }, "close"),
-    element("h2", record.data.subject || "(no subject)"),
-    record.type === "email" ? emailActions(record) : calendarActions(record),
-    element("p", message, "message"),
-    fields(record),
-  ];
+/** The whole saved record, below any controls. */
+function recordDetails(record) {
+  const parts = [fields(record)];
   if (record.data.webLink?.startsWith("https://")) {
     const link = element("a", "Open in mailbox");
     link.href = record.data.webLink;
@@ -530,10 +619,28 @@ function show(record, message = "") {
     parts.push(link);
   }
   if (record.type === "email") parts.push(element("pre", record.data.body || record.data.preview || "", "body"));
+  parts.push(json("Full record (JSON)", record));
+  return parts;
+}
+
+function json(title, value) {
   const raw = element("details");
-  raw.append(element("summary", "Full record (JSON)"), element("pre", JSON.stringify(record, null, 2)));
-  parts.push(raw);
-  detail.replaceChildren(...parts);
+  raw.append(element("summary", title), element("pre", JSON.stringify(value, null, 2)));
+  return raw;
+}
+
+function show(record, message = "") {
+  detailRequest++;
+  shownId = record.id;
+  detail.hidden = false;
+  highlight(record.id);
+  detail.replaceChildren(
+    button("Close", () => { detail.hidden = true; }, "close"),
+    element("h2", record.data.subject || "(no subject)"),
+    record.type === "email" ? emailActions(record) : calendarActions(record),
+    element("p", message, "message"),
+    ...recordDetails(record),
+  );
   detail.scrollTop = 0;
 }
 
@@ -567,12 +674,20 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
     : lastFetchedAt ? `OK · ${emails ?? 0} emails, ${events ?? 0} events` : "Not pulled yet";
   const result = element("td", state, failure && !pulling.has(name) ? "failed" : undefined);
   result.dataset.label = "Status";
+  const agent = agentRuns.get(name);
+  if (agent) result.append(element("span", agent.text, agent.failed ? "about failed" : "about"));
 
   const action = element("td");
+  const buttons = element("div", undefined, "row");
   const run = button("Pull now", () => pull(name));
   run.disabled = pulling.has(name);
   run.setAttribute("aria-label", `Pull ${name} now`);
-  action.append(run);
+  const triage = button("Triage with agent", () => triageMailbox(name));
+  triage.disabled = Boolean(agent?.busy);
+  triage.title = "Have the email agent label this mailbox's newest unlabelled emails";
+  triage.setAttribute("aria-label", `Triage ${name} with the agent`);
+  buttons.append(run, triage);
+  action.append(buttons);
 
   const line = element("tr");
   line.append(account, fetched, result, action);
@@ -626,7 +741,10 @@ const ACTION_TITLES = {
   update: () => "Change event",
   delete: () => "Delete event",
 };
-const STATUS_TITLES = { approved: "Queued", running: "Running", done: "Done", failed: "Failed", rejected: "Rejected" };
+const STATUS_TITLES = {
+  pending: "Waiting for approval", approved: "Queued", running: "Running", done: "Done", failed: "Failed",
+  rejected: "Rejected",
+};
 
 function eventSummary({ subject, start, end, isAllDay, location }) {
   const times = isAllDay
@@ -649,9 +767,11 @@ function placeLine(label, mailbox, kind, id) {
 function actionEntry(entry) {
   const { action, target, status } = entry;
   const line = element("li");
-  const info = element("div", undefined, "info");
+  const info = button(undefined, () => openAction(entry), "info");
+  info.dataset.id = entry.id;
+  if (entry.id === shownAction) info.setAttribute("aria-current", "true");
   const title = ACTION_TITLES[action.action](action);
-  const headline = element("div");
+  const headline = element("span");
   headline.append(element("strong", title));
 
   const current = action.type === "calendar" && target.end
@@ -659,7 +779,7 @@ function actionEntry(entry) {
     : [target.subject, target.sender, target.dateTime && when(target.dateTime)].filter(Boolean).join(" · ");
   if (current) headline.append(" ", element("span", current));
 
-  const details = element("div", undefined, "details about");
+  const details = element("span", undefined, "details about");
   if (action.event) details.append(element("span", `New: ${eventSummary(action.event)}`));
   if (status === "pending" && action.action === "move") {
     details.append(placeLine("To folder", target.mailbox, "folders", action.folderId));
@@ -673,12 +793,37 @@ function actionEntry(entry) {
   info.append(headline, details);
 
   if (status === "pending" && target.preview) {
-    const preview = element("div", target.preview, "about preview");
+    const preview = element("span", target.preview, "about preview");
     preview.title = target.preview;
     info.append(preview);
   }
-  if (entry.error) info.append(element("div", entry.error, "failed"));
-  line.append(info);
+  if (entry.error) info.append(element("span", entry.error, "failed"));
+  if (status === "failed") {
+    const box = element("input");
+    box.type = "checkbox";
+    box.checked = selectedFailed.has(entry.id);
+    box.disabled = retrying;
+    box.setAttribute("aria-label", `Select: ${title} ${target.subject ?? ""}`);
+    box.addEventListener("change", () => {
+      if (box.checked) selectedFailed.add(entry.id);
+      else selectedFailed.delete(entry.id);
+      renderRetryControls();
+    });
+    line.append(box);
+  }
+  line.append(info, entryControls(entry));
+  return line;
+}
+
+/** Approve and Reject, Retry, or how the action ended. */
+function entryControls(entry) {
+  const { action, target, status } = entry;
+  const title = ACTION_TITLES[action.action](action);
+  const control = (verb, onClick, className) => {
+    const node = button(verb, onClick, className);
+    node.setAttribute("aria-label", `${verb}: ${title} ${target.subject ?? ""}`);
+    return node;
+  };
 
   if (status === "pending") {
     const buttons = element("div", undefined, "row");
@@ -694,27 +839,137 @@ function actionEntry(entry) {
       await loadApprovals(message);
       if (decision === "approve") load();
     };
-    const approve = button("Approve", () => decide("approve"));
-    const reject = button("Reject", () => decide("reject"), "danger");
-    approve.setAttribute("aria-label", `Approve: ${title} ${target.subject ?? ""}`);
-    reject.setAttribute("aria-label", `Reject: ${title} ${target.subject ?? ""}`);
-    buttons.append(approve, reject);
-    line.append(buttons);
-  } else {
-    line.append(element("span", STATUS_TITLES[status] ?? status, status === "failed" ? "failed" : "about"));
+    buttons.append(control("Approve", () => decide("approve")), control("Reject", () => decide("reject"), "danger"));
+    return buttons;
   }
-  return line;
+  if (status === "failed") {
+    const again = control("Retry", () => retry([entry]));
+    again.disabled = retrying;
+    return again;
+  }
+  return element("span", STATUS_TITLES[status] ?? status, "about");
+}
+
+function closeAction() {
+  actionRequest++;
+  shownAction = null;
+  actionDetail.hidden = true;
+  approvalsPage.querySelector(".info[aria-current]")?.removeAttribute("aria-current");
+}
+
+/** Shows an action beside the list, with the whole email or event it changes. */
+async function openAction(entry) {
+  const request = ++actionRequest;
+  const { action, target, status } = entry;
+  const opened = shownAction !== entry.id;
+  shownAction = entry.id;
+  actionDetail.hidden = false;
+  approvalsPage.querySelector(".info[aria-current]")?.removeAttribute("aria-current");
+  approvalsPage.querySelector(`.info[data-id="${CSS.escape(entry.id)}"]`)?.setAttribute("aria-current", "true");
+
+  const controls = element("div", undefined, "actions row");
+  controls.append(entryControls(entry));
+  const about = definitions([
+    ["Status", STATUS_TITLES[status] ?? status],
+    ["Error", entry.error],
+    ["Requested by", entry.source === "web" ? "you" : entry.requestedBy],
+    ["Reason", entry.reason],
+    ["Proposed", action.event && eventSummary(action.event)],
+    ["Mailbox", target.mailbox],
+    ["Requested", when(entry.createdAt)],
+    ["Last changed", when(entry.updatedAt)],
+  ]);
+  const places = [];
+  if (action.action === "move") places.push(placeLine("To folder", target.mailbox, "folders", action.folderId));
+  if (action.action === "create") places.push(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
+  const record = element("section");
+  actionDetail.replaceChildren(button("Close", closeAction, "close"),
+    element("h2", ACTION_TITLES[action.action](action)), controls, about, ...places, json("Action (JSON)", entry), record);
+  if (opened) actionDetail.scrollTop = 0;
+
+  const kind = action.type === "email" ? "email" : "event";
+  const id = entry.itemId ?? action.id;
+  if (action.action === "delete" && status === "done") {
+    record.append(element("p", "The event was deleted.", "about"));
+  } else if (!id) {
+    record.append(element("p", "There is no saved event yet.", "about"));
+  } else {
+    record.append(element("p", "Loading…"));
+    try {
+      const item = await api(`/api/items/${action.type}/${id}`);
+      if (request !== actionRequest) return;
+      record.replaceChildren(element("h3", item.data.subject || "(no subject)"), ...recordDetails(item));
+    } catch (error) {
+      if (request !== actionRequest) return;
+      record.replaceChildren(element("p", `Could not load the ${kind}: ${error.message}`));
+    }
+  }
+}
+
+function renderRetryControls() {
+  const count = selectedFailed.size;
+  selectFailed.checked = count > 0 && count === failedEntries.length;
+  selectFailed.indeterminate = count > 0 && count < failedEntries.length;
+  selectFailed.disabled = retrying;
+  retrySelected.disabled = retrying || count === 0;
+  retrySelected.textContent = count ? `Retry selected (${count})` : "Retry selected";
+}
+
+function renderFailed() {
+  failedSection.hidden = failedEntries.length === 0;
+  failedActions.replaceChildren(...failedEntries.map(actionEntry));
+  renderRetryControls();
+}
+
+/** Retries failed changes one at a time, so one failure does not stop the others. */
+async function retry(entries) {
+  if (retrying || entries.length === 0) return;
+  // A change can fail after reaching the mailbox, and repeating a new event would add it twice.
+  const events = entries.filter(({ action }) => action.action === "create").length;
+  if (events && !confirm(`Check your calendar first: retrying could add ${events} event(s) a second time. Retry?`)) {
+    return;
+  }
+  retrying = true;
+  renderFailed();
+  const failures = [];
+  let queued = 0;
+  for (const [index, { id }] of entries.entries()) {
+    approvalsStatus.textContent = `Retrying ${index + 1} of ${entries.length}…`;
+    try {
+      const result = await api("/api/decisions", { id, decision: "retry" });
+      if (!result.item && !result.deleted) queued++;
+      selectedFailed.delete(id);
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  retrying = false;
+  const done = entries.length - failures.length - queued;
+  await loadApprovals([
+    done && `${done} done.`,
+    queued && `${queued} queued; will be applied shortly.`,
+    failures.length && `${failures.length} failed: ${failures[0]}`,
+  ].filter(Boolean).join(" "));
+  load();
 }
 
 async function loadApprovals(message = "") {
   const request = ++approvalsRequest;
   try {
-    const { pending, recent } = await api("/api/approvals");
+    const { pending, failed, recent } = await api("/api/approvals");
     if (request !== approvalsRequest) return;
     pendingCount.textContent = pending.length;
     pendingCount.hidden = pending.length === 0;
     pendingActions.replaceChildren(...pending.map(actionEntry));
+    failedEntries = failed;
+    for (const id of selectedFailed) {
+      if (!failed.some((entry) => entry.id === id)) selectedFailed.delete(id);
+    }
+    renderFailed();
     recentActions.replaceChildren(...recent.map(actionEntry));
+    // The open action may have moved on, for example from waiting to done.
+    const shown = [...pending, ...failed, ...recent].find((entry) => entry.id === shownAction);
+    if (shown) openAction(shown);
     approvalsStatus.textContent = message || (pending.length ? "" : "Nothing is waiting for approval.");
   } catch (error) {
     if (request !== approvalsRequest) return;
@@ -806,6 +1061,7 @@ bulkMove.addEventListener("submit", (event) => {
   event.preventDefault();
   bulkAct(selection("email"), { action: "move", folderId: bulkMove.elements.folder.value });
 });
+bulkAgent.addEventListener("click", processSelected);
 bulkDelete.addEventListener("click", () => {
   const events = selection("calendar");
   if (confirm(`Delete ${events.length} selected event(s) from your calendar? ` +
@@ -824,6 +1080,12 @@ pullAll.addEventListener("click", async () => {
   for (const { name } of statuses) await pull(name);
 });
 addEventListener("hashchange", navigate);
+selectFailed.addEventListener("change", () => {
+  selectedFailed.clear();
+  if (selectFailed.checked) for (const { id } of failedEntries) selectedFailed.add(id);
+  renderFailed();
+});
+retrySelected.addEventListener("click", () => retry(failedEntries.filter(({ id }) => selectedFailed.has(id))));
 
 navigate();
 loadMailboxes();

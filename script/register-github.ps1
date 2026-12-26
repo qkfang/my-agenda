@@ -9,8 +9,7 @@ Creates the Entra app registration sp-github-01 and its service principal, with 
 client secret valid for one year. It assigns no roles: give the service principal
 Contributor and Role Based Access Control Administrator on the resource group
 yourself. The second role is needed because main.bicep creates role assignments.
-To deploy the email agent, it also needs Foundry Project Manager on the Foundry
-project.
+main.bicep then gives it the Foundry role that deploys the email agent.
 
 Running it again replaces the client secret, so update AZURE_CREDENTIALS afterwards.
 #>
@@ -53,4 +52,4 @@ Write-Host "Add these to the dev environment under https://github.com/$Repositor
 Write-Host "`nAZURE_CREDENTIALS`n$($credentials | ConvertTo-Json -Compress)"
 Write-Host "`nCONNECT_USER_OBJECT_ID`n$userId"
 Write-Host "`nNo roles were assigned. Give $displayName (object ID $principalId) Contributor and Role Based Access Control Administrator on $ResourceGroupName."
-Write-Host "For the email agent, also give it Foundry Project Manager on the Foundry project. Its GitHub token goes in Key Vault."
+Write-Host "The email agent's GitHub token goes in Key Vault."

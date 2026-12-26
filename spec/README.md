@@ -3,6 +3,7 @@
 | File | Contents |
 | --- | --- |
 | [agenda-item.schema.json](agenda-item.schema.json) | JSON Schema for every item in the `events` container |
+| [agent-input.schema.json](agent-input.schema.json) | JSON Schema of the [email agent's](../src/email-agent) structured input, with its search filter |
 | [examples/email.json](examples/email.json) | An email item |
 | [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
 

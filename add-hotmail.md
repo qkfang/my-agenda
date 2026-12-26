@@ -6,7 +6,7 @@ Run in PowerShell 7 from the repository root.
 
 ```powershell
 az login
-.\infra\register-outlook.ps1 -Name hotmail2
+.\script\register-outlook.ps1 -Name hotmail2
 ```
 
 In the browser, choose **Use another account** and sign in with your second Hotmail.
