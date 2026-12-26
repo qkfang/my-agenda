@@ -282,6 +282,19 @@ naming its folder or label, such as **Inbox**. Folder tags, and the mailbox tags
 events, each have their own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
 
+### Calendar view
+
+The Calendar tab has two sub tabs. **View**, which opens first, lays events out as Outlook
+does, by **Day**, **Work week**, **Week** (the default, starting on Monday) or **Month**; the
+browser remembers which. **Today**, the arrows and the small month move between dates, and
+the boxes under **My calendars** show or hide each mailbox, in its
+[tag color](#tag-colors). Click an event to open it, or an empty slot to make a new one
+there. Cancelled and orphaned events are struck through. **List** is the list of events,
+with the filters and multiple selection described above; the filters do not change the view.
+
+The view shows what has been saved. A pull reads events only for the next 30 days, so
+earlier dates have what earlier pulls saved, and later ones mostly only what you added here.
+
 ### Tag colors
 
 Change the colors on the **Control plane**'s **Colors** tab: pick them, add or

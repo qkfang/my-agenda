@@ -42,7 +42,7 @@ test("when hosted, visitors who are not signed in get only the login screen", as
   assert.match(await login.text(), /href="\/\.auth\/login\/aad\?/);
   assert.equal((await fetch(`${base}/style.css`)).status, 200);
 
-  for (const path of ["/app.js", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals",
+  for (const path of ["/app.js", "/calendar.js", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals",
     "/api/control/mailboxes", "/api/options?mailbox=home", "/constructor"]) {
     assert.equal((await fetch(base + path)).status, 401, path);
   }

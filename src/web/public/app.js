@@ -1,4 +1,6 @@
 // Mail content is untrusted, so it is only ever added as text. Its HTML is shown only in a sandboxed frame.
+import { createCalendarView } from "./calendar.js";
+
 const filters = document.querySelector("#filters");
 const list = document.querySelector("#items");
 const more = document.querySelector("#more");
@@ -7,6 +9,10 @@ const detail = document.querySelector("#detail");
 const splitter = document.querySelector("#splitter");
 const newEvent = document.querySelector("#new-event");
 const agendaPage = document.querySelector("#agenda-page");
+const agendaHeader = agendaPage.querySelector("header");
+const listPane = document.querySelector("#list");
+const calendarPane = document.querySelector("#calendar-view");
+const calendarTabs = document.querySelector("#calendar-tabs");
 const controlPage = document.querySelector("#control-page");
 const controlStatus = document.querySelector("#control-status");
 const signInStatus = document.querySelector("#signin-status");
@@ -114,6 +120,9 @@ let openId = null;
 const narrow = matchMedia("(max-width: 720px)");
 // Whether it belongs under a row, also while the list is being loaded again.
 let underRow = false;
+// Which sub tab of Calendar is chosen: the View or the List.
+let calendarTab = "view";
+const viewing = () => filters.elements.type.value === "calendar" && calendarTab === "view";
 const approvalsPage = document.querySelector("#approvals-page");
 const approvalsStatus = document.querySelector("#approvals-status");
 const pendingActions = document.querySelector("#pending-actions");
@@ -276,9 +285,13 @@ function colorFolder(tag) {
 }
 
 // Each mailbox gets its own color, by its place among the mailbox names.
+function mailboxColor(name) {
+  const place = [...new Set(mailboxes.map((item) => item.name))].sort().indexOf(name);
+  return colors.mailboxes[place % colors.mailboxes.length];
+}
+
 function colorMailbox(tag) {
-  const place = [...new Set(mailboxes.map((item) => item.name))].sort().indexOf(tag.dataset.mailbox);
-  paint(tag, colors.mailboxes[place % colors.mailboxes.length]);
+  paint(tag, mailboxColor(tag.dataset.mailbox));
 }
 
 function row(item) {
@@ -888,14 +901,15 @@ async function bulkAct(targets, change) {
 function highlight(id) {
   list.querySelector("[aria-current]")?.removeAttribute("aria-current");
   list.querySelector(`[data-id="${CSS.escape(id ?? "")}"]`)?.setAttribute("aria-current", "true");
+  calendarView.highlight(id);
 }
 
 /**
  * Puts the open record's panel under its row on a narrow screen, and otherwise beside the list,
- * which is also where it goes when the list has no row for the record.
+ * which is also where it goes when the list has no row for the record or the calendar is shown.
  */
 function placeDetail() {
-  const line = narrow.matches && openId && rowFor(openId);
+  const line = narrow.matches && !viewing() && openId && rowFor(openId);
   underRow = Boolean(line);
   if (line) {
     if (detail.parentElement !== line) line.append(detail);
@@ -904,13 +918,38 @@ function placeDetail() {
   }
 }
 
-/** Brings the row holding the panel to the top of the screen. */
+/** Brings the row holding the panel, or above the calendar the panel itself, to the top of the screen. */
 function scrollToDetail() {
-  if (!detail.hidden && list.contains(detail)) detail.parentElement.scrollIntoView();
+  if (detail.hidden) return;
+  if (list.contains(detail)) detail.parentElement.scrollIntoView();
+  else if (narrow.matches && viewing()) detail.scrollIntoView();
+}
+
+/** Shows the calendar in place of the filters and list on the View sub tab. */
+function showLayout() {
+  const view = viewing();
+  agendaPage.classList.toggle("viewing", view);
+  agendaHeader.hidden = view;
+  listPane.hidden = view;
+  calendarPane.hidden = !view;
+  for (const tab of calendarTabs.children) tab.setAttribute("aria-selected", tab.dataset.tab === calendarTab);
+}
+
+/** Every event on the days from one up to another, a page at a time. */
+async function eventsBetween(from, to) {
+  const found = [];
+  for (let offset = 0; offset !== null;) {
+    const page = await api(`/api/items?${new URLSearchParams({ type: "calendar", offset, ...rangeQuery(from, to) })}`);
+    found.push(...page.items);
+    offset = page.next;
+  }
+  return found;
 }
 
 async function load(offset = 0) {
   const request = ++listRequest;
+  // The calendar shows the same events, so it is read again whenever the list starts over.
+  if (offset === 0 && viewing()) calendarView.load();
   const query = new URLSearchParams(new FormData(filters));
   query.set("offset", offset);
   // Emails are looked back over, and events ahead.
@@ -1205,14 +1244,15 @@ function repeatFields(start) {
   };
 }
 
-/** Edits the given event, or creates one. */
-function eventForm(record) {
+/** Edits the given event, or creates one, at the times of a slot clicked in the calendar. */
+function eventForm(record, slot) {
   detailRequest++;
   shownId = null;
   detail.hidden = false;
   openId = record?.id ?? null;
   placeDetail();
   const data = record?.data;
+  const given = data ?? slot;
   const form = element("form");
   const subject = element("input");
   subject.required = true;
@@ -1223,21 +1263,21 @@ function eventForm(record) {
   location.value = data?.location ?? "";
   const allDay = element("input");
   allDay.type = "checkbox";
-  allDay.checked = Boolean(data?.isAllDay);
+  allDay.checked = Boolean(given?.isAllDay);
   const start = element("input");
   const end = element("input");
   start.required = end.required = true;
 
   const now = new Date();
   now.setMinutes(0, 0, 0);
-  const from = data?.start ?? new Date(now.getTime() + 3_600_000).toISOString();
-  const to = data?.end ?? new Date(now.getTime() + 7_200_000).toISOString();
+  const from = given?.start ?? new Date(now.getTime() + 3_600_000).toISOString();
+  const to = given?.end ?? new Date(now.getTime() + 7_200_000).toISOString();
   const fill = (first, last, dates) => {
     start.type = end.type = dates ? "date" : "datetime-local";
     start.value = dates ? first.slice(0, 10) : localInput(first);
     end.value = dates ? last.slice(0, 10) : localInput(last);
   };
-  if (data?.isAllDay) fill(from, addDays(to, -1), true);
+  if (given?.isAllDay) fill(from, addDays(to, -1), true);
   else fill(from, to, false);
   allDay.addEventListener("change", () => {
     const day = start.value.slice(0, 10) || localInput(now).slice(0, 10);
@@ -1299,6 +1339,7 @@ function eventForm(record) {
   detail.replaceChildren(element("h2", record ? "Edit event" : "New event"), ...note,
     element("p", "", "message"), form);
   detail.scrollTop = 0;
+  scrollToDetail();
 }
 
 function fields(record) {
@@ -2109,6 +2150,7 @@ function openFromHome(item) {
   location.hash = `#${item.type}`;
   // Switched now, as switching after would close the record being opened.
   showType(item.type);
+  if (item.type === "calendar") calendarView.goTo(localTime(item.dateTime, item.isAllDay));
   open(item);
 }
 
@@ -2272,6 +2314,7 @@ function showType(type) {
   shownId = null;
   detail.hidden = true;
   clearTimeout(typing);
+  showLayout();
   load();
 }
 
@@ -2326,6 +2369,7 @@ function useColors(value) {
   // Rows may have been listed before the colors arrived.
   document.querySelectorAll(".tag[data-folder]").forEach(colorFolder);
   document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
+  calendarView.render();
   // Unsaved changes are kept.
   if (!colorsChanged) editColors();
 }
@@ -2432,6 +2476,7 @@ async function loadMailboxes() {
   newEvent.disabled = mailboxes.length === 0;
   // Rows listed before the mailboxes arrived have no color yet.
   document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
+  calendarView.render();
   renderColorEditor();
 }
 
@@ -2581,6 +2626,22 @@ allAction.addEventListener("click", () => {
   filtersChanged(0);
 });
 newEvent.addEventListener("click", () => eventForm());
+const calendarView = createCalendarView({
+  root: calendarPane,
+  fetchEvents: eventsBetween,
+  mailboxes: () => mailboxes,
+  colorOf: mailboxColor,
+  openEvent: (item) => open(item),
+  newEvent: (slot) => eventForm(undefined, slot),
+});
+for (const tab of calendarTabs.children) {
+  tab.addEventListener("click", () => {
+    calendarTab = tab.dataset.tab;
+    showLayout();
+    placeDetail();
+    if (viewing()) calendarView.load();
+  });
+}
 chatForm.addEventListener("submit", (event) => {
   event.preventDefault();
   sendChat();

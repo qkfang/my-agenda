@@ -11,6 +11,7 @@ const CATEGORIES = ["Action", "Info", "Clean"];
 const FILES: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
+  "/calendar.js": ["calendar.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
 };
 // All that is served when no one is signed in.

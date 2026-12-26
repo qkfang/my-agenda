@@ -60,6 +60,10 @@
     </div>
   </section>
   <div id="agenda-page" class="page" hidden>
+  <div id="calendar-tabs" class="tabs" role="tablist" aria-label="Calendar layout" data-only="calendar" hidden>
+    <button type="button" role="tab" data-tab="view">View</button>
+    <button type="button" role="tab" data-tab="list">List</button>
+  </div>
   <header>
     <form id="filters">
       <!-- Set by the Email and Calendar tabs. -->
@@ -174,6 +178,7 @@
     </div>
   </header>
   <main>
+    <section id="calendar-view" aria-label="Calendar" hidden></section>
     <section id="list" aria-label="Items">
       <div class="summary">
         <label class="check"><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled></label>
