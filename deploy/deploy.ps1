@@ -5,9 +5,18 @@ Deploys infra/main.bicep with infra/main.bicepparam.
 .DESCRIPTION
 Runs against the currently selected Azure CLI subscription and lists each
 resource's status while the deployment runs.
+
+.PARAMETER ConnectUserObjectId
+Entra object ID of the person who may use the web app. Defaults to whoever
+deploys, so pass it when a pipeline deploys.
 #>
 [CmdletBinding()]
-param([string] $ResourceGroupName = 'rg-my-agenda')
+param(
+  [string] $ResourceGroupName = 'rg-my-agenda',
+  # An empty value is rejected, so a pipeline cannot fall back to its own identity.
+  [ValidateNotNullOrEmpty()]
+  [string] $ConnectUserObjectId
+)
 
 $ErrorActionPreference = 'Stop'
 $templateFile = Join-Path $PSScriptRoot '..\infra\main.bicep'
@@ -35,9 +44,12 @@ if ((Invoke-Az group exists --name $ResourceGroupName) -ne 'true') {
 $deployment = "main-$(Get-Date -Format 'yyyyMMdd-HHmmss')"
 $target = '--resource-group', $ResourceGroupName, '--name', $deployment
 
+$overrides = @()
+if ($ConnectUserObjectId) { $overrides = '--parameters', "connectUserObjectId=$ConnectUserObjectId" }
+
 Write-Log "Starting deployment $deployment in $ResourceGroupName"
 Invoke-Az deployment group create @target `
-  --template-file $templateFile --parameters $parameterFile --no-wait --output none
+  --template-file $templateFile --parameters $parameterFile @overrides --no-wait --output none
 
 $reported = @{}
 do {

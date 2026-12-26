@@ -4,8 +4,10 @@ import { findAccount, loadAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { applyAction, parseAction } from "./actions.js";
 import { IntegrationError } from "./errors.js";
+import { listMailboxes, recordPull } from "./mailboxes.js";
+import type { PullOutcome } from "./mailboxes.js";
 import { openMailbox, pullAccount } from "./pull.js";
-import { itemStore, snapshotFile } from "./storage.js";
+import { itemStore, snapshotFile, statusStore } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -18,16 +20,29 @@ function report(error: unknown, context: InvocationContext, account?: string): I
   return safe;
 }
 
+/** The status is only for display, so failing to save it does not fail the pull. */
+async function record(account: Account, outcome: PullOutcome, context: InvocationContext) {
+  try {
+    const store = statusStore();
+    if (store) await recordPull(account, outcome, store);
+  } catch (error) {
+    report(error, context, account.name);
+  }
+}
+
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
 async function pull(accounts: Account[], context: InvocationContext) {
   const results: object[] = [];
   const failures: IntegrationError[] = [];
   for (const account of accounts) {
     try {
-      results.push(await pullAccount(account));
+      const result = await pullAccount(account);
+      await record(account, result, context);
+      results.push(result);
     } catch (error) {
       const safe = report(error, context, account.name);
       failures.push(safe);
+      await record(account, { error: safe.message }, context);
       results.push({ account: account.name, error: safe.message });
     }
   }
@@ -56,6 +71,16 @@ app.http("mailPull", {
     const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context);
     const status = failures.length === results.length ? failures[0]!.status : 200;
     return { status, jsonBody: { accounts: results } };
+  }),
+});
+
+app.http("mailMailboxes", {
+  route: "mailboxes",
+  methods: ["GET"],
+  authLevel: "function",
+  handler: http(async () => {
+    const statuses = await statusStore()?.list() ?? [];
+    return { jsonBody: listMailboxes(await loadAccounts(), statuses) };
   }),
 });
 

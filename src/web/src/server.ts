@@ -97,17 +97,22 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
 async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const url = new URL(request.url ?? "/", "http://localhost");
-  if (request.method === "POST" && url.pathname === "/api/actions") {
+  if (request.method === "POST" && (url.pathname === "/api/actions" || url.pathname === "/api/control/pull")) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request);
     if (body === undefined) return json(response, 413, { error: "The request is too large." });
-    return forward(response, options, "actions", body);
+    if (url.pathname === "/api/actions") return forward(response, options, "actions", body);
+    const mailbox = url.searchParams.get("mailbox");
+    // Without a name, the Function App would pull every mailbox in one long request.
+    if (!mailbox) return json(response, 400, { error: "Choose a mailbox." });
+    return forward(response, options, `pull?${new URLSearchParams({ account: mailbox })}`, body);
   }
   if (request.method !== "GET") return json(response, 405, { error: "That method is not supported." });
   if (url.pathname === "/api/options") {
     const account = new URLSearchParams({ account: url.searchParams.get("mailbox") ?? "" });
     return forward(response, options, `options?${account}`);
   }
+  if (url.pathname === "/api/control/mailboxes") return forward(response, options, "mailboxes");
 
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
   if (file) {

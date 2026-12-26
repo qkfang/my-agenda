@@ -5,8 +5,17 @@ const more = document.querySelector("#more");
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
 const newEvent = document.querySelector("#new-event");
+const agendaPage = document.querySelector("#agenda-page");
+const controlPage = document.querySelector("#control-page");
+const controlStatus = document.querySelector("#control-status");
+const mailboxRows = document.querySelector("#mailbox-rows");
+const pullAll = document.querySelector("#pull-all");
 
 let next = null;
+let statuses = [];
+let statusRequest = 0;
+const pulling = new Set();
+const pullErrors = new Map();
 let listRequest = 0;
 let detailRequest = 0;
 let mailboxes = [];
@@ -32,7 +41,8 @@ async function api(path, body) {
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (response.status === 401) throw new Error("Signed out. Reload the page.");
   const value = await response.json().catch(() => undefined);
-  if (!response.ok) throw new Error(value?.error ?? `HTTP ${response.status}`);
+  // A failed pull reports its reason per mailbox.
+  if (!response.ok) throw new Error(value?.error ?? value?.accounts?.[0]?.error ?? `HTTP ${response.status}`);
   return value;
 }
 
@@ -74,7 +84,7 @@ function row(item) {
   const meta = element("span", undefined, "meta");
   meta.append(
     element("span", item.type === "email" ? "Email" : "Event", `tag ${item.type}`),
-    element("span", item.mailbox.name, "tag"),
+    element("span", item.mailbox.address || item.mailbox.name, "tag"),
     ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
     ...(item.isFlagged ? [element("span", "⚑ Flagged", "flag")] : []),
     element("time", when(item.dateTime, item.isAllDay)),
@@ -368,6 +378,95 @@ async function open(item) {
   }
 }
 
+function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events }) {
+  const account = element("td");
+  account.append(element("strong", address || name),
+    element("span", [address ? name : "", provider].filter(Boolean).join(" · "), "about"));
+
+  const fetched = element("td", lastFetchedAt ? when(lastFetchedAt) : "Never");
+  fetched.dataset.label = "Last fetched";
+
+  const failure = pullErrors.get(name) ?? lastError;
+  const state = pulling.has(name) ? "Pulling…"
+    : failure ? failure
+    : lastFetchedAt ? `OK · ${emails ?? 0} emails, ${events ?? 0} events` : "Not pulled yet";
+  const result = element("td", state, failure && !pulling.has(name) ? "failed" : undefined);
+  result.dataset.label = "Status";
+
+  const action = element("td");
+  const run = button("Pull now", () => pull(name));
+  run.disabled = pulling.has(name);
+  run.setAttribute("aria-label", `Pull ${name} now`);
+  action.append(run);
+
+  const line = element("tr");
+  line.append(account, fetched, result, action);
+  return line;
+}
+
+function renderMailboxes() {
+  mailboxRows.replaceChildren(...statuses.map(mailboxRow));
+  pullAll.disabled = pulling.size > 0 || statuses.length === 0;
+}
+
+async function loadStatuses() {
+  const request = ++statusRequest;
+  controlStatus.textContent = statuses.length ? "" : "Loading…";
+  try {
+    const value = await api("/api/control/mailboxes");
+    if (request !== statusRequest) return;
+    statuses = value;
+    controlStatus.textContent = statuses.length ? "" : "No mailboxes.";
+  } catch (error) {
+    if (request !== statusRequest) return;
+    controlStatus.textContent = `Could not load mailboxes: ${error.message}`;
+  }
+  renderMailboxes();
+}
+
+async function pull(name) {
+  if (pulling.has(name)) return;
+  pulling.add(name);
+  pullErrors.delete(name);
+  renderMailboxes();
+  try {
+    await api(`/api/control/pull?${new URLSearchParams({ mailbox: name })}`, {});
+  } catch (error) {
+    pullErrors.set(name, error.message);
+  }
+  await loadStatuses();
+  pulling.delete(name);
+  renderMailboxes();
+  load();
+  loadMailboxes();
+}
+
+function navigate() {
+  const control = location.hash === "#control";
+  agendaPage.hidden = control;
+  controlPage.hidden = !control;
+  for (const link of document.querySelectorAll("nav a")) {
+    if (link.hash === (control ? "#control" : "#agenda")) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  if (control) loadStatuses();
+}
+
+async function loadMailboxes() {
+  try {
+    mailboxes = await api("/api/mailboxes");
+  } catch {
+    // The list still works; only the mailbox filter and new events are missing.
+    return;
+  }
+  const select = filters.elements.mailbox;
+  const selected = select.value;
+  select.replaceChildren(select.options[0],
+    ...mailboxes.map((mailbox) => new Option(`${mailbox.name} (${mailbox.address})`, mailbox.name)));
+  select.value = selected;
+  newEvent.disabled = mailboxes.length === 0;
+}
+
 let typing;
 filters.addEventListener("input", () => {
   clearTimeout(typing);
@@ -376,14 +475,12 @@ filters.addEventListener("input", () => {
 filters.addEventListener("submit", (event) => event.preventDefault());
 more.addEventListener("click", () => load(next));
 newEvent.addEventListener("click", () => eventForm());
+pullAll.addEventListener("click", async () => {
+  // One request per mailbox, so each shows its own progress and stays within the request time limit.
+  for (const { name } of statuses) await pull(name);
+});
+addEventListener("hashchange", navigate);
 
+navigate();
 load();
-try {
-  mailboxes = await api("/api/mailboxes");
-  for (const mailbox of mailboxes) {
-    filters.elements.mailbox.append(new Option(`${mailbox.name} (${mailbox.address})`, mailbox.name));
-  }
-  newEvent.disabled = mailboxes.length === 0;
-} catch {
-  // The list still works; only the mailbox filter and new events are missing.
-}
+loadMailboxes();

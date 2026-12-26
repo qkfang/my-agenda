@@ -7,8 +7,13 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <header>
+  <nav aria-label="Sections">
     <h1>My Agenda</h1>
+    <a href="#agenda">Agenda</a>
+    <a href="#control">Control plane</a>
+  </nav>
+  <div id="agenda-page" class="page">
+  <header>
     <form id="filters">
       <select name="type" aria-label="Type">
         <option value="">Everything</option>
@@ -35,6 +40,20 @@
     </section>
     <article id="detail" aria-label="Record" hidden></article>
   </main>
+  </div>
+  <section id="control-page" class="page" aria-labelledby="control-title" hidden>
+    <div class="row">
+      <h2 id="control-title">Mailboxes</h2>
+      <button id="pull-all" type="button" disabled>Pull all</button>
+    </div>
+    <p id="control-status" role="status"></p>
+    <table>
+      <thead>
+        <tr><th>Mailbox</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
+      </thead>
+      <tbody id="mailbox-rows"></tbody>
+    </table>
+  </section>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

@@ -31,6 +31,7 @@ export async function pullAccount(account: Account) {
   await snapshotFile(account.name).write(JSON.stringify(snapshot));
   return {
     account: account.name,
+    address,
     ...(items && { items }),
     pulledAt: snapshot.pulledAt,
     emails: snapshot.emails.length,

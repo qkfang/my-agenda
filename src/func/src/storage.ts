@@ -3,6 +3,7 @@ import type { Container } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AgendaItem, ItemStore } from "./items.js";
+import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 
 export interface TextFile {
   read(): Promise<string | undefined>;
@@ -46,16 +47,38 @@ function blobFile(containerName: string, blobName: string): TextFile {
   };
 }
 
-let container: Container | undefined;
+let cosmos: CosmosClient | undefined;
+
+function cosmosContainer(endpoint: string, database: string, name: string): Container {
+  cosmos ??= new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() });
+  return cosmos.database(database).container(name);
+}
+
+/** Returns undefined when the config container is not configured. */
+export function statusStore(): StatusStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONFIG_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  const config = cosmosContainer(endpoint, database, name);
+  return {
+    async read(id) {
+      return (await config.item(id, "mailbox").read<MailboxStatus>()).resource;
+    },
+    async list() {
+      const query = "SELECT * FROM c WHERE c.type = 'mailbox'";
+      return (await config.items.query<MailboxStatus>(query).fetchAll()).resources;
+    },
+    async save(status) {
+      await config.items.upsert(status);
+    },
+  };
+}
 
 /** Returns undefined when Cosmos DB is not configured, as when running locally. */
 export function itemStore(): ItemStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
   if (!endpoint) return undefined;
   if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
-  container ??= new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() })
-    .database(database).container(name);
-  const items = container;
+  const items = cosmosContainer(endpoint, database, name);
   return {
     async read(id, type) {
       return (await items.item(id, type).read<AgendaItem>()).resource;

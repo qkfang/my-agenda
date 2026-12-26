@@ -14,9 +14,9 @@ flowchart LR
   A <--> F
   F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
   F --> B[(Private blobs<br/>snapshots)]
-  F --> C[(Cosmos DB<br/>events)]
+  F --> C[(Cosmos DB<br/>events, config)]
   C -- read only --> W[Web app]
-  W -- changes --> F
+  W -- changes and pulls --> F
   Y[You, signed in with Entra ID] --> W
 ```
 
@@ -30,6 +30,8 @@ refreshes the sign-in by itself on every pull.
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
 | `infra` | Bicep template, parameter file and registration scripts |
 | `deploy` | Scripts that create the Azure resources and publish both apps |
+| `.github/workflows` | [GitHub Actions](#deploy-with-github-actions) that run those scripts |
+| `script` | `run.ps1` runs the web app on your computer |
 
 ## Set up
 
@@ -56,8 +58,8 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events` container,
-account keys disabled) and a web app on the Free (F1) App Service plan.
+It includes a serverless Cosmos DB account (`myag` database, `events` and `config`
+containers, account keys disabled) and a web app on the Free (F1) App Service plan.
 
 **3. Add mailboxes** (see below)
 
@@ -68,17 +70,59 @@ account keys disabled) and a web app on the Free (F1) App Service plan.
 .\deploy\publish-web.ps1
 ```
 
+## Deploy with GitHub Actions
+
+| Workflow | Runs | On a push to `main` that changes |
+| --- | --- | --- |
+| `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
+| `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func`, including `accounts.json` |
+| `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
+
+Each one also runs when its own workflow or script changes, and can be started from
+the **Actions** tab.
+
+Set up once:
+
+```powershell
+az login
+.\infra\register-github.ps1
+```
+
+This creates the `sp-github-01` service principal but assigns it no roles. Give it
+**Contributor** and **Role Based Access Control Administrator** on `rg-my-agenda`
+(**Access control (IAM) > Add role assignment** in the portal).
+
+Add the two values it prints as repository secrets (**Settings > Secrets and
+variables > Actions**):
+
+| Secret | Value |
+| --- | --- |
+| `AZURE_CREDENTIALS` | JSON with the service principal's `clientId`, `clientSecret`, `tenantId` and `subscriptionId` |
+| `CONNECT_USER_OBJECT_ID` | Your own object ID. Without it, the pipeline would give web app access to itself instead of you |
+
+The client secret expires after one year. Run the script again to replace it, then
+update `AZURE_CREDENTIALS`.
+
+The workflows run independently. When one push changes more than the infrastructure,
+or on a first deployment, check that `10-infra` succeeded, then re-run `20-func` or
+`30-web` if it failed.
+
 ## Mailboxes
 
 Each type has a script that adds a mailbox to `src/func/data/accounts.json`,
 registers the app if needed and opens the browser to sign in:
 
 ```powershell
-.\infra\register-outlook.ps1 -Name hotmail
+.\infra\register-outlook.ps1 -Name hotmail-work
 .\infra\register-m365.ps1 -Name work
 .\infra\register-gmail.ps1 -Name gmail -ClientId <Google client ID>
 .\deploy\publish-func.ps1   # the Function App reads the list it was published with
 ```
+
+`-Name` is your own label for the mailbox. An existing name signs that mailbox in
+again; a new name adds another mailbox. In the browser, pick the matching account,
+using **Use another account** if it is not offered. For a walkthrough, see
+[Add a second Hotmail](add-hotmail.md).
 
 | Script | Provider | Account | App registration, one per type |
 | --- | --- | --- | --- |
@@ -90,9 +134,11 @@ Another mailbox of the same type reuses the client ID already in `accounts.json`
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
 `<name>.json` in the `mail-auth` blob container.
 
-Names use lowercase letters, digits and hyphens. To sign in again, run the same
-command again. To remove a mailbox, delete its entry from `accounts.json` and
-publish. Its saved items and sign-in stay until you delete them.
+Names use lowercase letters, digits and hyphens. To remove a mailbox, delete its
+entry from `accounts.json` and publish. Its saved items and sign-in stay until you
+delete them. Renaming a mailbox counts as removing it and adding a new one: sign in
+under the new name, and expect its mail and events to be saved again beside the
+old items.
 
 **Microsoft 365:** if the account belongs to another organization, its
 administrator will usually need to grant consent before you can sign in.
@@ -114,11 +160,21 @@ repository or the app settings.
 ## Web app
 
 Open <https://web-myag.azurewebsites.net> and sign in with the account you deployed
-with. Only that account is allowed. You can filter by type, mailbox and upcoming
+with. Only that account is allowed. The bar at the top switches between **Agenda**
+and **Control plane**. In Agenda you can filter by type, mailbox and upcoming
 dates, search, and open any record to see all its fields and JSON.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
+
+### Control plane
+
+Lists every mailbox in `accounts.json` with when it was last fetched and whether the
+latest pull worked. **Pull now** fetches one mailbox straight away, and **Pull all**
+does each in turn. A mailbox shows **Never** until it is pulled successfully.
+
+It needs the Function App, so it is not available with `run.ps1 -ReadOnly`. After
+updating from a version without it, run `deploy.ps1` and publish both apps.
 
 ### Changes you can make
 
@@ -142,10 +198,10 @@ mail or invitations:
 
 A mailbox must allow changes first. Sign-ins made before this feature, or a
 "Sign in to this mailbox again" message, are fixed by registering it again with the
-script for its type:
+script for its type and its name in `accounts.json`:
 
 ```powershell
-.\infra\register-outlook.ps1 -Name hotmail
+.\infra\register-outlook.ps1 -Name hotmail-qkfang
 ```
 
 Pulls ask only for read access. Changes use `Mail.ReadWrite` and
@@ -156,16 +212,11 @@ To run the web app on your computer against the deployed database (uses your
 `az login`):
 
 ```powershell
-Set-Location .\src\web
-npm ci
-$env:COSMOS_ENDPOINT = az cosmosdb show -g rg-my-agenda -n cosmos-myag --query documentEndpoint -o tsv
-$env:COSMOS_DATABASE = "myag"
-$env:COSMOS_CONTAINER = "events"
-npm start   # http://localhost:8080, reachable only from this computer
+.\script\run.ps1   # http://localhost:8080, reachable only from this computer
 ```
 
-Run this way it is read-only. To allow changes, also set `$env:FUNCTION_URL` and
-`$env:FUNCTION_KEY` to the Function App's address and function key.
+Changes made this way are made in your real mailboxes. Add `-ReadOnly` to prevent
+them, and use `-Port` to listen on another port.
 
 ## Function App
 
@@ -173,7 +224,7 @@ Run this way it is read-only. To allow changes, also set `$env:FUNCTION_URL` and
 $base = "https://func-myag.azurewebsites.net/api"
 $key = az functionapp keys list -g rg-my-agenda -n func-myag --query functionKeys.default -o tsv
 Invoke-RestMethod -Method Post "$base/pull" -Headers @{ "x-functions-key" = $key }
-Invoke-RestMethod "$base/snapshot?account=hotmail" -Headers @{ "x-functions-key" = $key }
+Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functions-key" = $key }
 ```
 
 | Function | Purpose |
@@ -181,6 +232,7 @@ Invoke-RestMethod "$base/snapshot?account=hotmail" -Headers @{ "x-functions-key"
 | `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every hour |
+| `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
 | `POST /api/actions` | Make one change; used by the web app (`src/func/src/actions.ts`) |
 
@@ -218,6 +270,11 @@ A pull creates new items, rewrites changed ones and leaves the rest untouched.
 Items are never deleted, so an event removed from a calendar stays in Cosmos DB.
 A failed pull can leave some items saved; the next pull completes them.
 
+The `config` container holds one item per mailbox (`id` is its name, partition key
+`/type` is `mailbox`), updated by every pull: `provider`, `address`,
+`lastFetchedAt` (last successful pull), `lastAttemptAt`, `lastError`, and the
+`emails` and `events` counts.
+
 ## Run the Function App locally
 
 Start [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite),
@@ -226,7 +283,7 @@ then in `src/func`:
 ```powershell
 Copy-Item .\local.settings.example.json .\local.settings.json
 $env:AzureWebJobsStorage = "UseDevelopmentStorage=true"
-npm run connect -- hotmail
+npm run connect -- hotmail-qkfang
 npm start
 ```
 
@@ -236,7 +293,8 @@ snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 ## Good to know
 
 - **Signing in again:** if you change your password, revoke access or leave the app
-  stopped for months, that mailbox returns HTTP 409. Register it again.
+  stopped for months, that mailbox returns HTTP 409. Register it again under the same
+  name.
 - **Tokens:** the `mail-auth` blob container holds the sign-ins, which can read and
   change your mailboxes. Only the Function App and the person who deployed get access
   to it. Azurite stores it unencrypted on your computer.

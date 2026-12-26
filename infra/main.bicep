@@ -71,6 +71,17 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
         }
       }
     }
+
+    // The app's own records, such as when each mailbox was last pulled.
+    resource config 'containers' = {
+      name: 'config'
+      properties: {
+        resource: {
+          id: 'config'
+          partitionKey: { paths: ['/type'], kind: 'Hash' }
+        }
+      }
+    }
   }
 }
 
@@ -119,6 +130,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
+        { name: 'COSMOS_CONFIG_CONTAINER', value: cosmos::database::config.name }
       ]
     }
     functionAppConfig: {

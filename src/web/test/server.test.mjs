@@ -71,6 +71,29 @@ test("forwards changes to the Function App only for requests made by this site",
   assert.equal((await fetch(`${readOnly}/api/options?mailbox=home`)).status, 501);
 });
 
+test("the control plane lists mailboxes and pulls one at a time, only for this site", async () => {
+  const sent = [];
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url, init) => {
+    sent.push([url, init.method]);
+    return Response.json([]);
+  } };
+  const base = await start({ hosted: false, functionApp });
+  const post = (path, origin = base) => fetch(base + path,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: "{}" });
+
+  assert.equal((await post("/api/control/pull?mailbox=home", "https://evil.example")).status, 403);
+  assert.equal((await post("/api/control/pull")).status, 400);
+  assert.equal((await fetch(`${base}/api/control/pull?mailbox=home`)).status, 404);
+  assert.equal(sent.length, 0);
+
+  assert.equal((await fetch(`${base}/api/control/mailboxes`)).status, 200);
+  assert.equal((await post("/api/control/pull?mailbox=a%26b")).status, 200);
+  assert.deepEqual(sent, [
+    ["https://func.example/api/mailboxes", "GET"],
+    ["https://func.example/api/pull?account=a%26b", "POST"],
+  ]);
+});
+
 test("filters are passed to Cosmos DB as parameters", () => {
   const filter = parseFilter(new URLSearchParams(
     { type: "calendar", mailbox: "home", q: "x' OR 1=1", upcoming: "true", order: "oldest", offset: "-5" },

@@ -1,0 +1,39 @@
+name: 30-web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/web/**
+      - deploy/publish-web.ps1
+      - .github/workflows/30-web.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: 30-web
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Test
+        working-directory: src/web
+        run: |
+          npm ci
+          npm test
+
+      - uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Publish web app
+        shell: pwsh
+        run: ./deploy/publish-web.ps1

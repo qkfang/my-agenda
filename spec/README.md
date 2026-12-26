@@ -7,6 +7,8 @@
 | [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
 
 - Database `myag`, container `events`, partition key `/type`.
+- The separate `config` container holds mailbox pull status, not agenda items; see
+  `src/func/src/mailboxes.ts`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
 - Actions in the web app update the item at once. Deleting an event there removes its item.
 - Optional fields are left out when the mail service does not return them.

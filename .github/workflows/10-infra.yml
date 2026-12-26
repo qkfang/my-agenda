@@ -1,0 +1,32 @@
+name: 10-infra
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - infra/main.bicep
+      - infra/main.bicepparam
+      - deploy/deploy.ps1
+      - .github/workflows/10-infra.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: 10-infra
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: azure/login@v1
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy Bicep
+        shell: pwsh
+        env:
+          CONNECT_USER_OBJECT_ID: ${{ secrets.CONNECT_USER_OBJECT_ID }}
+        run: ./deploy/deploy.ps1 -ConnectUserObjectId $env:CONNECT_USER_OBJECT_ID
