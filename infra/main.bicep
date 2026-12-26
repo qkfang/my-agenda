@@ -410,6 +410,22 @@ resource registryConnection 'Microsoft.CognitiveServices/accounts/projects/conne
   dependsOn: [foundry::gpt]
 }
 
+// Foundry traces agents to Application Insights, and gives hosted agents its connection string.
+resource insightsConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01' = {
+  parent: foundry::project
+  name: insights.name
+  properties: {
+    category: 'AppInsights'
+    target: insights.id
+    authType: 'ApiKey'
+    isSharedToAll: true
+    credentials: { key: insights.properties.ConnectionString }
+    metadata: { ApiType: 'Azure', ResourceId: insights.id }
+  }
+  // The account rejects changes to two child resources at once.
+  dependsOn: [registryConnection]
+}
+
 // Foundry pulls agent images as the project's identity.
 resource projectRegistryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: registry
