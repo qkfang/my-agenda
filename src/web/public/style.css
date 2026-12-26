@@ -40,6 +40,16 @@ ul { list-style: none; margin: 0; padding: 0; }
 .meta time { margin-left: auto; }
 .tag { padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
 .tag.calendar { border-color: var(--accent); }
+/* One per mailbox. See-through, so the text stays readable in light and dark. */
+.tag[data-color] { border-color: transparent; }
+.tag[data-color="0"] { background: #3b82f640; }
+.tag[data-color="1"] { background: #f9731640; }
+.tag[data-color="2"] { background: #22c55e40; }
+.tag[data-color="3"] { background: #a855f740; }
+.tag[data-color="4"] { background: #ec489940; }
+.tag[data-color="5"] { background: #14b8a640; }
+.tag[data-color="6"] { background: #eab30840; }
+.tag[data-color="7"] { background: #ef444440; }
 .about { font-size: 13px; opacity: 0.75; }
 .close { float: right; }
 #detail form:not(.row) { display: block; }

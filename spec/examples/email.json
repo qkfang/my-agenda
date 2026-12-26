@@ -21,8 +21,16 @@
     "preview": "Your booking is confirmed.",
     "webLink": "https://outlook.live.com/owa/?ItemID=example",
     "body": "Your booking is confirmed.\nSee you soon.",
-    "categories": ["Travel"],
+    "categories": ["Travel", "Info"],
     "isFlagged": false,
     "folder": { "id": "inbox", "name": "Inbox" }
+  },
+  "agent": {
+    "name": "email-agent",
+    "decision": "Info",
+    "reasoning": "A booking confirmation with nothing to do.",
+    "label": "Info",
+    "model": "gpt-5.4",
+    "decidedAt": "2026-12-26T01:00:00.000Z"
   }
 }

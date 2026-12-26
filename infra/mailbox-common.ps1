@@ -75,7 +75,7 @@ function Add-Mailbox(
 
   if (-not $SkipConnect) {
     # Fails here if deploy\deploy.ps1 has not created the vault.
-    $vaultUrl = Invoke-Az keyvault show --resource-group $ResourceGroupName --name kv-mail-myag `
+    $vaultUrl = Invoke-Az keyvault show --resource-group $ResourceGroupName --name kv-myag `
       --query properties.vaultUri --output tsv
 
     # npm.ps1 drops the "--" that passes the mailbox name through to the script.

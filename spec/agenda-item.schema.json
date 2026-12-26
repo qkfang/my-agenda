@@ -35,7 +35,11 @@
     "fetchedAt": { "$ref": "#/$defs/time", "description": "When the item was first saved." },
     "updatedAt": { "$ref": "#/$defs/time", "description": "When the saved content last changed." },
     "contentHash": { "$ref": "#/$defs/hash", "description": "SHA-256 of the mailbox and data, to detect changes." },
-    "data": { "type": "object" }
+    "data": { "type": "object" },
+    "agent": {
+      "$ref": "#/$defs/agentReview",
+      "description": "How the email agent judged the email. Only on emails it has labelled."
+    }
   },
   "allOf": [
     {
@@ -44,10 +48,29 @@
     },
     {
       "if": { "properties": { "type": { "const": "calendar" } } },
-      "then": { "properties": { "data": { "$ref": "#/$defs/calendarEvent" } } }
+      "then": { "properties": { "data": { "$ref": "#/$defs/calendarEvent" }, "agent": false } }
     }
   ],
   "$defs": {
+    "agentReview": {
+      "type": "object",
+      "required": ["name", "decision", "reasoning", "label", "decidedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "The agent that decided, such as email-agent." },
+        "decision": {
+          "enum": ["Action", "Info", "Clean"],
+          "description": "Suggested processing. Action: review and do something. Info: nothing to do. Clean: advertising or spam that could be deleted."
+        },
+        "reasoning": { "type": "string", "maxLength": 1000, "description": "Why the agent decided that." },
+        "label": {
+          "type": "string",
+          "description": "The category or Gmail label added to the email. An existing Gmail label keeps its capitalisation."
+        },
+        "model": { "type": "string", "description": "Copilot model that decided, when reported." },
+        "decidedAt": { "$ref": "#/$defs/time", "description": "When the label was added." }
+      }
+    },
     "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
     "provider": { "enum": ["outlook", "microsoft365", "gmail"] },
     "time": { "type": "string", "format": "date-time", "description": "UTC." },

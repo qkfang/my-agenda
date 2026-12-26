@@ -43,7 +43,7 @@ class Model:
     async def run(self, email, session):
         self.reviewed.append(json.loads(email)["subject"])
         session.service_session_id = f"session-{len(self.reviewed)}"
-        return SimpleNamespace(text=self.reply)
+        return SimpleNamespace(text=self.reply, additional_properties={"model": "gpt-x"})
 
     async def delete_session(self, session_id):
         self.deleted.append(session_id)
@@ -67,11 +67,13 @@ class TriageTest(unittest.IsolatedAsyncioTestCase):
                 return await triage.triage(model, model, limit), posted
 
     async def test_labels_each_email_up_to_the_limit(self):
-        model = Model()
+        model = Model(reply='{"label": "clean", "reason": "An advert.\\nFor shoes."}')
         report, posted = await self.run_triage(Emails(("a", "home"), ("b", "home"), ("c", "home")), model, limit=2)
 
+        note = {"name": "email-agent", "reasoning": "An advert. For shoes.", "model": "gpt-x"}
         self.assertEqual(
-            posted[0], ("key", {"type": "email", "action": "addCategory", "id": "a", "category": "Clean"})
+            posted[0],
+            ("key", {"type": "email", "action": "addCategory", "id": "a", "category": "Clean", "agent": note}),
         )
         self.assertEqual(report["counts"], {"Action": 0, "Info": 0, "Clean": 2})
         self.assertEqual(report["remaining"], 1)

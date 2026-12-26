@@ -34,6 +34,16 @@ test("turns emails and calendar events into items with a safe ID, mailbox, type,
   assert.deepEqual(event.data.calendar, { id: "c1", name: "Family" });
 });
 
+test("keeps the agent's review when a pull rewrites a changed item", async () => {
+  const store = memoryStore();
+  await saveItems(toItems(snapshot("2026-12-26T00:00:00Z"), mailbox), store);
+  const [id, event] = [...store.saved].find(([, item]) => item.type === "calendar");
+  store.saved.set(id, { ...event, agent: { decision: "Info" } });
+
+  await saveItems(toItems(snapshot("2026-12-26T01:00:00Z", "Dinner"), mailbox), store);
+  assert.deepEqual([store.saved.get(id).data.subject, store.saved.get(id).agent], ["Dinner", { decision: "Info" }]);
+});
+
 test("creates new items once and rewrites only changed ones, keeping the first fetch time", async () => {
   const store = memoryStore();
   const save = (pulledAt, subject) => saveItems(toItems(snapshot(pulledAt, subject), mailbox), store);

@@ -1,11 +1,14 @@
 import { IntegrationError } from "./errors.js";
-import { changeItem, toEventItem } from "./items.js";
-import type { AgendaItem, ItemStore, ItemType, Mailbox } from "./items.js";
+import { changeItem, toEventItem, TRIAGE_LABELS } from "./items.js";
+import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox } from "./items.js";
 import type { EventInput, Place, Writer } from "./writer.js";
+
+/** Sent by an agent with the category it chose. */
+export type AgentNote = Pick<AgentReview, "name" | "reasoning" | "model">;
 
 export type Action =
   | { type: "email"; action: "read" | "flag"; id: string; value: boolean }
-  | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string }
+  | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string; agent?: AgentNote }
   | { type: "email"; action: "move"; id: string; folderId: string }
   | { type: "calendar"; action: "create"; mailbox: string; calendarId: string; event: EventInput }
   | { type: "calendar"; action: "update"; id: string; event: EventInput }
@@ -54,6 +57,16 @@ function eventInput(value: unknown): EventInput {
   return result;
 }
 
+function agentNote(value: unknown, category: string): AgentNote {
+  const { name, reasoning, model } = (value ?? {}) as Record<string, unknown>;
+  if (!TRIAGE_LABELS.includes(category)) throw invalid(`an agent's "category" is one of ${TRIAGE_LABELS.join(", ")}`);
+  return {
+    name: text(name, "agent.name", 60),
+    reasoning: text(reasoning, "agent.reasoning", 1000, 0),
+    ...(model !== undefined && { model: text(model, "agent.model", 100) }),
+  };
+}
+
 export function parseAction(value: unknown): Action {
   const body = (value ?? {}) as Record<string, unknown>;
   const { type, action } = body;
@@ -64,7 +77,11 @@ export function parseAction(value: unknown): Action {
   if (type === "email") {
     if (action === "read" || action === "flag") return { type, action, id: id(), value: flag(body.value, "value") };
     if (action === "addCategory" || action === "removeCategory") {
-      return { type, action, id: id(), category: text(body.category, "category", 100) };
+      const category = text(body.category, "category", 100);
+      return {
+        type, action, id: id(), category,
+        ...(action === "addCategory" && body.agent !== undefined && { agent: agentNote(body.agent, category) }),
+      };
     }
     if (action === "move") return { type, action, id: id(), folderId: text(body.folderId, "folderId", 1024) };
   }
@@ -124,10 +141,14 @@ export async function applyAction(action: Action, { store, open, now = new Date(
       await writer.setFlag(item.sourceId, action.value);
       return change({ isFlagged: action.value });
     case "addCategory":
-    case "removeCategory":
-      return change({
-        categories: await writer.setCategory(item.sourceId, action.category, action.action === "addCategory"),
-      });
+    case "removeCategory": {
+      const categories = await writer.setCategory(item.sourceId, action.category, action.action === "addCategory");
+      const changed = changeItem(item, { categories }, changedAt);
+      if (!action.agent) return save(changed);
+      // Gmail keeps an existing label's capitalisation.
+      const label = categories.find((name) => name.toLowerCase() === action.category.toLowerCase()) ?? action.category;
+      return save({ ...changed, agent: { ...action.agent, decision: action.category, label, decidedAt: changedAt } });
+    }
     case "move": {
       const folder = find(await writer.folders(), action.folderId, "folderId");
       await writer.move(item.sourceId, folder, data.folder?.id);

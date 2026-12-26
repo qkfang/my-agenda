@@ -7,6 +7,19 @@ const MAX_BODY = 400_000;
 
 export type ItemType = "email" | "calendar";
 
+export const TRIAGE_LABELS = ["Action", "Info", "Clean"];
+
+/** What an agent decided about an email, for review. Kept beside data, which mirrors the mailbox. */
+export type AgentReview = {
+  name: string;
+  decision: string;
+  reasoning: string;
+  /** The category as it was added to the email. */
+  label: string;
+  model?: string;
+  decidedAt: string;
+};
+
 export type Mailbox = {
   /** The account name in data/accounts.json. */
   name: string;
@@ -30,6 +43,7 @@ export type AgendaItem = {
   updatedAt: string;
   contentHash: string;
   data: object;
+  agent?: AgentReview;
 };
 
 export interface ItemStore {
@@ -88,7 +102,8 @@ export async function saveItems(items: AgendaItem[], store: ItemStore) {
       // Another pull can create the item between the read and the create.
       counts[await store.create(item) ? "created" : "unchanged"]++;
     } else if (existing.contentHash !== item.contentHash) {
-      await store.replace({ ...item, fetchedAt: existing.fetchedAt });
+      // The mail service knows nothing of the agent's review, so it is carried over.
+      await store.replace({ ...item, fetchedAt: existing.fetchedAt, ...(existing.agent && { agent: existing.agent }) });
       counts.updated++;
     } else {
       counts.unchanged++;

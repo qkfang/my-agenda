@@ -189,13 +189,13 @@ using **Use another account** if it is not offered. For a walkthrough, see
 
 Another mailbox of the same type reuses the client ID already in `accounts.json`,
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
-JSON in the `mail-auth-<name>` secret of the Key Vault `kv-mail-myag`.
+JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`.
 
 Names use lowercase letters, digits and hyphens. To remove a mailbox, delete its
 entry from `accounts.json` and publish. Its saved items and sign-in stay until you
 delete them. A deleted secret keeps its name for 90 days: to sign in under that name
 again sooner, first run
-`az keyvault secret recover --vault-name kv-mail-myag --name mail-auth-<name>`.
+`az keyvault secret recover --vault-name kv-myag --name mail-auth-<name>`.
 Renaming a mailbox counts as removing it and adding a new one: sign in under the new
 name, and expect its mail and events to be saved again beside the old items.
 
@@ -232,7 +232,8 @@ Open <https://web-myag.azurewebsites.net> and sign in with the account you deplo
 with. Only that account is allowed. The bar at the top switches between **Email**,
 **Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
 Email and Calendar you can filter by mailbox, search, and open any record to see all
-its fields and JSON. Calendar can also show only upcoming events.
+its fields and JSON. Calendar can also show only upcoming events. In Email, each
+mailbox's tag has its own background color.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
@@ -254,8 +255,9 @@ updating from a version without it, run `deploy.ps1` and publish both apps.
 | Calendar | Create, edit and delete events |
 
 To change several items at once, tick their checkboxes in the list, or **Select all**
-for those shown, then use the actions below the search bar. Shift-click a checkbox or
-an item to select everything from the last one you clicked to it; Shift-clicking a
+for those shown, then use the actions below the search bar. Ctrl-click (Cmd-click on a
+Mac) an item to add or remove just that one without opening it. Shift-click a checkbox
+or an item to select everything from the last one you clicked to it; Shift-clicking a
 ticked checkbox unticks the range instead. **Move** needs all selected emails to be in
 one mailbox. Changing a filter or tab clears the selection.
 
@@ -422,6 +424,10 @@ No approval is asked, and nothing is moved or deleted. When unsure it picks `Act
 over `Info`, and `Info` over `Clean`. To have an email reviewed again, remove its
 label.
 
+To check its work, open an email in the web app and expand **Full record (JSON)**,
+or query Cosmos DB. The [`agent` node](spec/README.md) holds the decision, the
+reasoning, the label, the model and the time.
+
 - It reviews 20 emails at a time (ask for up to 50) and says how many remain. Ask it
   to continue for the rest. Each email is one model request from your Copilot plan.
 - It runs only when you ask; an hourly pull does not start it.
@@ -520,6 +526,7 @@ Every email and calendar event is one item. See [the schema](spec/README.md).
 | `updatedAt` | When its content last changed |
 | `contentHash` | Used to detect changes |
 | `data` | The email or event; email bodies are cut at 400,000 characters |
+| `agent` | Only on emails the [email agent](#email-agent) labelled: its decision and reasoning |
 
 A pull creates new items, rewrites changed ones and leaves the rest untouched.
 Items are never deleted, so an event removed from a calendar stays in Cosmos DB.
@@ -550,11 +557,12 @@ snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 - **Signing in again:** if you change your password, revoke access or leave the app
   stopped for months, that mailbox returns HTTP 409. Register it again under the same
   name.
-- **Tokens:** the Key Vault `kv-mail-myag` holds the sign-ins, which can read and
-  change your mailboxes. The template gives only the Function App and the person in
-  `connectUserObjectId` access to its secrets. Each refreshed sign-in adds a new
-  version of the secret, and the vault keeps the older ones. Azurite stores sign-ins
-  unencrypted on your computer.
+- **Tokens:** the Key Vault `kv-myag` holds the sign-ins, which can read and
+  change your mailboxes, and the email agent's GitHub token. The template gives the
+  Function App, the person in `connectUserObjectId` and whoever deploys it, including
+  the GitHub Actions service principal, access to all its secrets. Each refreshed
+  sign-in adds a new version of the secret, and the vault keeps the older ones.
+  Azurite stores sign-ins unencrypted on your computer.
 - **Revoking access:** remove the app at
   <https://account.live.com/consent/Manage> (personal Microsoft),
   <https://myapps.microsoft.com> (work) or

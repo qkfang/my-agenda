@@ -102,21 +102,34 @@ function person(value) {
   return value.name && value.name !== value.address ? `${value.name} <${value.address}>` : value.address ?? "";
 }
 
+// Each mailbox gets its own color, by its place among the mailbox names.
+function colorMailbox(tag) {
+  const place = [...new Set(mailboxes.map((item) => item.name))].sort().indexOf(tag.dataset.mailbox);
+  if (place >= 0) tag.dataset.color = place % 8;
+}
+
 function row(item) {
   items.set(item.id, item);
   const entry = button(undefined, (event) => {
     if (event.shiftKey) {
       choose(item.id, true, true);
+    } else if (event.ctrlKey || event.metaKey) {
+      choose(item.id, !selected.has(item.id), false);
     } else {
       anchor = item.id;
       open(item);
     }
   }, item.isRead === false ? "item unread" : "item");
   entry.dataset.id = item.id;
+  const account = element("span", item.mailbox.address || item.mailbox.name, "tag");
+  if (item.type === "email") {
+    account.dataset.mailbox = item.mailbox.name;
+    colorMailbox(account);
+  }
   const meta = element("span", undefined, "meta");
   meta.append(
     element("span", item.type === "email" ? "Email" : "Event", `tag ${item.type}`),
-    element("span", item.mailbox.address || item.mailbox.name, "tag"),
+    account,
     ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
     ...(item.isFlagged ? [element("span", "⚑ Flagged", "flag")] : []),
     element("time", when(item.dateTime, item.isAllDay)),
@@ -758,6 +771,8 @@ async function loadMailboxes() {
     ...mailboxes.map((mailbox) => new Option(`${mailbox.name} (${mailbox.address})`, mailbox.name)));
   select.value = selected;
   newEvent.disabled = mailboxes.length === 0;
+  // Rows listed before the mailboxes arrived have no color yet.
+  list.querySelectorAll("[data-mailbox]").forEach(colorMailbox);
 }
 
 filters.addEventListener("input", () => {

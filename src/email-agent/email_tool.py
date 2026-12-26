@@ -89,7 +89,7 @@ async def search_emails(
 async def read_email(
     email_id: Annotated[str, "id returned by search_emails"],
 ) -> dict:
-    """Read one saved email, including its recipients and plain text body."""
+    """Read one saved email, including its recipients, plain text body and any triage decision."""
     try:
         item = await container("COSMOS_CONTAINER", "events").read_item(item=email_id, partition_key="email")
     except CosmosResourceNotFoundError:
@@ -98,6 +98,7 @@ async def read_email(
     body = data.get("body") or ""
     return {
         **data,
+        **({"agent": item["agent"]} if "agent" in item else {}),
         "id": item["id"],
         "mailbox": item["mailbox"],
         "body": body[:_MAX_BODY_CHARS],

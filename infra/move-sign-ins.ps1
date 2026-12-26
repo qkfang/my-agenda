@@ -13,7 +13,7 @@ subscription.
 param(
   [string] $ResourceGroupName = 'rg-my-agenda',
   [string] $StorageAccountName = 'stmyag',
-  [string] $KeyVaultName = 'kv-mail-myag'
+  [string] $KeyVaultName = 'kv-myag'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -27,7 +27,9 @@ function Invoke-Az {
 # The old Function App code reads only the blobs, so they must not be removed under it.
 $vaultSetting = Invoke-Az functionapp config appsettings list --resource-group $ResourceGroupName `
   --name func-myag --query "[?name=='MAIL_KEY_VAULT_URL'].value" --output tsv
-if (-not $vaultSetting) { throw 'The Function App does not use Key Vault yet; run deploy\deploy.ps1 first.' }
+if ("$vaultSetting" -notlike "https://$KeyVaultName.*") {
+  throw "The Function App does not use $KeyVaultName yet; run deploy\deploy.ps1 first."
+}
 
 $container = '--account-name', $StorageAccountName, '--container-name', 'mail-auth', '--auth-mode', 'login'
 $blobs = @(Invoke-Az storage blob list @container --query '[].name' --output tsv)

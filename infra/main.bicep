@@ -172,7 +172,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         // The change feed trigger signs in with the Function App's identity.
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
-        { name: 'MAIL_KEY_VAULT_URL', value: mailVault.properties.vaultUri }
+        { name: 'MAIL_KEY_VAULT_URL', value: vault.properties.vaultUri }
       ]
     }
     functionAppConfig: {
@@ -418,7 +418,7 @@ resource connectUserProjectAccess 'Microsoft.Authorization/roleAssignments@2022-
   }
 }
 
-// Holds the email agent's GitHub token, which is added by hand so it is never in a template.
+// Holds the mailbox sign-ins, and the email agent's GitHub token, which is added by hand so it is never in a template.
 resource vault 'Microsoft.KeyVault/vaults@2024-11-01' = {
   name: 'kv-myag'
   location: location
@@ -438,31 +438,10 @@ resource connectUserVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04
   }
 }
 
-// The pipeline that deploys this template also reads the token to publish the agent.
-resource deployerVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: vault
-  name: guid(vault.id, deployer().objectId, keyVaultSecretsUser)
-  properties: {
-    principalId: deployer().objectId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUser)
-  }
-}
-
-// Mailbox sign-ins have their own vault, so the pipeline that reads the agent's token cannot read them.
-resource mailVault 'Microsoft.KeyVault/vaults@2024-11-01' = {
-  name: 'kv-mail-myag'
-  location: location
-  properties: {
-    sku: { family: 'A', name: 'standard' }
-    tenantId: tenant().tenantId
-    enableRbacAuthorization: true
-  }
-}
-
 // The Function App saves each refreshed sign-in, so reading is not enough.
-resource appMailVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: mailVault
-  name: guid(mailVault.id, functionApp.id, keyVaultSecretsOfficer)
+resource appVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: vault
+  name: guid(vault.id, functionApp.id, keyVaultSecretsOfficer)
   properties: {
     principalId: functionApp.identity.principalId
     principalType: 'ServicePrincipal'
@@ -470,12 +449,14 @@ resource appMailVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01'
   }
 }
 
-resource connectUserMailVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  scope: mailVault
-  name: guid(mailVault.id, connectUserObjectId, keyVaultSecretsOfficer)
+// The pipeline that deploys this template also reads the token to publish the agent.
+// The role covers the whole vault, so the pipeline can read the sign-ins too.
+resource deployerVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: vault
+  name: guid(vault.id, deployer().objectId, keyVaultSecretsUser)
   properties: {
-    principalId: connectUserObjectId
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsOfficer)
+    principalId: deployer().objectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUser)
   }
 }
 

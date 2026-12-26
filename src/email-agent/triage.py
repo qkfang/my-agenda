@@ -75,7 +75,8 @@ def _parse_decision(reply: str) -> tuple[str, str]:
     return label, str(decision.get("reason", ""))
 
 
-async def _classify(classifier: GitHubCopilotAgent, client: CopilotClient, email: str) -> tuple[str, str]:
+async def _classify(classifier: GitHubCopilotAgent, client: CopilotClient, email: str) -> tuple[str, dict]:
+    """Returns the label, and the review note the Function App records on the email."""
     # A session per email, so one email cannot influence the decision on another.
     session = classifier.create_session()
     try:
@@ -86,11 +87,18 @@ async def _classify(classifier: GitHubCopilotAgent, client: CopilotClient, email
                 await client.delete_session(session.service_session_id)
             except Exception:
                 _logger.warning("Could not delete a triage session.", exc_info=True)
-    return _parse_decision(response.text)
+    label, reason = _parse_decision(response.text)
+    # The mail service rejects control characters and very long values.
+    reasoning = " ".join("".join(c if c.isprintable() else " " for c in reason).split())[:500]
+    note = {"name": "email-agent", "reasoning": reasoning}
+    model = (response.additional_properties or {}).get("model")
+    if model:
+        note["model"] = model
+    return label, note
 
 
-async def _add_label(http: aiohttp.ClientSession, url: str, email_id: str, label: str) -> None:
-    body = {"type": "email", "action": "addCategory", "id": email_id, "category": label}
+async def _add_label(http: aiohttp.ClientSession, url: str, email_id: str, label: str, note: dict) -> None:
+    body = {"type": "email", "action": "addCategory", "id": email_id, "category": label, "agent": note}
     async with http.post(url, json=body) as response:
         if response.ok:
             return
@@ -123,8 +131,8 @@ async def triage(classifier: GitHubCopilotAgent, client: CopilotClient, limit: i
                     item=entry["id"], partition_key="email"
                 )
                 subject = item["data"].get("subject")
-                label, reason = await _classify(classifier, client, _for_review(item))
-                await _add_label(http, url, entry["id"], label)
+                label, note = await _classify(classifier, client, _for_review(item))
+                await _add_label(http, url, entry["id"], label, note)
             except Exception as error:
                 _logger.warning("Could not triage an email: %s", type(error).__name__)
                 failed.append({"mailbox": entry["mailbox"], "subject": subject, "error": str(error)})
@@ -135,7 +143,9 @@ async def triage(classifier: GitHubCopilotAgent, client: CopilotClient, limit: i
                     failures_in_a_row += 1
             else:
                 failures_in_a_row = 0
-                labelled.append({"label": label, "mailbox": entry["mailbox"], "subject": subject, "reason": reason})
+                labelled.append(
+                    {"label": label, "mailbox": entry["mailbox"], "subject": subject, "reason": note["reasoning"]}
+                )
 
     result = {
         "counts": {label: sum(email["label"] == label for email in labelled) for label in LABELS},
