@@ -92,17 +92,20 @@ This creates the `sp-github-01` service principal but assigns it no roles. Give 
 **Contributor** and **Role Based Access Control Administrator** on `rg-my-agenda`
 (**Access control (IAM) > Add role assignment** in the portal).
 
-The workflows run in the `dev` GitHub environment. Add the two values it prints as
+The workflows run in the `dev` GitHub environment. Add the five values it prints as
 secrets of that environment (**Settings > Environments > dev**) or as repository
 secrets:
 
 | Secret | Value |
 | --- | --- |
-| `AZURE_CREDENTIALS` | JSON with the service principal's `clientId`, `clientSecret`, `tenantId` and `subscriptionId` |
+| `clientId` | The service principal's application (client) ID |
+| `clientSecret` | Its client secret |
+| `tenantId` | Your Entra tenant ID |
+| `subscriptionId` | The subscription that holds `rg-my-agenda` |
 | `CONNECT_USER_OBJECT_ID` | Your own object ID. Without it, the pipeline would give web app access to itself instead of you |
 
 The client secret expires after one year. Run the script again to replace it, then
-update `AZURE_CREDENTIALS`.
+update `clientSecret`.
 
 The workflows run independently. When one push changes more than the infrastructure,
 or on a first deployment, check that `10-infra` succeeded, then re-run `20-func` or

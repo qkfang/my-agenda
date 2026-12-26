@@ -24,7 +24,14 @@ jobs:
 
       - uses: azure/login@v1
         with:
-          creds: ${{ secrets.AZURE_CREDENTIALS }}
+          # v1 has no client-secret input, so the separate secrets are combined here.
+          creds: |
+            {
+              "clientId": "${{ secrets.clientId }}",
+              "clientSecret": "${{ secrets.clientSecret }}",
+              "tenantId": "${{ secrets.tenantId }}",
+              "subscriptionId": "${{ secrets.subscriptionId }}"
+            }
 
       - name: Deploy Bicep
         shell: pwsh
