@@ -8,10 +8,6 @@
       "type": "http",
       "url": "https://func-myag.azurewebsites.net/runtime/webhooks/mcp",
       "headers": { "x-functions-key": "${env:MYAG_MCP_KEY}" }
-    },
-    "my-agenda-local": {
-      "type": "http",
-      "url": "http://localhost:7071/runtime/webhooks/mcp"
     }
   }
 }
