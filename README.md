@@ -62,8 +62,8 @@ This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscripti
 creating the group if needed, and prints each resource's status while it runs.
 
 It includes a serverless Cosmos DB account (`myag` database, `events`, `config`,
-`actions` and `leases` containers, account keys disabled) and a web app on the
-Standard (S1) App Service plan.
+`actions` and `leases` containers, account keys disabled) and a web app on the Free
+(F1) App Service plan.
 
 It also creates a Microsoft Foundry resource (`foundry-myag`, project `proj-myag`,
 keys disabled) and gives the person in `connectUserObjectId` the **Foundry User**
@@ -222,8 +222,8 @@ with. Only that account is allowed. The bar at the top switches between **Agenda
 filter by type, mailbox and upcoming dates, search, and open any record to see all
 its fields and JSON.
 
-The S1 plan is billed for every hour it exists, even when nobody uses the app.
-Always On keeps the app loaded, so it does not sleep when idle.
+The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
+it has a daily CPU limit.
 
 ### Control plane
 

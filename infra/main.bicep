@@ -234,7 +234,7 @@ resource webPlan 'Microsoft.Web/serverfarms@2024-04-01' = {
   name: 'plan-web-myag'
   location: location
   kind: 'linux'
-  sku: { tier: 'Standard', name: 'S1' }
+  sku: { tier: 'Free', name: 'F1' }
   properties: { reserved: true }
 }
 
@@ -249,7 +249,6 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
     siteConfig: {
       linuxFxVersion: 'NODE|24-lts'
       appCommandLine: 'node dist/server.js'
-      alwaysOn: true
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       appSettings: [
