@@ -18,6 +18,7 @@ const bulkMove = document.querySelector("#bulk-move");
 const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
 const agentStatus = document.querySelector("#agent-status");
+const categoryButton = document.querySelector("#category-filter");
 
 const AGENT_BATCH = 50;
 const POLL_EVERY = 3_000;
@@ -78,6 +79,14 @@ function button(text, onClick, className) {
   const node = element("button", text, className);
   node.type = "button";
   node.addEventListener("click", onClick);
+  return node;
+}
+
+/** The cross at the top right of a side panel. */
+function closeButton(onClick) {
+  const node = button("×", onClick, "close");
+  node.title = "Close";
+  node.setAttribute("aria-label", "Close");
   return node;
 }
 
@@ -790,7 +799,7 @@ function show(record, message = "") {
   detail.hidden = false;
   highlight(record.id);
   detail.replaceChildren(
-    button("Close", () => { detail.hidden = true; }, "close"),
+    closeButton(() => { detail.hidden = true; }),
     element("h2", record.data.subject || "(no subject)"),
     record.type === "email" ? emailActions(record) : calendarActions(record),
     element("p", message, "message"),
@@ -1099,7 +1108,7 @@ async function openAction(entry) {
   if (action.action === "move") places.push(placeLine("To folder", target.mailbox, "folders", action.folderId));
   if (action.action === "create") places.push(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
   const record = element("section");
-  actionDetail.replaceChildren(button("Close", closeAction, "close"),
+  actionDetail.replaceChildren(closeButton(closeAction),
     element("h2", ACTION_TITLES[action.action](action)), controls, about, ...places, json("Action (JSON)", entry), record);
   if (opened) actionDetail.scrollTop = 0;
 
@@ -1251,8 +1260,15 @@ async function loadMailboxes() {
   list.querySelectorAll("[data-mailbox]").forEach(colorMailbox);
 }
 
+/** The button names the ticked categories, as the boxes are out of sight. */
+function renderCategoryFilter() {
+  const ticked = [...filters.querySelectorAll("[name=category]:checked")].map((box) => box.value);
+  categoryButton.textContent = `Category${ticked.length ? `: ${ticked.join(", ")}` : ""} ▾`;
+}
+
 // Never act on items chosen under a different filter.
 function filtersChanged(delay) {
+  renderCategoryFilter();
   selected.clear();
   anchor = null;
   for (const box of list.querySelectorAll("input:checked")) box.checked = false;
@@ -1263,6 +1279,20 @@ function filtersChanged(delay) {
 }
 
 filters.addEventListener("input", () => filtersChanged(250));
+
+// The category list also opens on hover, and stays open while several boxes are ticked.
+const categoryMenu = categoryButton.parentElement;
+const categoryList = categoryMenu.querySelector("[popover]");
+let categoryClosing;
+categoryMenu.addEventListener("pointerenter", (event) => {
+  if (event.pointerType !== "mouse") return;
+  clearTimeout(categoryClosing);
+  categoryList.togglePopover(true);
+});
+categoryMenu.addEventListener("pointerleave", (event) => {
+  // The short wait lets the pointer cross the gap between the button and the list.
+  if (event.pointerType === "mouse") categoryClosing = setTimeout(() => categoryList.togglePopover(false), 300);
+});
 document.querySelector("#reset-filters").addEventListener("click", () => {
   // The hidden type field keeps the tab's value.
   filters.reset();

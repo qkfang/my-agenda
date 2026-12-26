@@ -28,12 +28,16 @@
         <option value="newest">Latest first</option>
         <option value="oldest">Earliest first</option>
       </select>
-      <fieldset class="categories" name="categories" aria-label="Category" data-only="email">
-        <span>Category:</span>
-        <label><input name="category" type="checkbox" value="Action"> Action</label>
-        <label><input name="category" type="checkbox" value="Info"> Info</label>
-        <label><input name="category" type="checkbox" value="Clean"> Clean</label>
-      </fieldset>
+      <div class="hover-menu" data-only="email">
+        <button id="category-filter" type="button" popovertarget="menu-category-filter" popovertargetaction="show">Category ▾</button>
+        <div id="menu-category-filter" class="options" popover>
+          <fieldset class="categories" name="categories" aria-label="Category">
+            <label><input name="category" type="checkbox" value="Action" autocomplete="off"> Action</label>
+            <label><input name="category" type="checkbox" value="Info" autocomplete="off"> Info</label>
+            <label><input name="category" type="checkbox" value="Clean" autocomplete="off"> Clean</label>
+          </fieldset>
+        </div>
+      </div>
       <label data-only="calendar"><input name="upcoming" type="checkbox" value="true"> From now on</label>
       <button id="reset-filters" type="button">Reset filters</button>
       <button id="new-event" type="button" data-only="calendar" disabled>New event</button>

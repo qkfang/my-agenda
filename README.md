@@ -234,9 +234,9 @@ The bar at the top switches between **Email**,
 **Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
 Email and Calendar you can filter by mailbox, search, and open any record. An email
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
-an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, tick
-**Action**, **Info** or **Clean** to show only emails with any of those
-[triage labels](#triage). **Reset filters** puts the filters back to all mailboxes,
+an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click
+**Category** and tick any of **Action**, **Info** and **Clean** to show only emails with
+those [triage labels](#triage). **Reset filters** puts the filters back to all mailboxes,
 no search, no categories and latest first. In Email, each mailbox's tag has its own
 background color.
 
