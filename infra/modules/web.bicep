@@ -13,11 +13,8 @@ param functionAppName string
 @description('Default host name of the Function App.')
 param functionAppHostName string
 
-resource functionApp 'Microsoft.Web/sites@2024-04-01' existing = {
-  name: functionAppName
-}
-
 // The web app's own API key, so it can be changed without affecting anything else that calls the Function App.
+// Read from this resource rather than listKeys(), which can run before the new key is visible.
 resource webKey 'Microsoft.Web/sites/host/functionKeys@2024-04-01' = {
   name: '${functionAppName}/default/web'
   properties: { name: 'web' }
@@ -49,12 +46,11 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
         // The web app reads and changes everything through the Function App; it has no access to Cosmos DB.
         { name: 'FUNCTION_URL', value: 'https://${functionAppHostName}' }
-        { name: 'FUNCTION_KEY', value: listKeys('${functionApp.id}/host/default', '2024-04-01').functionKeys.web }
+        { name: 'FUNCTION_KEY', value: webKey.properties.value }
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
       ]
     }
   }
-  dependsOn: [webKey]
 
   resource auth 'config' = {
     name: 'authsettingsV2'
