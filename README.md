@@ -92,8 +92,9 @@ This creates the `sp-github-01` service principal but assigns it no roles. Give 
 **Contributor** and **Role Based Access Control Administrator** on `rg-my-agenda`
 (**Access control (IAM) > Add role assignment** in the portal).
 
-Add the two values it prints as repository secrets (**Settings > Secrets and
-variables > Actions**):
+The workflows run in the `dev` GitHub environment. Add the two values it prints as
+secrets of that environment (**Settings > Environments > dev**) or as repository
+secrets:
 
 | Secret | Value |
 | --- | --- |

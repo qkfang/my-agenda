@@ -47,7 +47,7 @@ $credentials = [ordered]@{
   subscriptionId = $account.id
 }
 
-Write-Host "Add these under https://github.com/$Repository/settings/secrets/actions"
+Write-Host "Add these to the dev environment under https://github.com/$Repository/settings/environments"
 Write-Host "`nAZURE_CREDENTIALS`n$($credentials | ConvertTo-Json -Compress)"
 Write-Host "`nCONNECT_USER_OBJECT_ID`n$userId"
 Write-Host "`nNo roles were assigned. Give $displayName (object ID $principalId) Contributor and Role Based Access Control Administrator on $ResourceGroupName."

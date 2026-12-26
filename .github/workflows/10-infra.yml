@@ -18,6 +18,7 @@ concurrency: 10-infra
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    environment: dev
     steps:
       - uses: actions/checkout@v7
 
