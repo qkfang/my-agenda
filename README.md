@@ -738,7 +738,8 @@ Every API needs a key in the `x-functions-key` header.
 
 To replace the web app's key, set a new one with
 `az functionapp keys set -g rg-my-agenda -n func-myag --key-type functionKeys --key-name web`,
-then run `deploy.ps1`, which gives it to the web app.
+then run `deploy.ps1`, which gives it to the web app. A deployment may also give it a new
+value, which it puts in the web app's settings.
 
 ### Data APIs
 
@@ -769,21 +770,8 @@ answers `{"error": "..."}`. Get the key with:
 az functionapp keys list -g rg-my-agenda -n func-myag --query systemKeys.mcp_extension -o tsv
 ```
 
-For VS Code, add this to `mcp.json`. It asks for the key, so the key is not saved in
-the file:
-
-```json
-{
-  "inputs": [{ "type": "promptString", "id": "myag-mcp-key", "description": "my-agenda MCP key", "password": true }],
-  "servers": {
-    "my-agenda": {
-      "type": "http",
-      "url": "https://func-myag.azurewebsites.net/runtime/webhooks/mcp",
-      "headers": { "x-functions-key": "${input:myag-mcp-key}" }
-    }
-  }
-}
-```
+`.vscode/mcp.json` in this repository has it as the `my-agenda` server. Start it with
+**MCP: List Servers**; VS Code asks for the key, so the key is not saved in the file.
 
 **The MCP key allows everything**, including `change_mailbox`, which changes your real
 mailboxes without review, and `decide_change`, which approves proposals. Email content
@@ -1001,18 +989,27 @@ then in `src/func`:
 ```powershell
 Copy-Item .\local.settings.example.json .\local.settings.json
 $env:AzureWebJobsStorage = "UseDevelopmentStorage=true"
-# The mailbox list is read from Cosmos DB, with your "az login".
+# The saved data is in Cosmos DB, read with your "az login".
 $env:COSMOS_ENDPOINT = "https://cosmos-myag.documents.azure.com:443/"
 $env:COSMOS_DATABASE = "myag"
 $env:COSMOS_CONFIG_CONTAINER = "config"
 $env:COSMOS_CONTAINER = "events"
+$env:COSMOS_ACTIONS_CONTAINER = "actions"
+$env:COSMOS_ARCHIVE_CONTAINER = "archive"
+$env:COSMOS_SPAM_CONTAINER = "spam"
+$env:COSMOS_CHATS_CONTAINER = "chats"
 npm run connect -- qkfang
 npm start
 ```
 
-This needs the mailbox saved by its [register script](#mailboxes). Pulls made locally
-are saved to the deployed database. `npm test` in `src/func` or `src/web` needs only
-`npm ci`.
+This needs the mailbox saved by its [register script](#mailboxes). Pulls and changes made
+locally are saved to the deployed database, and changes are made in your real mailboxes. The
+timers and the change feed trigger are off, so that your computer does not carry out queued
+changes. An existing `local.settings.json` needs the `Disabled` settings of the example.
+
+The local [MCP server](#mcp-server) is `http://localhost:7071/runtime/webhooks/mcp`, the
+`my-agenda-local` server in `.vscode/mcp.json`, and needs no key. `npm test` in `src/func` or
+`src/web` needs only `npm ci`.
 
 ## Good to know
 

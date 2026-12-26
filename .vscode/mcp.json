@@ -17,7 +17,6 @@
       "url": "https://func-myag.azurewebsites.net/runtime/webhooks/mcp",
       "headers": { "x-functions-key": "${input:myag-mcp-key}" }
     },
-    // The Function App run on this computer with "npm start" in src/func, which needs no key.
     "my-agenda-local": {
       "type": "http",
       "url": "http://localhost:7071/runtime/webhooks/mcp"
