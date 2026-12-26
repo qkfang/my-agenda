@@ -1,7 +1,6 @@
 # Shared by the register-<type>.ps1 scripts, which dot-source this file.
 
 $func = Join-Path $PSScriptRoot '..\src\func'
-$accountsFile = Join-Path $func 'data\accounts.json'
 
 function Invoke-Az {
   $output = az @args --only-show-errors
@@ -9,8 +8,52 @@ function Invoke-Az {
   $output
 }
 
+# Builds src/func and finds the deployed Cosmos DB and Key Vault, which its scripts use.
+function Initialize-Func([string] $ResourceGroupName) {
+  # Fails here if deploy\deploy.ps1 has not created them.
+  $script:funcSettings = @{
+    COSMOS_ENDPOINT         = Invoke-Az cosmosdb show --resource-group $ResourceGroupName --name cosmos-myag `
+      --query documentEndpoint --output tsv
+    COSMOS_DATABASE         = 'myag'
+    COSMOS_CONFIG_CONTAINER = 'config'
+    MAIL_KEY_VAULT_URL      = Invoke-Az keyvault show --resource-group $ResourceGroupName --name kv-myag `
+      --query properties.vaultUri --output tsv
+  }
+
+  # npm.ps1 loses the arguments when called through a variable.
+  $npm = @(Get-Command npm -CommandType Application)[0].Source
+  Push-Location $func
+  try {
+    if (-not (Test-Path node_modules)) {
+      & $npm ci | Out-Host
+      if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
+    }
+    & $npm run build | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'npm run build failed.' }
+  }
+  finally { Pop-Location }
+}
+
+# Runs one of the built src/func scripts, such as "connect".
+function Invoke-Func([string] $Script) {
+  $previous = @{}
+  Push-Location $func
+  try {
+    foreach ($key in $funcSettings.Keys) {
+      $previous[$key] = [Environment]::GetEnvironmentVariable($key)
+      [Environment]::SetEnvironmentVariable($key, $funcSettings[$key])
+    }
+    node "dist/$Script.js" @args
+    if ($LASTEXITCODE -ne 0) { throw "src/func/dist/$Script.js failed." }
+  }
+  finally {
+    foreach ($key in $previous.Keys) { [Environment]::SetEnvironmentVariable($key, $previous[$key]) }
+    Pop-Location
+  }
+}
+
 function Get-Mailboxes {
-  if (Test-Path $accountsFile) { (Get-Content $accountsFile -Raw | ConvertFrom-Json).accounts }
+  Invoke-Func register | ConvertFrom-Json
 }
 
 # The given client ID, else the mailbox's own, else the one other mailboxes of this type use.
@@ -18,11 +61,13 @@ function Resolve-ClientId([string] $Name, [string] $Provider, [string] $ClientId
   $accounts = @(Get-Mailboxes)
   $existing = $accounts | Where-Object name -ceq $Name
   if ($existing -and $existing.provider -ne $Provider) {
-    throw "Mailbox '$Name' is already listed as $($existing.provider)."
+    throw "Mailbox '$Name' is already saved as $($existing.provider)."
   }
   if ($ClientId) { return $ClientId }
   if ($existing) { return $existing.clientId }
-  ($accounts | Where-Object provider -eq $Provider | Select-Object -First 1).clientId
+  # A Gmail mailbox added on the Control plane (it has an address) uses the web client, not this script's.
+  ($accounts | Where-Object { $_.provider -eq $Provider -and ($Provider -ne 'gmail' -or -not $_.address) } |
+      Select-Object -First 1).clientId
 }
 
 # Finds or creates the app registration, without a secret, that all mailboxes of one type share.
@@ -65,39 +110,9 @@ function Get-MicrosoftAppId([string] $DisplayName, [string] $Audience) {
   $appId
 }
 
-# Lists the mailbox in accounts.json and, unless skipped, signs in to it.
-function Add-Mailbox(
-  [string] $Name, [string] $Provider, [string] $ClientId, [string] $ResourceGroupName, [switch] $SkipConnect
-) {
-  $entry = [ordered]@{ name = $Name; provider = $Provider; clientId = $ClientId }
-  $accounts = @(Get-Mailboxes | Where-Object name -cne $Name) + $entry
-  New-Item -ItemType Directory -Path (Split-Path $accountsFile) -Force | Out-Null
-  [ordered]@{ accounts = $accounts } | ConvertTo-Json -Depth 4 | Set-Content $accountsFile
-  Write-Host "Mailbox '$Name' ($Provider) is listed in src/func/data/accounts.json."
-
-  if (-not $SkipConnect) {
-    # Fails here if deploy\deploy.ps1 has not created the vault.
-    $vaultUrl = Invoke-Az keyvault show --resource-group $ResourceGroupName --name kv-myag `
-      --query properties.vaultUri --output tsv
-
-    # npm.ps1 drops the "--" that passes the mailbox name through to the script.
-    $npm = @(Get-Command npm -CommandType Application)[0].Source
-    $previous = $env:MAIL_KEY_VAULT_URL
-    Push-Location $func
-    try {
-      $env:MAIL_KEY_VAULT_URL = $vaultUrl
-      if (-not (Test-Path node_modules)) {
-        & $npm ci
-        if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
-      }
-      & $npm run connect '--' $Name
-      if ($LASTEXITCODE -ne 0) { throw "Sign-in for '$Name' failed." }
-    }
-    finally {
-      $env:MAIL_KEY_VAULT_URL = $previous
-      Pop-Location
-    }
-  }
-
-  Write-Host 'Run .\deploy\publish-func.ps1 so the Function App pulls this mailbox.'
+# Saves the mailbox in Cosmos DB and, unless skipped, signs in to it.
+function Add-Mailbox([string] $Name, [string] $Provider, [string] $ClientId, [switch] $SkipConnect) {
+  Invoke-Func register $Name $Provider $ClientId | Out-Null
+  Write-Host "Mailbox '$Name' ($Provider) is saved in the Cosmos DB config container."
+  if (-not $SkipConnect) { Invoke-Func connect $Name }
 }

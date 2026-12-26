@@ -22,7 +22,7 @@
       "required": ["name", "provider", "address"],
       "additionalProperties": false,
       "properties": {
-        "name": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$", "description": "Name in data/accounts.json." },
+        "name": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$", "description": "Name of the mailbox's account item in the config container." },
         "provider": { "$ref": "#/$defs/provider" },
         "address": { "type": "string", "description": "Address that signed in." }
       }

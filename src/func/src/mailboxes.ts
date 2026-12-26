@@ -2,7 +2,7 @@ import type { Account, Provider } from "./accounts.js";
 
 /** One item in the config container: how the last pull of a mailbox went. */
 export type MailboxStatus = {
-  /** The account name in data/accounts.json. */
+  /** The account name in the config container. */
   id: string;
   type: "mailbox";
   provider: Provider;

@@ -23,7 +23,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'mailbox-common.ps1')
+Initialize-Func $ResourceGroupName
 
 $ClientId = Resolve-ClientId $Name 'microsoft365' $ClientId
 if (-not $ClientId) { $ClientId = Get-MicrosoftAppId 'sp-my-agenda-microsoft365' 'AzureADMultipleOrgs' }
-Add-Mailbox $Name 'microsoft365' $ClientId $ResourceGroupName -SkipConnect:$SkipConnect
+Add-Mailbox $Name 'microsoft365' $ClientId -SkipConnect:$SkipConnect

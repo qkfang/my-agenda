@@ -27,9 +27,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'mailbox-common.ps1')
+Initialize-Func $ResourceGroupName
 
 $ClientId = Resolve-ClientId $Name 'gmail' $ClientId
 if (-not $ClientId) {
   throw "The first Gmail mailbox needs -ClientId: create a 'Desktop app' OAuth client named sp-my-agenda-gmail in the Google Cloud Console."
 }
-Add-Mailbox $Name 'gmail' $ClientId $ResourceGroupName -SkipConnect:$SkipConnect
+Add-Mailbox $Name 'gmail' $ClientId -SkipConnect:$SkipConnect

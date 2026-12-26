@@ -23,7 +23,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'mailbox-common.ps1')
+Initialize-Func $ResourceGroupName
 
 $ClientId = Resolve-ClientId $Name 'outlook' $ClientId
 if (-not $ClientId) { $ClientId = Get-MicrosoftAppId 'sp-my-agenda-outlook' 'PersonalMicrosoftAccount' }
-Add-Mailbox $Name 'outlook' $ClientId $ResourceGroupName -SkipConnect:$SkipConnect
+Add-Mailbox $Name 'outlook' $ClientId -SkipConnect:$SkipConnect

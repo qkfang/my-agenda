@@ -1,9 +1,9 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
-import { findAccount, loadAccounts } from "./accounts.js";
+import { findAccount } from "./accounts.js";
 import { connect, createClient } from "./auth.js";
 import { connectGoogle } from "./google.js";
-import { tokenFile } from "./storage.js";
+import { accountStore, tokenFile } from "./storage.js";
 
 async function openBrowser(url: string): Promise<void> {
   console.log(`Sign in in your browser. If none opens, go to:\n\n${url}\n`);
@@ -26,7 +26,9 @@ async function googleSecret(): Promise<string> {
 }
 
 try {
-  const account = findAccount(await loadAccounts(), process.argv[2]);
+  const store = accountStore();
+  if (!store) throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE and COSMOS_CONFIG_CONTAINER.");
+  const account = findAccount(await store.list(), process.argv[2]);
   const file = tokenFile(account.name);
   // Fail before sign-in if the token storage cannot be reached.
   await file.read();

@@ -3,7 +3,7 @@ import type { Container, OperationInput } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
-import type { AccountStore, AddedAccount } from "./accounts.js";
+import type { AccountStore, SavedAccount } from "./accounts.js";
 import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
 import type { AgendaItem, AgendaStore, ItemStore, SpamStore } from "./items.js";
@@ -85,19 +85,24 @@ export function accountStore(): AccountStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONFIG_CONTAINER: name } = process.env;
   if (!endpoint || !database || !name) return undefined;
   const config = cosmosContainer(endpoint, database, name);
+  const item = ({ name: id, ...account }: SavedAccount) =>
+    ({ id, type: "account", ...account, addedAt: new Date().toISOString() });
   return {
     async list() {
       const query = "SELECT c.id AS name, c.provider, c.clientId, c.address FROM c WHERE c.type = 'account'";
-      return (await config.items.query<AddedAccount>(query).fetchAll()).resources;
+      return (await config.items.query<SavedAccount>(query).fetchAll()).resources;
     },
-    async create({ name: id, ...account }) {
+    async create(account) {
       try {
-        await config.items.create({ id, type: "account", ...account, addedAt: new Date().toISOString() });
+        await config.items.create(item(account));
         return true;
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === 409) return false;
         throw error;
       }
+    },
+    async save(account) {
+      await config.items.upsert(item(account));
     },
   };
 }

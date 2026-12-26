@@ -1,6 +1,6 @@
 // Adds a mailbox from the Control plane: what it needs before the sign-in, and saving it after.
 import { PROVIDERS } from "./accounts.js";
-import type { Account, AccountStore, AddedAccount, Provider } from "./accounts.js";
+import type { Account, AccountStore, Provider, SavedAccount } from "./accounts.js";
 import { IntegrationError } from "./errors.js";
 import type { MailboxStatus } from "./mailboxes.js";
 import type { TextFile } from "./storage.js";
@@ -49,7 +49,7 @@ export async function addMailbox(
   { provider, clientId, name }: NewMailbox,
   { address, signIn }: { address: string; signIn: string },
   { accounts, statuses, store, tokenFile }: {
-    accounts: (Account & Partial<AddedAccount>)[];
+    accounts: SavedAccount[];
     statuses: MailboxStatus[];
     store: AccountStore;
     tokenFile(name: string): TextFile;

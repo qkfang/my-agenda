@@ -29,7 +29,7 @@ export type AgentReview = {
 };
 
 export type Mailbox = {
-  /** The account name in data/accounts.json. */
+  /** The account name in the config container. */
   name: string;
   provider: Provider;
   /** The address that signed in. */

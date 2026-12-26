@@ -33,4 +33,4 @@
   the mailbox.
 - Optional fields are left out when the mail service does not return them.
 - An item's identity is its mailbox name, type and `sourceId`. Renaming a mailbox
-  in `data/accounts.json` therefore creates new items.
+  therefore creates new items.

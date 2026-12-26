@@ -28,7 +28,7 @@ pull.
 
 | Path | Contents |
 | --- | --- |
-| `src/func` | The Function App. `data/accounts.json` lists the mailboxes |
+| `src/func` | The Function App |
 | `src/web` | The web app that shows the saved records |
 | `src/email-agent` | A [Foundry hosted agent](#email-agent) that labels emails `Action`, `Info` or `Clean`. `azure.yaml` deploys it |
 | `src/assistant-agent` | A Foundry hosted agent behind the [Assistant](#assistant) tab. `azure.yaml` deploys it |
@@ -127,7 +127,7 @@ linked guide describes.
 | Workflow | Runs | On a push to `main` that changes |
 | --- | --- | --- |
 | `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
-| `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func`, including `accounts.json` |
+| `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
 | `40-email-agent` | Tests, then `deploy/publish-agent.ps1 -Agent email-agent` | `src/email-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
 | `41-assistant-agent` | Tests, then `deploy/publish-agent.ps1 -Agent assistant-agent` | `src/assistant-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
@@ -175,14 +175,14 @@ or on a first deployment, check that `10-infra` succeeded, then re-run `20-func`
 
 ## Mailboxes
 
-Each type has a script that adds a mailbox to `src/func/data/accounts.json`,
-registers the app if needed and opens the browser to sign in:
+Each type has a script that saves a mailbox in the Cosmos DB `config` container,
+registers the app if needed and opens the browser to sign in. It needs Node.js and
+your `az login`, and nothing has to be published afterwards:
 
 ```powershell
 .\script\register-outlook.ps1 -Name hotmail-work
 .\script\register-m365.ps1 -Name work
 .\script\register-gmail.ps1 -Name gmail -ClientId <Google client ID>
-.\deploy\publish-func.ps1   # the Function App reads the list it was published with
 ```
 
 `-Name` is your own label for the mailbox. An existing name signs that mailbox in
@@ -196,19 +196,17 @@ using **Use another account** if it is not offered. For a walkthrough, see
 | `register-m365.ps1` | `microsoft365` | Work or school | `sp-my-agenda-microsoft365` in your tenant, multi-tenant, no secret |
 | `register-gmail.ps1` | `gmail` | Google | OAuth client you create in Google Cloud Console |
 
-Another mailbox of the same type reuses the client ID already in `accounts.json`,
+Another mailbox of the same type reuses the client ID already saved for that type,
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
 JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`.
 
 Once an Outlook or Microsoft 365 type has a mailbox, you can add more of it with
-**Connect new mailbox** on the [Control plane](#control-plane), without publishing;
+**Connect new mailbox** on the [Control plane](#control-plane);
 Gmail needs only its web client, below.
-These are kept in the Cosmos DB `config` container, not in `accounts.json`. To remove
-one, delete its item of type `account` there (Data Explorer in the portal).
 
-Names use lowercase letters, digits and hyphens. To remove a mailbox listed in
-`accounts.json`, delete its
-entry from `accounts.json` and publish. Its saved items and sign-in stay until you
+Names use lowercase letters, digits and hyphens. Every mailbox is an item of type
+`account` in the `config` container. To remove one, delete that item (Data Explorer in
+the portal). Its saved items and sign-in stay until you
 delete them. A deleted secret keeps its name for 90 days: to sign in under that name
 again sooner, first run
 `az keyvault secret recover --vault-name kv-myag --name mail-auth-<name>`.
@@ -441,7 +439,7 @@ saved spam and nothing else. Publish the Function App, then deploy it with
 ### Control plane
 
 It has two tabs: **Mailboxes**, and **Colors** for the [tag colors](#tag-colors).
-**Mailboxes** lists every mailbox, from `accounts.json` or added here, with when it was last fetched
+**Mailboxes** lists every mailbox, with when it was last fetched
 and whether the latest pull worked. **Pull now** fetches one mailbox straight away, and
 **Pull all** does each in turn. A mailbox shows **Never** until it is pulled
 successfully.
@@ -540,10 +538,10 @@ Nothing sends mail or invitations:
 A mailbox must allow changes first. Sign-ins made before this feature, or a
 "Sign in to this mailbox again" message, are fixed with **Sign in** on the
 [Control plane](#control-plane), or by registering it again with the script for its
-type and its name in `accounts.json`:
+type and its saved name:
 
 ```powershell
-.\script\register-outlook.ps1 -Name hotmail-qkfang
+.\script\register-outlook.ps1 -Name qkfang
 ```
 
 Pulls ask only for read access. Changes use `Mail.ReadWrite` and
@@ -678,7 +676,7 @@ publish both apps.
 $base = "https://func-myag.azurewebsites.net/api"
 $key = az functionapp keys list -g rg-my-agenda -n func-myag --query functionKeys.default -o tsv
 Invoke-RestMethod -Method Post "$base/pull" -Headers @{ "x-functions-key" = $key }
-Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functions-key" = $key }
+Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" = $key }
 ```
 
 | Function | Purpose |
@@ -778,7 +776,7 @@ the model to interpret it, and replies with a JSON report. Any other input is ch
 ```json
 {
   "task": "triage",
-  "filter": { "mailbox": "hotmail-qkfang", "since": "2026-12-01", "unreadOnly": true },
+  "filter": { "mailbox": "qkfang", "since": "2026-12-01", "unreadOnly": true },
   "limit": 20
 }
 ```
@@ -899,8 +897,8 @@ The `config` container holds one item per mailbox (`id` is its name, partition k
 `/type` is `mailbox`), updated by every pull: `provider`, `address`,
 `lastFetchedAt` (last successful pull), `lastAttemptAt`, `lastError`, and the
 `emails` and `events` counts, and a `spam` object with the same for the last spam pull.
-It also holds one item of type `account` for each mailbox
-added from the Control plane: `provider`, `clientId`, `address` and `addedAt`.
+It also holds one item of type `account` for each mailbox:
+`provider`, `clientId` and `addedAt`, and the `address` if added from the Control plane.
 The item `colors` of type `settings` holds the web app's [tag colors](#tag-colors).
 
 The `chats` container holds the [assistant](#assistant) chats (partition key `/type` is
@@ -916,12 +914,18 @@ then in `src/func`:
 ```powershell
 Copy-Item .\local.settings.example.json .\local.settings.json
 $env:AzureWebJobsStorage = "UseDevelopmentStorage=true"
-npm run connect -- hotmail-qkfang
+# The mailbox list is read from Cosmos DB, with your "az login".
+$env:COSMOS_ENDPOINT = "https://cosmos-myag.documents.azure.com:443/"
+$env:COSMOS_DATABASE = "myag"
+$env:COSMOS_CONFIG_CONTAINER = "config"
+$env:COSMOS_CONTAINER = "events"
+npm run connect -- qkfang
 npm start
 ```
 
-This needs only the mailbox's app registration. Without `COSMOS_ENDPOINT`, only
-snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
+This needs the mailbox saved by its [register script](#mailboxes). Pulls made locally
+are saved to the deployed database. `npm test` in `src/func` or `src/web` needs only
+`npm ci`.
 
 ## Good to know
 

@@ -1,7 +1,7 @@
 import { app } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { DefaultAzureCredential } from "@azure/identity";
-import { findAccount, loadAccounts, mergeAccounts } from "./accounts.js";
+import { findAccount } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { parseAction, text, withCalendar } from "./actions.js";
 import { parseTriage, readTriage, startTriage } from "./agent.js";
@@ -47,9 +47,11 @@ async function record(account: Account, save: (store: StatusStore) => Promise<vo
   }
 }
 
-/** Every mailbox: those published in data/accounts.json and those added from the Control plane. */
+/** Every mailbox, as saved in the config container. */
 async function allAccounts() {
-  return mergeAccounts(await loadAccounts(), await accountStore()?.list() ?? []);
+  const store = accountStore();
+  if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
+  return store.list();
 }
 
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
@@ -132,7 +134,7 @@ app.http("mailPull", {
     const accounts = await allAccounts();
     const name = request.query.get("account");
     const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, spam);
-    const status = failures.length === results.length ? failures[0]!.status : 200;
+    const status = failures.length && failures.length === results.length ? failures[0]!.status : 200;
     return { status, jsonBody: { accounts: results } };
   }),
 });

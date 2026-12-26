@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { mergeAccounts } from "../dist/accounts.js";
 import { addMailbox, mailboxName, newMailbox } from "../dist/newMailbox.js";
 
 const home = { name: "hotmail-jo", provider: "outlook", clientId: "a" };
@@ -55,7 +54,6 @@ test("saves a new mailbox and its sign-in, but never the same address twice", as
   await assert.rejects(addMailbox({ ...mailbox, name: "hotmail-sam" }, { address: "al@hotmail.com", signIn: "x" }, context),
     (error) => error.status === 409);
   assert.equal(files.get("hotmail-sam"), "tokens");
-  assert.deepEqual(mergeAccounts([home], [...added, { ...home, clientId: "other" }]), [home, added[0]]);
   // A Microsoft account using a Gmail address does not stand for the Gmail mailbox.
   context.statuses = [{ id: "hotmail-jo", address: "jo@gmail.com" }];
   assert.equal(await addMailbox({ provider: "gmail", clientId: "g" }, { address: "jo@gmail.com", signIn: "g" }, context),
