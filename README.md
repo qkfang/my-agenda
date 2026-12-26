@@ -290,8 +290,8 @@ those [triage labels](#triage). The drawer icon in the same row, **No Drawer**, 
 with: it leaves out emails in the Drawer folder or label, and its icon is struck through.
 Click it to see them. The Home page's **Show all** button turns it off, to match its
 count. The date range (the calendar icon in the second row, after the funnel in Email) offers
-**Any date**, **Today**, **3 days**, **7 days**, **30 days** (the default) and **Custom
-dates**: Email looks at the last days and Calendar at the next ones, both including today.
+**Any date**, **Today**, **3 days**, **7 days**, **30 days** (the default), **90 days**,
+**120 days**, **240 days** and **Custom dates**: Email looks at the last days and Calendar at the next ones, both including today.
 Calendar also has **From now on**, ticked by default, which hides events that have already
 started, including today's all-day ones; untick it to see them.
 **Reset filters** (the circular arrow) puts
@@ -363,14 +363,15 @@ extra is saved, so this also works for emails pulled earlier.
 
 The page the app opens on; the **Home** tab and the **My Agenda** title both lead to
 it. It sums up the saved emails and events of all mailboxes for the chosen date range:
-**Today**, **3 days**, **7 days** (the default) or **Custom dates**.
+**Today**, **3 days**, **7 days** (the default), **90 days**, **120 days**, **240 days** or
+**Custom dates**.
 
 - **Emails**: how many were received in the range and in total, with a count for each
   [triage label](#triage) and for none. The `Action` row is highlighted.
 - **Needs action**: the 10 newest emails labelled `Action` in the range.
-- **Events**: how many are in the range. For 3 and 7 days, the last days and the next
+- **Events**: how many are in the range. For 3 days or more, the last days and the next
   days are counted separately. Cancelled events are left out.
-- **Coming up**: the next 10 events of today or the next 3 or 7 days. With custom dates,
+- **Coming up**: the next 10 events of today or of the next days chosen. With custom dates,
   the first 10 events in them.
 
 Each range includes today, except custom dates, which run from the first date to the
@@ -467,7 +468,7 @@ and whether the latest pull worked. **Pull now** fetches one mailbox straight aw
 successfully.
 
 **Pull emails from** sets how far back **Pull now** and **Pull all** read: the last 7,
-30 or 90 days, or custom dates, by when each email was received. It does not change the
+30, 90, 120 or 240 days, or custom dates, by when each email was received. It does not change the
 hourly pull, which reads the last 7 days, or which events are read. A row shows the
 counts of its latest pull, and nothing already saved is removed by a shorter range. A
 very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
