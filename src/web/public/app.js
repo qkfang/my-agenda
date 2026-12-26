@@ -2255,6 +2255,7 @@ function showType(type) {
   filters.elements.type.value = type;
   for (const node of agendaPage.querySelectorAll("[data-only]")) node.hidden = node.dataset.only !== type;
   // A disabled field is left out of the query.
+  filters.elements.order.disabled = type !== "email";
   filters.elements.categories.disabled = type !== "email";
   filters.elements.noDrawer.disabled = type !== "email";
   filters.elements.upcoming.disabled = type !== "calendar";

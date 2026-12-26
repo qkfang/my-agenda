@@ -148,7 +148,8 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
     ...(noDrawer && { noDrawer }),
     ...(upcoming && { from: `${now.toISOString().slice(0, 19)}Z` }),
     ...(range && { range }),
-    order: query.get("order") === "oldest" ? "oldest" : "newest",
+    // The calendar always reads forward in time, so the furthest events come last.
+    order: type === "calendar" || query.get("order") === "oldest" ? "oldest" : "newest",
     offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
     limit: PAGE_SIZE,
   };

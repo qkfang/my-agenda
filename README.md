@@ -274,7 +274,8 @@ count. The date range (the calendar icon in the second row, after the funnel in 
 dates**: Email looks at the last days and Calendar at the next ones, both including today.
 **Reset filters** (the circular arrow) puts
 the filters back to all mailboxes, no search, no categories, **No Drawer** on, the last or
-next 30 days and latest first. In Email, each email starts with a tag
+next 30 days and, in Email, latest first. Calendar always lists events by start time, with
+those furthest in the future last. In Email, each email starts with a tag
 naming its folder or label, such as **Inbox**. Folder tags and mailbox tags each have their
 own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.

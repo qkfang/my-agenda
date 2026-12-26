@@ -322,6 +322,8 @@ test("filters are passed to Cosmos DB as parameters", () => {
     "@from": "2026-12-26T01:02:03Z", "@search": "x' OR 1=1",
   });
   assert.ok(!listQuery(parseFilter(new URLSearchParams({ type: "bad" }))).query.includes("WHERE"));
+  assert.match(listQuery(parseFilter(new URLSearchParams("type=calendar&order=newest"))).query, /c\.dateTime ASC/);
+  assert.match(listQuery(parseFilter(new URLSearchParams("type=email"))).query, /c\.dateTime DESC/);
 
   const labelled = listQuery(parseFilter(new URLSearchParams("category=Clean&category=Action&category=Other")));
   assert.match(labelled.query, /FROM label IN c\.data\.categories WHERE [^)]*@category0, true\) OR [^)]*@category1, true\)\)/);
