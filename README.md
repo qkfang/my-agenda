@@ -335,6 +335,12 @@ Ask it about your saved emails and events, or for a change:
 
 - `Add lunch with Sam on Friday at noon`
 - `Draft an email to Alex saying I will be late`
+- `Add the elementary competition dates from https://www.vexworlds.com/ to my calendar`
+
+It reads a web page only when you type its address in the chat, so an email or page cannot
+send it elsewhere. Addresses on private networks are refused. It reads the page's text
+without running scripts or signing in, and some sites block automated readers; it then
+says so, and you can paste the text instead.
 
 It can propose two changes: a **calendar event** without attendees, in a mailbox's default
 calendar unless you name another, and an **email draft**. Each appears under its reply with
