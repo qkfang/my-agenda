@@ -12,6 +12,7 @@ flowchart LR
   A <--> F
   F -- Mail.Read, Calendars.Read --> G[Microsoft Graph]
   F --> B[(Private blob<br/>latest.json)]
+  F --> C[(Cosmos DB<br/>events)]
 ```
 
 | Setting | Value |
@@ -78,9 +79,10 @@ and prints each resource's status while it runs.
 Change the client ID or region in the parameter file.
 
 The template includes a serverless Cosmos DB account with a `myag` database
-and an `items` container (partition key `/id`). The Function App and the person
+and an `events` container (partition key `/type`). The Function App and the person
 who deployed can read and write its data with Entra ID; account keys are disabled.
-The app gets the address in `COSMOS_ENDPOINT` but does not use it yet.
+The app gets the address and names in `COSMOS_ENDPOINT`, `COSMOS_DATABASE` and
+`COSMOS_CONTAINER`.
 
 **2. Sign in to Hotmail**
 
@@ -137,6 +139,29 @@ Each snapshot replaces the previous one and contains:
   events expanded. Times are in UTC.
 
 A failed pull leaves the previous snapshot in place.
+
+### Cosmos DB items
+
+Each pull also saves every email and calendar event as its own item in `events`:
+
+| Field | Value |
+| --- | --- |
+| `id` | Hash of the source, type and `sourceId` |
+| `type` | `email` or `calendar` (the partition key) |
+| `source` | `hotmail` |
+| `sourceId` | Microsoft Graph immutable ID, which stays the same when mail moves folders |
+| `dateTime` | When the email was received or the event starts (UTC) |
+| `fetchedAt` | When the item was first saved |
+| `updatedAt` | When its content last changed |
+| `contentHash` | Used to detect changes |
+| `data` | The email or event; email bodies are cut at 400,000 characters |
+
+A pull creates new items, rewrites changed ones and leaves the rest untouched.
+The response counts them as `items.created`, `items.updated` and `items.unchanged`.
+Items are never deleted, so an event removed from the calendar stays in Cosmos DB.
+A failed pull can leave some items saved; the next pull completes them.
+
+Without `COSMOS_ENDPOINT`, as when running locally, only the snapshot is saved.
 
 ## Run locally
 

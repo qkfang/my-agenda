@@ -3,14 +3,18 @@ import type { HttpResponseInit, InvocationContext } from "@azure/functions";
 import { createClient, getAccessToken } from "./auth.js";
 import { IntegrationError } from "./errors.js";
 import { pullSnapshot } from "./graph.js";
-import { snapshotFile, tokenFile } from "./storage.js";
+import { saveItems, toItems } from "./items.js";
+import { itemStore, snapshotFile, tokenFile } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
 
 async function pull() {
   const snapshot = await pullSnapshot(await getAccessToken(createClient(), tokenFile));
+  const store = itemStore();
+  const items = store && await saveItems(toItems(snapshot), store);
   await snapshotFile.write(JSON.stringify(snapshot));
   return {
+    ...(items && { items }),
     pulledAt: snapshot.pulledAt,
     emails: snapshot.emails.length,
     calendars: snapshot.calendars.length,

@@ -57,12 +57,17 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       resource: { id: 'myag' }
     }
 
-    resource items 'containers' = {
-      name: 'items'
+    resource events 'containers' = {
+      name: 'events'
       properties: {
         resource: {
-          id: 'items'
-          partitionKey: { paths: ['/id'], kind: 'Hash' }
+          id: 'events'
+          partitionKey: { paths: ['/type'], kind: 'Hash' }
+          indexingPolicy: {
+            includedPaths: [{ path: '/*' }]
+            // Email bodies are large and not searched by value.
+            excludedPaths: [{ path: '/data/body/?' }]
+          }
         }
       }
     }
@@ -113,6 +118,8 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
         { name: 'HOTMAIL_CLIENT_ID', value: hotmailClientId }
         { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
+        { name: 'COSMOS_DATABASE', value: cosmos::database.name }
+        { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
       ]
     }
     functionAppConfig: {

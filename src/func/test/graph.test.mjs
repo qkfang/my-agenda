@@ -49,6 +49,7 @@ test("pulls every page of recent Inbox mail and every calendar's next 30 days in
   assert.equal(mail.url.searchParams.get("$filter"), "receivedDateTime ge 2026-12-19T00:00:00.000Z");
   assert.equal(mail.init.headers.Authorization, "Bearer token");
   assert.match(mail.init.headers.Prefer, /outlook\.timezone="UTC"/);
+  assert.match(view.init.headers.Prefer, /IdType="ImmutableId"/);
   assert.equal(second.url.href, next);
   assert.ok(view.url.pathname.includes("/calendars/a%2Fb%3D/calendarView"));
   assert.equal(view.url.searchParams.get("startDateTime"), "2026-12-26T00:00:00.000Z");

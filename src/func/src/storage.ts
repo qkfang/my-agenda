@@ -1,5 +1,8 @@
+import { CosmosClient } from "@azure/cosmos";
+import type { Container } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 import { BlobServiceClient } from "@azure/storage-blob";
+import type { AgendaItem, ItemStore } from "./items.js";
 
 export interface TextFile {
   read(): Promise<string | undefined>;
@@ -39,6 +42,35 @@ function blobFile(containerName: string, blobName: string): TextFile {
       await container.getBlockBlobClient(blobName).upload(text, Buffer.byteLength(text), {
         blobHTTPHeaders: { blobContentType: "application/json" },
       });
+    },
+  };
+}
+
+let container: Container | undefined;
+
+/** Returns undefined when Cosmos DB is not configured, as when running locally. */
+export function itemStore(): ItemStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
+  if (!endpoint) return undefined;
+  if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
+  container ??= new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() })
+    .database(database).container(name);
+  const items = container;
+  return {
+    async read(id, type) {
+      return (await items.item(id, type).read<AgendaItem>()).resource;
+    },
+    async create(item) {
+      try {
+        await items.items.create(item);
+        return true;
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === 409) return false;
+        throw error;
+      }
+    },
+    async replace(item) {
+      await items.item(item.id, item.type).replace(item);
     },
   };
 }

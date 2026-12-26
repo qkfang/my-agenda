@@ -12,6 +12,7 @@ interface Address { emailAddress?: { name?: string; address?: string } }
 interface GraphTime { dateTime: string }
 interface Message {
   id: string;
+  internetMessageId?: string;
   conversationId?: string;
   subject?: string;
   from?: Address;
@@ -26,6 +27,7 @@ interface Message {
 }
 interface CalendarEvent {
   id: string;
+  iCalUId?: string;
   seriesMasterId?: string;
   subject?: string;
   start: GraphTime;
@@ -64,7 +66,7 @@ export async function pullSnapshot(token: string, options: GraphOptions = {}): P
   const messages = await list<Message>("me/mailFolders/inbox/messages", {
     $filter: `receivedDateTime ge ${mailStart}`,
     $orderby: "receivedDateTime desc",
-    $select: "id,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime," +
+    $select: "id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime," +
       "isRead,hasAttachments,bodyPreview,body,webLink",
     $top: "50",
   });
@@ -75,7 +77,7 @@ export async function pullSnapshot(token: string, options: GraphOptions = {}): P
     const events = await list<CalendarEvent>(`me/calendars/${encodeURIComponent(id)}/calendarView`, {
       startDateTime: pulledAt,
       endDateTime: calendarEnd,
-      $select: "id,seriesMasterId,subject,start,end,isAllDay,isCancelled,location,organizer," +
+      $select: "id,iCalUId,seriesMasterId,subject,start,end,isAllDay,isCancelled,location,organizer," +
         "showAs,responseStatus,webLink",
       $top: "100",
     });
@@ -116,7 +118,8 @@ async function getJson(url: string, token: string, options: GraphOptions): Promi
     const response = await request(url, {
       headers: {
         Authorization: `Bearer ${token}`,
-        Prefer: 'outlook.timezone="UTC", outlook.body-content-type="text"',
+        // Immutable IDs stay the same when an item moves, so saved items are not duplicated.
+        Prefer: 'outlook.timezone="UTC", outlook.body-content-type="text", IdType="ImmutableId"',
       },
       redirect: "error",
       signal: AbortSignal.timeout(60_000),
@@ -139,6 +142,7 @@ async function getJson(url: string, token: string, options: GraphOptions): Promi
 function toEmail(message: Message) {
   return {
     id: message.id,
+    internetMessageId: message.internetMessageId,
     conversationId: message.conversationId,
     subject: message.subject,
     from: address(message.from),
@@ -156,6 +160,7 @@ function toEmail(message: Message) {
 function toEvent(event: CalendarEvent) {
   return {
     id: event.id,
+    iCalUId: event.iCalUId,
     seriesMasterId: event.seriesMasterId,
     subject: event.subject,
     start: utc(event.start),
