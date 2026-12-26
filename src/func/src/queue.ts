@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { applyAction, invalid, text } from "./actions.js";
+import { applyAction, invalid, isSpamAction, text } from "./actions.js";
 import type { Action, Dependencies } from "./actions.js";
 import { IntegrationError } from "./errors.js";
 import type { ItemStore } from "./items.js";
@@ -72,7 +72,7 @@ export function parseDecision(value: unknown): { id: string; decision: Decision 
 async function describe(action: Action, items: ItemStore, spam?: ItemStore): Promise<QueuedAction["target"]> {
   if (action.action === "create") return { mailbox: action.mailbox };
   if (action.action === "draft") return { mailbox: action.mailbox, subject: action.draft.subject };
-  const item = await (action.action === "notSpam" ? spam : items)?.read(action.id, action.type);
+  const item = await (isSpamAction(action) ? spam : items)?.read(action.id, action.type);
   if (!item) throw new IntegrationError("That item is not saved.", 404);
   const data = item.data as {
     subject?: string; preview?: string; from?: { address?: string }; end?: string; isAllDay?: boolean; location?: string;

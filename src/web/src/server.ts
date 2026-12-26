@@ -42,6 +42,8 @@ export interface Options {
 }
 
 const MAX_REQUEST = 10_000;
+// An agent run can name any number of emails, at 67 bytes an ID.
+const MAX_AGENT_REQUEST = 1_000_000;
 
 // The sign-in is a cookie, so refuse requests that another website could make the browser send.
 function sameOrigin(request: IncomingMessage): boolean {
@@ -52,14 +54,14 @@ function sameOrigin(request: IncomingMessage): boolean {
     URL.canParse(origin ?? "") && new URL(origin!).host === host;
 }
 
-async function readBody(request: IncomingMessage): Promise<string | undefined> {
+async function readBody(request: IncomingMessage, max: number): Promise<string | undefined> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of request as AsyncIterable<Buffer>) {
     size += chunk.length;
-    if (size <= MAX_REQUEST) chunks.push(chunk);
+    if (size <= max) chunks.push(chunk);
   }
-  return size <= MAX_REQUEST ? Buffer.concat(chunks).toString("utf8") : undefined;
+  return size <= max ? Buffer.concat(chunks).toString("utf8") : undefined;
 }
 
 async function callFunction(
@@ -172,15 +174,16 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
   }
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
-    "/api/control/connect", "/api/control/connect/finish", "/api/chat"];
+    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/chat"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
-    const body = await readBody(request);
+    const body = await readBody(request, url.pathname === "/api/control/triage" ? MAX_AGENT_REQUEST : MAX_REQUEST);
     if (body === undefined) return json(response, 413, { error: "The request is too large." });
     if (url.pathname === "/api/actions") return forward(response, options, "actions", body);
     if (url.pathname === "/api/decisions") return forward(response, options, "decisions", body);
     if (url.pathname === "/api/control/triage") return forward(response, options, "triage", body);
     if (url.pathname === "/api/chat") return forward(response, options, "chat", body);
+    if (url.pathname === "/api/control/colors") return forward(response, options, "colors", body);
     if (url.pathname.startsWith("/api/control/connect")) {
       return forward(response, options, url.pathname.slice("/api/control/".length), body);
     }
@@ -218,6 +221,11 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
 
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
   if (file) return sendFile(response, file);
+  if (url.pathname === "/api/colors") {
+    const colors = await store.colors();
+    // The Function App saves the default colors the first time, as this server can only read.
+    return colors ? json(response, 200, colors) : forward(response, options, "colors");
+  }
   if (url.pathname === "/api/mailboxes") return json(response, 200, await store.mailboxes());
   if (url.pathname === "/api/summary") {
     const range = parseRange(url.searchParams);
@@ -249,14 +257,15 @@ export function createWebServer(store: Store, options: Options): Server {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER } = process.env;
-  const { COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER, ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
+  const { COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER, COSMOS_CONFIG_CONTAINER } = process.env;
+  const { ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
   const { FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
   if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER || !COSMOS_ACTIONS_CONTAINER) {
     throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER and COSMOS_ACTIONS_CONTAINER.");
   }
   const hosted = Boolean(WEBSITE_SITE_NAME);
   const store = cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER,
-    COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER);
+    COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER, COSMOS_CONFIG_CONTAINER);
   const server = createWebServer(store,
     { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: url && key ? { url, key } : undefined });
   server.listen(Number(PORT ?? 8080), hosted ? "0.0.0.0" : "127.0.0.1", () => {

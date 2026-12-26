@@ -38,7 +38,8 @@ function Invoke-Tool([string] $Name) {
 # The settings, including the function key, must not stay in your terminal afterwards.
 $saved = @{}
 foreach ($name in 'COSMOS_ENDPOINT', 'COSMOS_DATABASE', 'COSMOS_CONTAINER', 'COSMOS_ARCHIVE_CONTAINER',
-  'COSMOS_ACTIONS_CONTAINER', 'COSMOS_SPAM_CONTAINER', 'FUNCTION_URL', 'FUNCTION_KEY', 'PORT') {
+  'COSMOS_ACTIONS_CONTAINER', 'COSMOS_SPAM_CONTAINER', 'COSMOS_CONFIG_CONTAINER', 'FUNCTION_URL', 'FUNCTION_KEY',
+  'PORT') {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -53,6 +54,7 @@ try {
   $env:COSMOS_ARCHIVE_CONTAINER = 'archive'
   $env:COSMOS_ACTIONS_CONTAINER = 'actions'
   $env:COSMOS_SPAM_CONTAINER = 'spam'
+  $env:COSMOS_CONFIG_CONTAINER = 'config'
   $env:PORT = $Port
 
   $env:FUNCTION_URL = $null

@@ -15,6 +15,14 @@ const pullAll = document.querySelector("#pull-all");
 const pullRange = document.querySelector("#pull-range");
 const addMailbox = document.querySelector("#add-mailbox");
 const addForm = document.querySelector("#add-form");
+const colorsEditor = document.querySelector("#colors-editor");
+const colorsStatus = document.querySelector("#colors-status");
+const folderColors = document.querySelector("#folder-colors");
+const otherColors = document.querySelector("#other-colors");
+const mailboxColors = document.querySelector("#mailbox-colors");
+const addColor = document.querySelector("#add-color");
+const saveColors = document.querySelector("#save-colors");
+const discardColors = document.querySelector("#discard-colors");
 const bulk = document.querySelector("#bulk");
 const selectAll = document.querySelector("#select-all");
 const selectedCount = document.querySelector("#selected-count");
@@ -27,6 +35,7 @@ const drawerButton = document.querySelector("#drawer-filter");
 const categoryList = document.querySelector("#menu-category-filter");
 const mailboxButton = document.querySelector("#mailbox-filter");
 const mailboxList = document.querySelector("#menu-mailbox-filter");
+const displayList = document.querySelector("#menu-display");
 const homePage = document.querySelector("#home-page");
 const homeStatus = document.querySelector("#home-status");
 const homeReport = document.querySelector("#home-report");
@@ -55,6 +64,8 @@ const spamDetail = document.querySelector("#spam-detail");
 const spamSelectAll = document.querySelector("#spam-select-all");
 const spamCheck = document.querySelector("#spam-check");
 const spamNot = document.querySelector("#spam-not");
+const spamReport = document.querySelector("#spam-report");
+const spamDelete = document.querySelector("#spam-delete");
 
 const ASSISTANT = "assistant-agent";
 // The conversation, as the agent service knows it.
@@ -66,7 +77,6 @@ const chatCards = new Map();
 const HOME_LIST = 10;
 let summaryRequest = 0;
 let summaryTyping;
-const AGENT_BATCH = 50;
 const POLL_EVERY = 3_000;
 const POLL_FOR = 20 * 60_000;
 const TRIAGE_LABELS = ["Action", "Info", "Clean"];
@@ -120,6 +130,12 @@ let listRequest = 0;
 let detailRequest = 0;
 let typing;
 let mailboxes = [];
+// The tag colors, as configured. Tags have none until these are read.
+let colors = { folders: {}, otherFolders: [], mailboxes: [] };
+let colorsRequest = 0;
+// The colors as edited on the Control plane, and whether they differ from the saved ones.
+let draft = null;
+let colorsChanged = false;
 const choices = new Map();
 
 function element(tag, text, className) {
@@ -226,23 +242,32 @@ function senderName({ sender }) {
   return node;
 }
 
-/**
- * A list entry's folder tag, colored by the folder's name, wherever it is, as in Inbox/Desk.
- * Folders without their own color get one worked out from the name, so it stays the same.
- */
+/** A list entry's folder tag, colored by the folder's name, wherever it is, as in Inbox/Desk. */
 function folderTag(name) {
   const tag = element("span", name, "tag folder");
   tag.title = name;
-  const last = name.split("/").at(-1).toLowerCase();
-  tag.dataset.folder = ["inbox", "desk", "drawer", "archive"].includes(last) ? last
-    : [...last].reduce((sum, letter) => sum + letter.codePointAt(0), 0) % 4;
+  tag.dataset.folder = name.split("/").at(-1).toLowerCase();
+  colorFolder(tag);
   return tag;
+}
+
+function paint(tag, color) {
+  tag.style.backgroundColor = color ?? "";
+  tag.classList.toggle("colored", Boolean(color));
+}
+
+// Folders without their own color get one worked out from the name, so it stays the same.
+function colorFolder(tag) {
+  const name = tag.dataset.folder;
+  const others = colors.otherFolders;
+  const sum = [...name].reduce((total, letter) => total + letter.codePointAt(0), 0);
+  paint(tag, Object.hasOwn(colors.folders, name) ? colors.folders[name] : others[sum % others.length]);
 }
 
 // Each mailbox gets its own color, by its place among the mailbox names.
 function colorMailbox(tag) {
   const place = [...new Set(mailboxes.map((item) => item.name))].sort().indexOf(tag.dataset.mailbox);
-  if (place >= 0) tag.dataset.color = place % 8;
+  paint(tag, colors.mailboxes[place % colors.mailboxes.length]);
 }
 
 function row(item) {
@@ -434,10 +459,6 @@ function agentSays(text, ids) {
 
 async function processWithAgent(agent, ids) {
   if (agentBusy || ids.length === 0) return;
-  if (ids.length > AGENT_BATCH) {
-    agentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
-    return;
-  }
   agentBusy = true;
   renderBulk();
   agentSays(`Agent is processing ${ids.length} email(s)…`, ids);
@@ -489,6 +510,22 @@ function verdictTag(label) {
   return element("span", label ?? "Not checked", `tag verdict ${label?.toLowerCase() ?? ""}`);
 }
 
+// What can be done to emails in the spam folder, apart from checking them. Those with a question ask first.
+const SPAM_CHANGES = {
+  notSpam: {
+    button: spamNot, label: "Not spam", busy: "Moving to Inbox…", done: "moved to Inbox", failed: "not moved",
+  },
+  reportPhishing: {
+    button: spamReport, label: "Report phishing", busy: "Reporting…", done: "reported and moved to Deleted Items",
+    failed: "not reported",
+    question: (what) => `Report ${what} to Microsoft as phishing? It also moves to Deleted Items.`,
+  },
+  deleteSpam: {
+    button: spamDelete, label: "Delete", busy: "Deleting…", done: "deleted", failed: "not deleted",
+    question: (what) => `Delete ${what}? It moves to Deleted Items or Trash.`,
+  },
+};
+
 function renderSpamControls() {
   const chosen = spamSelected.size;
   spamSelectAll.disabled = spamItems.size === 0;
@@ -496,8 +533,10 @@ function renderSpamControls() {
   spamSelectAll.indeterminate = chosen > 0 && chosen < spamItems.size;
   spamCheck.textContent = chosen ? `Check ${chosen} with spam agent` : "Check new with spam agent";
   spamCheck.disabled = spamBusy;
-  spamNot.textContent = chosen ? `Not spam (${chosen})` : "Not spam";
-  spamNot.disabled = spamBusy || chosen === 0;
+  for (const { button: control, label } of Object.values(SPAM_CHANGES)) {
+    control.textContent = chosen ? `${label} (${chosen})` : label;
+    control.disabled = spamBusy || chosen === 0;
+  }
 }
 
 function spamRow(item) {
@@ -575,12 +614,17 @@ function showSpam(record) {
   const close = closeButton(closeSpam);
   const verdict = element("p");
   verdict.append(verdictTag(agent?.label), ...(agent ? [` ${agent.reasoning}`] : []));
-  const move = button("Not spam", () => notSpam([record.id]));
+  const move = button("Not spam", () => changeSpam("notSpam", [record.id], data.subject));
   move.title = "Move this email to your Inbox";
+  const report = button("Report phishing", () => changeSpam("reportPhishing", [record.id], data.subject), "danger");
+  report.title = "Report this email to Microsoft, and move it to Deleted Items";
+  const remove = button("Delete", () => changeSpam("deleteSpam", [record.id], data.subject), "danger");
+  remove.title = "Move this email to Deleted Items or Trash";
   const check = button("Check with spam agent", () => checkSpam([record.id]));
-  move.disabled = check.disabled = spamBusy;
   const actions = element("div", undefined, "row");
-  actions.append(move, check);
+  // Gmail has no way for an app to report phishing.
+  actions.append(move, ...(record.mailbox.provider === "gmail" ? [] : [report]), remove, check);
+  actions.querySelectorAll("button").forEach((node) => { node.disabled = spamBusy; });
   const head = definitions([
     ["Mailbox", `${record.mailbox.name} (${record.mailbox.address})`],
     ["From", person(data.from)],
@@ -637,10 +681,6 @@ async function releaseSpam() {
 /** Has the spam agent label the given emails, or without any, the chosen mailbox's unchecked ones. */
 async function checkSpam(ids) {
   if (spamBusy) return;
-  if (ids.length > AGENT_BATCH) {
-    spamAgentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
-    return;
-  }
   const mailbox = spamFilters.elements.mailbox.value;
   holdSpam("Spam agent is checking…");
   try {
@@ -652,19 +692,24 @@ async function checkSpam(ids) {
   await releaseSpam();
 }
 
-/** Moves emails to the Inbox in their mailboxes, one at a time, so one failure does not stop the others. */
-async function notSpam(ids) {
+/** Moves, reports or deletes emails in their mailboxes, one at a time, so one failure does not stop the others. */
+async function changeSpam(action, ids, subject = spamItems.get(ids[0])?.subject) {
+  const change = SPAM_CHANGES[action];
   if (spamBusy) return;
-  holdSpam("Moving to Inbox…");
-  let moved = 0;
+  if (change.question) {
+    const what = ids.length === 1 ? `"${subject || "(no subject)"}"` : `${ids.length} emails`;
+    if (!await ask(change.question(what), change.label) || spamBusy) return;
+  }
+  holdSpam(change.busy);
+  let done = 0;
   let queued = 0;
   const failures = [];
   for (const id of ids) {
     try {
-      const result = await api("/api/actions", { type: "email", action: "notSpam", id });
-      if (!result.item) queued++;
+      const result = await api("/api/actions", { type: "email", action, id });
+      if (!result.item && !result.deleted) queued++;
       else {
-        moved++;
+        done++;
         if (spamShown === id) closeSpam();
       }
     } catch (error) {
@@ -672,16 +717,47 @@ async function notSpam(ids) {
     }
   }
   spamAgentStatus.textContent = [
-    moved && `${moved} moved to Inbox.`,
-    queued && `${queued} queued; they will move shortly.`,
-    failures.length && `${failures.length} not moved: ${failures[0]}`,
+    done && `${done} ${change.done}.`,
+    queued && `${queued} queued; it will be done shortly.`,
+    failures.length && `${failures.length} ${change.failed}: ${failures[0]}`,
   ].filter(Boolean).join(" ");
   await releaseSpam();
-  if (moved) load();
+  if (done) load();
 }
 
 function rowFor(id) {
   return list.querySelector(`[data-id="${CSS.escape(id)}"]`)?.parentElement;
+}
+
+/** Local midnight on the Monday of the week a time falls in. */
+function weekStart(value) {
+  const date = new Date(value);
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() - (date.getDay() + 6) % 7);
+  return date;
+}
+
+function weekName(start) {
+  // Rounded, as a week with a clock change is not exactly seven days long.
+  const ago = Math.round((weekStart(Date.now()) - start) / (7 * 86_400_000));
+  if (ago === 0) return "This week";
+  if (ago === 1) return "Last week";
+  return `Week of ${start.toLocaleDateString(undefined, { dateStyle: "medium" })}`;
+}
+
+/** Puts a heading above each week's emails while the list is grouped by week. */
+function groupList() {
+  for (const heading of list.querySelectorAll(".group")) heading.remove();
+  if (filters.elements.type.value !== "email" || !displayList.querySelector('[value="week"]').checked) return;
+  let week;
+  for (const line of [...list.children]) {
+    const start = weekStart(items.get(line.querySelector("[data-id]").dataset.id).dateTime);
+    if (start.getTime() === week) continue;
+    week = start.getTime();
+    const heading = element("li", undefined, "group");
+    heading.append(element("h3", weekName(start)));
+    line.before(heading);
+  }
 }
 
 // The list holds a flattened copy of each record.
@@ -704,6 +780,7 @@ function removeRow(id) {
   if (!items.delete(id)) return;
   rowFor(id)?.remove();
   placeDetail();
+  groupList();
   // The following page starts one item earlier now.
   if (next !== null) next--;
   status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
@@ -796,6 +873,7 @@ async function load(offset = 0) {
     const page = await api(`/api/items?${query}`);
     if (request !== listRequest) return;
     list.append(...page.items.map(row));
+    groupList();
     const wasUnderRow = underRow;
     placeDetail();
     if (wasUnderRow && narrow.matches && !underRow) {
@@ -812,7 +890,7 @@ async function load(offset = 0) {
     renderBulk();
     next = page.next;
     more.hidden = next === null;
-    status.textContent = list.childElementCount ? `${list.childElementCount} shown` : "Nothing found.";
+    status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
   } catch (error) {
     if (request !== listRequest) return;
     status.textContent = `Could not load: ${error.message}`;
@@ -1384,7 +1462,10 @@ const ACTION_TITLES = {
   update: () => "Change event",
   delete: ({ type }) => (type === "email" ? "Delete email" : "Delete event"),
   notSpam: () => "Move to Inbox (not spam)",
+  reportPhishing: () => "Report phishing and delete email",
+  deleteSpam: () => "Delete spam email",
 };
+const DELETIONS = ["delete", "deleteSpam", "reportPhishing"];
 const STATUS_TITLES = {
   pending: "Waiting for approval", approved: "Queued", running: "Running", done: "Done", failed: "Failed",
   rejected: "Rejected",
@@ -1480,7 +1561,7 @@ function entryControls(entry) {
   if (status === "pending") {
     const buttons = element("div", undefined, "row");
     const decide = async (decision) => {
-      if (decision === "approve" && action.action === "delete") {
+      if (decision === "approve" && DELETIONS.includes(action.action)) {
         const effect = action.type === "email" ? "It moves to Deleted Items or Trash." : "It leaves your calendar.";
         if (!await ask(`Approve deleting "${target.subject || "(no subject)"}"? ${effect}`)) return;
       }
@@ -1552,8 +1633,8 @@ async function openAction(entry) {
   } else {
     record.append(element("p", "Loading…"));
     try {
-      // Until it has moved, an email that is not spam is still with the spam.
-      const unmoved = action.action === "notSpam" && !entry.itemId;
+      // Until it has moved, an email from the spam folder is still with the spam.
+      const unmoved = action.action in SPAM_CHANGES && status !== "done";
       const item = await api(unmoved ? `/api/spam/${id}` : `/api/items/${action.type}/${id}`);
       if (request !== actionRequest) return;
       const archived = item.deletedAt
@@ -1588,7 +1669,7 @@ async function retry(entries) {
   // A change can fail after reaching the mailbox, and repeating a new event or draft would add it twice.
   const events = entries.filter(({ action }) => action.action === "create").length;
   const drafts = entries.filter(({ action }) => action.action === "draft").length;
-  const deletions = entries.filter(({ action }) => action.action === "delete").length;
+  const deletions = entries.filter(({ action }) => DELETIONS.includes(action.action)).length;
   const warnings = [
     deletions && `${deletions} of these will delete an email or event.`,
     events && `Check your calendar first: retrying could add ${events} event(s) a second time.`,
@@ -1941,7 +2022,110 @@ function navigate() {
     if (chatCards.size) loadApprovals();
   }
   if (page === "#approvals") loadApprovals();
-  if (page === "#control") loadStatuses();
+  if (page === "#control") {
+    loadStatuses();
+    loadColors();
+  }
+}
+
+async function loadColors() {
+  const request = ++colorsRequest;
+  try {
+    const value = await api("/api/colors");
+    if (request !== colorsRequest) return;
+    colorsStatus.textContent = "";
+    useColors(value);
+  } catch (error) {
+    // The lists still work, with plain tags.
+    if (request === colorsRequest) colorsStatus.textContent = `Could not load the colors: ${error.message}`;
+  }
+}
+
+function useColors(value) {
+  colors = { ...colors, ...value };
+  // Rows may have been listed before the colors arrived.
+  document.querySelectorAll(".tag[data-folder]").forEach(colorFolder);
+  document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
+  // Unsaved changes are kept.
+  if (!colorsChanged) editColors();
+}
+
+function editColors() {
+  draft = structuredClone(colors);
+  colorsChanged = false;
+  renderColorEditor();
+}
+
+function changeColors(changed = true) {
+  colorsChanged = changed;
+  saveColors.disabled = discardColors.disabled = !changed;
+  colorsStatus.textContent = "";
+}
+
+function renderColorEditor() {
+  // Not before they are read, so that saving cannot replace them with nothing.
+  if (!draft) return;
+  colorsEditor.hidden = false;
+  saveColors.disabled = discardColors.disabled = !colorsChanged;
+  folderColors.replaceChildren(...Object.keys(draft.folders).map((name) => {
+    const line = swatch(draft.folders, name, name, "tag folder");
+    const remove = button("×", () => {
+      delete draft.folders[name];
+      changeColors();
+      renderColorEditor();
+    });
+    remove.title = `Remove the color of ${name}`;
+    remove.setAttribute("aria-label", remove.title);
+    line.append(remove);
+    return line;
+  }));
+  otherColors.replaceChildren(...draft.otherFolders.map((_, index) =>
+    swatch(draft.otherFolders, index, `Other ${index + 1}`, "tag folder")));
+  // Named after the mailboxes that have each color.
+  const names = [...new Set(mailboxes.map((item) => item.name))].sort();
+  mailboxColors.replaceChildren(...draft.mailboxes.map((_, index) => {
+    const using = names.filter((name, place) => place % draft.mailboxes.length === index);
+    return swatch(draft.mailboxes, index, using.join(", ") || `Color ${index + 1}`, "tag");
+  }));
+}
+
+/** A color picker with a tag showing the color. It keeps how see-through the color is. */
+function swatch(group, key, name, className) {
+  const tag = element("span", name, className);
+  paint(tag, group[key]);
+  const picker = element("input");
+  picker.type = "color";
+  picker.setAttribute("aria-label", `Color of ${name}`);
+  const hex = /^(#[0-9a-f]{6})([0-9a-f]{2})?$/i.exec(group[key]);
+  picker.value = hex?.[1] ?? "#000000";
+  const alpha = hex ? hex[2] ?? "" : "55";
+  picker.addEventListener("input", () => {
+    group[key] = picker.value + alpha;
+    paint(tag, group[key]);
+    changeColors();
+  });
+  const label = element("label");
+  label.append(picker, tag);
+  const line = element("span", undefined, "swatch");
+  line.append(label);
+  return line;
+}
+
+async function saveDraftColors() {
+  // Nothing can be edited until the reply, which replaces the draft.
+  colorsEditor.disabled = true;
+  colorsStatus.textContent = "Saving…";
+  try {
+    const saved = await api("/api/control/colors", draft);
+    // A load still under way may have the old colors.
+    colorsRequest++;
+    changeColors(false);
+    useColors(saved);
+    colorsStatus.textContent = "Colors saved.";
+  } catch (error) {
+    colorsStatus.textContent = `Could not save the colors: ${error.message}`;
+  }
+  colorsEditor.disabled = false;
 }
 
 async function loadMailboxes() {
@@ -1968,6 +2152,7 @@ async function loadMailboxes() {
   newEvent.disabled = mailboxes.length === 0;
   // Rows listed before the mailboxes arrived have no color yet.
   document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
+  renderColorEditor();
 }
 
 /** The tray is colored while one mailbox is shown, and its name says which. */
@@ -2030,6 +2215,16 @@ for (const menu of document.querySelectorAll(".hover-menu")) {
 mailboxList.addEventListener("click", (event) => {
   if (event.detail > 0 && event.target.closest("label")) mailboxList.hidePopover();
 });
+// How the list looks, not what is in it, so it is kept between visits and nothing is loaded again.
+displayList.addEventListener("change", (event) => {
+  localStorage.setItem(event.target.name, event.target.value);
+  groupList();
+});
+displayList.addEventListener("click", (event) => {
+  if (event.detail > 0 && event.target.closest("label")) displayList.hidePopover();
+});
+// Week unless None was chosen; its value is empty.
+if (localStorage.getItem("groupBy") === "") displayList.querySelector('[value=""]').checked = true;
 document.querySelector("#reset-filters").addEventListener("click", () => {
   // The hidden type field keeps the tab's value.
   filters.reset();
@@ -2127,8 +2322,29 @@ spamSelectAll.addEventListener("change", () => {
   renderSpamControls();
 });
 spamCheck.addEventListener("click", () => checkSpam([...spamSelected]));
-spamNot.addEventListener("click", () => notSpam([...spamSelected]));
+for (const [action, { button: control }] of Object.entries(SPAM_CHANGES)) {
+  control.addEventListener("click", () => changeSpam(action, [...spamSelected]));
+}
 spamMore.addEventListener("click", () => loadSpam(spamNext));
+addColor.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const field = addColor.elements.folder;
+  // Folders are colored by their own name, without those they are in.
+  const name = field.value.trim().split("/").at(-1).toLowerCase();
+  if (!name) return;
+  if (!Object.hasOwn(draft.folders, name)) {
+    draft.folders[name] = "#64748b55";
+    changeColors();
+    renderColorEditor();
+  }
+  field.value = "";
+});
+saveColors.addEventListener("click", saveDraftColors);
+discardColors.addEventListener("click", () => {
+  changeColors(false);
+  editColors();
+});
+
 addMailbox.addEventListener("click", () => {
   addForm.hidden = !addForm.hidden;
   addMailbox.setAttribute("aria-expanded", String(!addForm.hidden));
@@ -2192,6 +2408,7 @@ finishSignIn();
 renderCategoryFilter();
 renderDrawerFilter();
 navigate();
+loadColors();
 loadMailboxes();
 // For the number waiting in the navigation; the Approvals page has already asked for it.
 if (location.hash !== "#approvals") loadApprovals();

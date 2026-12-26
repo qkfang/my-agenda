@@ -32,6 +32,8 @@ input[type="search"] { flex: 1 1 220px; }
 #menu-mailbox-filter { position-anchor: --mailbox-filter; }
 #category-filter { anchor-name: --category-filter; }
 #menu-category-filter { position-anchor: --category-filter; }
+#display-options { anchor-name: --display-options; }
+#menu-display { position-anchor: --display-options; }
 .hover-menu > button.active { color: var(--accent); }
 #category-filter.active .icon { fill: currentColor; }
 .toolbar { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
@@ -86,6 +88,9 @@ ul { list-style: none; margin: 0; padding: 0; }
 .summary .check { padding-block: 0; }
 .summary p { margin: 0; }
 #selected-count:not(:empty)::before { content: "· "; }
+.summary .hover-menu { margin-left: auto; }
+#items .group { padding: 14px 4px 4px; }
+.group h3 { margin: 0; font-size: 13px; }
 .item {
   display: flex; flex: 1; min-width: 0; flex-direction: column; gap: 2px; padding: 10px 4px; text-align: left;
   background: none; color: inherit; border: 0; cursor: pointer;
@@ -104,24 +109,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 .tag.calendar { border-color: var(--accent); }
 /* One per folder name, with squarer corners than a mailbox's tag. */
 .tag.folder { border-color: transparent; border-radius: 4px; }
-.tag[data-folder="inbox"] { background: #0ea5e955; }
-.tag[data-folder="desk"] { background: #84cc1655; }
-.tag[data-folder="drawer"] { background: #d9770655; }
-.tag[data-folder="archive"] { background: #64748b55; }
-.tag[data-folder="0"] { background: #06b6d455; }
-.tag[data-folder="1"] { background: #6366f155; }
-.tag[data-folder="2"] { background: #d946ef55; }
-.tag[data-folder="3"] { background: #f43f5e55; }
-/* One per mailbox. See-through, so the text stays readable in light and dark. */
-.tag[data-color] { border-color: transparent; }
-.tag[data-color="0"] { background: #3b82f640; }
-.tag[data-color="1"] { background: #f9731640; }
-.tag[data-color="2"] { background: #22c55e40; }
-.tag[data-color="3"] { background: #a855f740; }
-.tag[data-color="4"] { background: #ec489940; }
-.tag[data-color="5"] { background: #14b8a640; }
-.tag[data-color="6"] { background: #eab30840; }
-.tag[data-color="7"] { background: #ef444440; }
+/* The background colors are configuration, set by app.js. */
+.tag.colored { border-color: transparent; }
 .about { font-size: 13px; opacity: 0.75; }
 .close { float: right; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font-size: 26px; line-height: 1; cursor: pointer; }
 .close:hover:enabled { background: #2563eb1a; }
@@ -135,6 +124,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 .tag.category { border-color: #16a34a; background: none; color: inherit; font-size: 12px; }
 .flag { color: #dc2626; }
 .danger { color: #dc2626; }
+/* The red would otherwise hide that the button cannot be used. */
+.danger:disabled { opacity: 0.5; }
 .message:empty { display: none; }
 .tabs { display: flex; gap: 4px; margin: 12px 0; border-bottom: 1px solid var(--line); }
 .tabs button { background: none; color: inherit; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
@@ -172,6 +163,14 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #control-page { overflow: auto; padding: 16px; }
 #control-page h2 { margin: 0 8px 0 0; }
 #add-form[hidden] { display: none; }
+#colors-section { max-width: 1000px; margin-top: 32px; }
+#colors-editor { min-width: 0; margin: 0; padding: 0; border: 0; }
+#colors-editor h3 { margin: 16px 0 8px; font-size: 14px; }
+#colors-editor .row { margin: 12px 0 0; }
+.swatches, .swatch, .swatch label { display: flex; align-items: center; }
+.swatches { flex-wrap: wrap; gap: 8px 20px; }
+.swatch, .swatch label { gap: 6px; }
+.swatch input { width: 36px; height: 28px; padding: 2px; cursor: pointer; }
 #control-status:empty, #approvals-status:empty, #signin-status:empty { display: none; }
 .queue { max-width: 1000px; margin-bottom: 12px; font-size: 13px; line-height: 1.35; }
 .queue li { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; padding: 4px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }

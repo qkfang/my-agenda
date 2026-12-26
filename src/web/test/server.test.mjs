@@ -140,6 +140,13 @@ test("starts and follows agent runs, only for this site and well-formed run IDs"
     ["https://func.example/api/triage", "POST", '{"task":"triage"}'],
     ["https://func.example/api/triage/caresp_1", "GET", undefined],
   ]);
+
+  // Far more email IDs than other requests are allowed to carry.
+  const many = JSON.stringify({ task: "triage", filter: { ids: Array(1000).fill("a".repeat(64)) } });
+  const large = await fetch(`${base}/api/control/triage`,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: many });
+  assert.equal(large.status, 202);
+  assert.equal(sent.at(-1)[2], many);
 });
 
 test("forwards the assistant chat only for this site and well-formed run IDs", async () => {
@@ -162,6 +169,30 @@ test("forwards the assistant chat only for this site and well-formed run IDs", a
     ["https://func.example/api/chat", "POST", '{"message":"Hi"}'],
     ["https://func.example/api/chat/caresp_1", "GET", undefined],
   ]);
+});
+
+test("reads the saved tag colors, asking the Function App while there are none", async () => {
+  let saved;
+  const sent = [];
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url) => {
+    sent.push(url);
+    return Response.json({ mailboxes: ["#111"] });
+  } };
+  store.colors = async () => saved;
+  const base = await start({ hosted: false, functionApp });
+  const colors = async () => (await fetch(`${base}/api/colors`)).json();
+
+  assert.deepEqual(await colors(), { mailboxes: ["#111"] });
+  saved = { mailboxes: ["#222"] };
+  assert.deepEqual(await colors(), saved);
+  assert.deepEqual(sent, ["https://func.example/api/colors"]);
+
+  const save = (origin) => fetch(`${base}/api/control/colors`,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: "{}" });
+  assert.equal((await save("https://evil.example")).status, 403);
+  assert.equal(sent.length, 1);
+  assert.equal((await save(base)).status, 200);
+  assert.equal(sent[1], "https://func.example/api/colors");
 });
 
 test("forwards mailbox sign-ins only for requests made by this site", async () => {

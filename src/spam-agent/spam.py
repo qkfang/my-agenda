@@ -19,8 +19,6 @@ from azure.identity.aio import DefaultAzureCredential
 from copilot import CopilotClient
 
 LABELS = ("Spam", "Normal")
-MAX_EMAILS = 50
-DEFAULT_BATCH = 20
 _MAX_BODY_CHARS = 6_000
 _MAX_FAILURES_IN_A_ROW = 3
 
@@ -49,7 +47,7 @@ class SpamFilter:
     unlabelled_only: bool = False
 
 
-def parse_request(text: str) -> tuple[SpamFilter, int] | None:
+def parse_request(text: str) -> tuple[SpamFilter, int | None] | None:
     """The filter and limit of a structured request; None for an ordinary chat message."""
     try:
         payload = json.loads(text)
@@ -65,9 +63,9 @@ def parse_request(text: str) -> tuple[SpamFilter, int] | None:
             or set(filter) - {"ids", "mailbox", "unlabelledOnly"}:
         raise ValueError("The request has an unknown field.")
     ids = filter.get("ids")
-    if ids is not None and not (isinstance(ids, list) and 0 < len(ids) <= MAX_EMAILS
+    if ids is not None and not (isinstance(ids, list) and ids
                                 and all(isinstance(each, str) and re.fullmatch(r"[0-9a-f]{64}", each) for each in ids)):
-        raise ValueError(f'"filter.ids" needs 1-{MAX_EMAILS} email IDs.')
+        raise ValueError('"filter.ids" needs one or more email IDs.')
     mailbox = filter.get("mailbox", "")
     if "mailbox" in filter and not (isinstance(mailbox, str) and 0 < len(mailbox) <= 40):
         raise ValueError('"filter.mailbox" needs 1-40 characters.')
@@ -75,9 +73,9 @@ def parse_request(text: str) -> tuple[SpamFilter, int] | None:
     unlabelled = filter.get("unlabelledOnly", ids is None)
     if not isinstance(unlabelled, bool):
         raise ValueError('"filter.unlabelledOnly" must be true or false.')
-    limit = payload.get("limit", len(ids or []) or DEFAULT_BATCH)
-    if type(limit) is not int or not 1 <= limit <= MAX_EMAILS:
-        raise ValueError(f'"limit" must be a number from 1 to {MAX_EMAILS}.')
+    limit = payload.get("limit")
+    if "limit" in payload and (type(limit) is not int or limit < 1):
+        raise ValueError('"limit" must be a whole number, 1 or more.')
     return SpamFilter(tuple(ids or ()), mailbox, unlabelled), limit
 
 
@@ -142,7 +140,9 @@ async def _classify(classifier: GitHubCopilotAgent, client: CopilotClient, email
     return label, note
 
 
-async def check_spam(classifier: GitHubCopilotAgent, client: CopilotClient, limit: int, filter: SpamFilter) -> dict:
+async def check_spam(
+    classifier: GitHubCopilotAgent, client: CopilotClient, limit: int | None, filter: SpamFilter
+) -> dict:
     """Checks the matching spam one at a time, newest first, saving each label as soon as it is decided."""
     url = f"{os.environ['FUNCTION_URL'].rstrip('/')}/api/spam-labels"
     text, parameters = query(filter)
@@ -153,7 +153,7 @@ async def check_spam(classifier: GitHubCopilotAgent, client: CopilotClient, limi
 
     headers = {"x-functions-key": os.environ["SPAM_KEY"]}
     async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as http:
-        for item in pending[: min(max(limit, 1), MAX_EMAILS)]:
+        for item in pending[: None if limit is None else max(limit, 1)]:
             if failures_in_a_row >= _MAX_FAILURES_IN_A_ROW:
                 break
             subject = item["data"].get("subject")

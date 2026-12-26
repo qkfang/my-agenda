@@ -24,9 +24,10 @@ test("keeps a well-formed filter and rejects anything that would widen the searc
   const request = { task: "triage", filter: { mailbox: "home", since: "2026-01-31", unreadOnly: false }, limit: 5 };
   assert.deepEqual(parseTriage(request), request);
   assert.deepEqual(parseTriage({ task: "triage", filter: { ids: [id] } }).filter, { ids: [id] });
+  assert.equal(parseTriage({ task: "triage", filter: { ids: Array(200).fill(id) }, limit: 200 }).filter.ids.length, 200);
 
   for (const extra of [{ filter: { mailBox: "home" } }, { filter: { ids: [] } }, { filter: { ids: ["1"] } },
-    { filter: { since: "yesterday" } }, { filter: { unreadOnly: "yes" } }, { filters: {} }, { limit: 51 }]) {
+    { filter: { since: "yesterday" } }, { filter: { unreadOnly: "yes" } }, { filters: {} }, { limit: 0 }]) {
     assert.throws(() => parseTriage({ task: "triage", ...extra }), (error) => error.status === 400, JSON.stringify(extra));
   }
   assert.throws(() => parseTriage({ task: "delete" }), (error) => error.status === 400);

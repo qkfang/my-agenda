@@ -91,6 +91,12 @@ class TriageTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report["remaining"], 1)
         self.assertEqual(model.deleted, ["session-1", "session-2"])
 
+    async def test_reviews_every_email_without_a_limit(self):
+        emails = Emails(*((str(number), "home") for number in range(60)))
+        report, _ = await self.run_triage(emails, Model(), limit=None)
+
+        self.assertEqual((len(report["labelled"]), report["remaining"]), (60, 0))
+
     async def test_a_broken_mailbox_or_a_missing_email_does_not_block_the_rest(self):
         emails = Emails(("gone", "home"), ("a", "work"), ("b", "work"), ("c", "home"))
         model = Model()

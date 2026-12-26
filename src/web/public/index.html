@@ -170,6 +170,18 @@
         <label class="check"><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled></label>
         <p id="status" role="status"></p>
         <span id="selected-count"></span>
+        <div class="hover-menu" data-only="email">
+          <button id="display-options" type="button" popovertarget="menu-display" popovertargetaction="show" aria-label="Display options">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M16 4v4M10 10v4M18 16v4" /></svg> ▾
+          </button>
+          <div id="menu-display" class="options" popover>
+            <fieldset class="choices">
+              <legend class="about">Group by</legend>
+              <label><input name="groupBy" type="radio" value="" autocomplete="off"> None</label>
+              <label><input name="groupBy" type="radio" value="week" checked autocomplete="off"> Week</label>
+            </fieldset>
+          </div>
+        </div>
       </div>
       <ul id="items"></ul>
       <button id="more" type="button" hidden>Load more</button>
@@ -200,6 +212,8 @@
         <label><input id="spam-select-all" type="checkbox" aria-label="Select all shown spam" disabled> Select all</label>
         <button id="spam-check" type="button">Check new with spam agent</button>
         <button id="spam-not" type="button" disabled>Not spam</button>
+        <button id="spam-report" class="danger" type="button" disabled>Report phishing</button>
+        <button id="spam-delete" class="danger" type="button" disabled>Delete</button>
       </div>
       <p id="spam-agent-status" role="status"></p>
       <p id="spam-status" role="status"></p>
@@ -285,6 +299,26 @@
       </thead>
       <tbody id="mailbox-rows"></tbody>
     </table>
+    <section id="colors-section" aria-labelledby="colors-title">
+      <h2 id="colors-title">Tag colors</h2>
+      <fieldset id="colors-editor" hidden>
+        <h3>Folders</h3>
+        <div id="folder-colors" class="swatches"></div>
+        <form id="add-color" class="row">
+          <input name="folder" placeholder="Folder name" aria-label="Folder to color" maxlength="100" required>
+          <button>Add folder</button>
+        </form>
+        <h3>Other folders</h3>
+        <div id="other-colors" class="swatches"></div>
+        <h3>Mailboxes</h3>
+        <div id="mailbox-colors" class="swatches"></div>
+        <div class="row">
+          <button id="save-colors" type="button" disabled>Save colors</button>
+          <button id="discard-colors" type="button" disabled>Discard changes</button>
+        </div>
+      </fieldset>
+      <p id="colors-status" role="status"></p>
+    </section>
   </section>
   <dialog id="confirm" aria-labelledby="confirm-text">
     <form method="dialog">

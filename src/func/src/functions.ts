@@ -8,6 +8,7 @@ import { parseTriage, readTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
 import { parseChat, readChat, startChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
+import { configuredColors, parseColors } from "./colors.js";
 import { IntegrationError } from "./errors.js";
 import { parseMailRange, parseSpam } from "./graph.js";
 import type { MailRange } from "./graph.js";
@@ -17,7 +18,9 @@ import { openMailbox, pullAccount, pullSpamAccount } from "./pull.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
-import { accountStore, actionStore, itemStore, snapshotFile, spamStore, statusStore, tokenFile } from "./storage.js";
+import {
+  accountStore, actionStore, colorStore, itemStore, snapshotFile, spamStore, statusStore, tokenFile,
+} from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -105,7 +108,9 @@ async function outcome(id: string): Promise<HttpResponseInit> {
     return { status: action.errorStatus ?? 500, jsonBody: { action, error: action.error } };
   }
   if (action?.status !== "done") return { status: 202, jsonBody: { action } };
-  if (action.action.action === "delete") return { jsonBody: { action, deleted: true } };
+  if (["delete", "deleteSpam", "reportPhishing"].includes(action.action.action)) {
+    return { jsonBody: { action, deleted: true } };
+  }
   if (action.action.action === "draft") return { jsonBody: { action, drafted: true } };
   return { jsonBody: { action, item: await items.read(action.itemId!, action.action.type) } };
 }
@@ -136,6 +141,22 @@ app.http("mailMailboxes", {
   handler: http(async () => {
     const statuses = await statusStore()?.list() ?? [];
     return { jsonBody: listMailboxes(await allAccounts(), statuses) };
+  }),
+});
+
+// POST saves the Control plane's changes. The web app reads the config container itself, and uses GET
+// only until the colors are first saved.
+app.http("mailColors", {
+  route: "colors",
+  methods: ["GET", "POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const store = colorStore();
+    if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
+    if (request.method === "GET") return { jsonBody: await configuredColors(store) };
+    const colors = parseColors(await requestBody(request));
+    await store.save(colors);
+    return { jsonBody: colors };
   }),
 });
 

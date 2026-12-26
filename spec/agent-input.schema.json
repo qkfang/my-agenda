@@ -18,7 +18,6 @@
           "description": "Only these items (c.id).",
           "type": "array",
           "minItems": 1,
-          "maxItems": 50,
           "items": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
         },
         "mailbox": { "description": "Mailbox name (c.mailbox.name).", "$ref": "#/$defs/text" },
@@ -35,10 +34,9 @@
       }
     },
     "limit": {
-      "description": "Most emails to review, newest first. Defaults to the number of ids, otherwise 20.",
+      "description": "Most emails to review, newest first. Without it, every matching email is reviewed.",
       "type": "integer",
-      "minimum": 1,
-      "maximum": 50
+      "minimum": 1
     }
   },
   "$defs": {

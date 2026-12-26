@@ -4,6 +4,7 @@ import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AccountStore, AddedAccount } from "./accounts.js";
+import type { Colors, ColorStore } from "./colors.js";
 import type { AgendaItem, ItemStore, SpamStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
@@ -115,6 +116,28 @@ export function statusStore(): StatusStore | undefined {
     },
     async save(status) {
       await config.items.upsert(status);
+    },
+  };
+}
+
+/** Returns undefined when the config container is not configured. */
+export function colorStore(): ColorStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONFIG_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  const config = cosmosContainer(endpoint, database, name);
+  return {
+    async read() {
+      return (await config.item("colors", "settings").read<Colors & { id: string }>()).resource;
+    },
+    async create(colors) {
+      try {
+        await config.items.create({ id: "colors", type: "settings", ...colors });
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === 409)) throw error;
+      }
+    },
+    async save(colors) {
+      await config.items.upsert({ id: "colors", type: "settings", ...colors });
     },
   };
 }

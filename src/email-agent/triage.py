@@ -12,10 +12,9 @@ from agent_framework import FunctionTool, tool
 from agent_framework_github_copilot import GitHubCopilotAgent
 from copilot import CopilotClient
 
-from email_filter import LABELS, MAX_EMAILS, EmailFilter, conditions
+from email_filter import LABELS, EmailFilter, conditions
 from email_tool import container
 
-_DEFAULT_BATCH = 20
 _MAX_BODY_CHARS = 6_000
 _MAX_FAILURES_IN_A_ROW = 3
 
@@ -110,12 +109,14 @@ async def _change_label(
         raise MailServiceError(response.status, message)
 
 
-async def triage(classifier: GitHubCopilotAgent, client: CopilotClient, limit: int, filter: EmailFilter) -> dict:
+async def triage(
+    classifier: GitHubCopilotAgent, client: CopilotClient, limit: int | None, filter: EmailFilter
+) -> dict:
     """Reviews the matching emails one at a time, newest first, and labels each as soon as it is decided."""
     url = f"{os.environ['FUNCTION_URL'].rstrip('/')}/api/actions"
     headers = {"x-functions-key": os.environ["FUNCTION_KEY"]}
-    limit = min(max(limit, 1), MAX_EMAILS)
     pending = await _matching_emails(filter)
+    limit = len(pending) if limit is None else max(limit, 1)
     labelled, failed, skipped = [], [], {}
     reviewed = failures_in_a_row = 0
 
@@ -166,7 +167,7 @@ async def triage(classifier: GitHubCopilotAgent, client: CopilotClient, limit: i
     return result
 
 
-def triage_runner(client: CopilotClient) -> Callable[[int, EmailFilter], Awaitable[dict]]:
+def triage_runner(client: CopilotClient) -> Callable[[int | None, EmailFilter], Awaitable[dict]]:
     # No tools and its own instructions: it only reads one email and answers with a label.
     classifier = GitHubCopilotAgent(
         client=client,
@@ -180,10 +181,10 @@ def triage_runner(client: CopilotClient) -> Callable[[int, EmailFilter], Awaitab
     return partial(triage, classifier, client)
 
 
-def triage_tool(run: Callable[[int, EmailFilter], Awaitable[dict]]) -> FunctionTool:
+def triage_tool(run: Callable[[int | None, EmailFilter], Awaitable[dict]]) -> FunctionTool:
     @tool
     async def triage_emails(
-        limit: Annotated[int, f"Maximum emails to review, up to {MAX_EMAILS}"] = _DEFAULT_BATCH,
+        limit: Annotated[int | None, "Maximum emails to review; omit to review all"] = None,
         mailbox: Annotated[str, "Mailbox name from list_mailboxes; empty for all"] = "",
     ) -> dict:
         """Review saved emails that have no Action, Info or Clean label, newest first, and label them in the mailbox."""

@@ -111,6 +111,9 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     async notSpam(id) {
       await send("POST", `${message(id)}/move`, { destinationId: "inbox" });
     },
+    async reportPhishing(id) {
+      await send("POST", `${message(id)}/reportMessage`, { ReportAction: "phish", IsMessageMoveRequested: false });
+    },
     async deleteMessage(id) {
       // Graph's DELETE erases a message that is already in Deleted Items; a move never does.
       await send("POST", `${message(id)}/move`, { destinationId: "deleteditems" });

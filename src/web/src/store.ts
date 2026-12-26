@@ -50,6 +50,8 @@ export interface Store {
   /** The spam pulled on request, kept apart from the agenda. Missing when there is no spam container. */
   spam?: { list(filter: SpamFilter): Promise<object[]>; get(id: string): Promise<object | undefined> };
   summary(range: Range, labels: string[]): Promise<Summary>;
+  /** The configured tag colors, or undefined before they are saved. */
+  colors(): Promise<object | undefined>;
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
   get(id: string, type: string): Promise<object | undefined>;
@@ -163,6 +165,7 @@ export function spamQuery(filter: SpamFilter): { query: string; parameters: SqlP
 
 export function cosmosStore(
   endpoint: string, database: string, name: string, actionsName: string, archiveName?: string, spamName?: string,
+  configName?: string,
 ): Store {
   const db = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() }).database(database);
   const container = db.container(name);
@@ -186,6 +189,9 @@ export function cosmosStore(
       ]);
       return { emails, events, totals: Object.fromEntries(totals) };
     },
+    colors: async () => configName
+      ? (await db.container(configName).item("colors", "settings").read()).resource
+      : undefined,
     mailboxes: () => all("SELECT DISTINCT VALUE c.mailbox FROM c"),
     list: (filter) => all(listQuery(filter)),
     async get(id, type) {

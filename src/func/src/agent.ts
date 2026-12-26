@@ -3,7 +3,6 @@
 import { invalid, text } from "./actions.js";
 import { IntegrationError } from "./errors.js";
 
-const MAX_EMAILS = 50;
 const TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$/;
 const TEXT_FIELDS = ["mailbox", "search", "since", "before", "category"] as const;
 const FLAG_FIELDS = ["unreadOnly", "flaggedOnly", "unlabelledOnly"] as const;
@@ -47,9 +46,9 @@ export function parseTriage(value: unknown): TriageRequest {
 
   if (given.ids !== undefined) {
     const { ids } = given;
-    if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_EMAILS ||
+    if (!Array.isArray(ids) || ids.length < 1 ||
         !ids.every((id) => typeof id === "string" && /^[0-9a-f]{64}$/.test(id))) {
-      throw invalid(`"filter.ids" needs 1-${MAX_EMAILS} email IDs`);
+      throw invalid("\"filter.ids\" needs one or more email IDs");
     }
     filter.ids = ids as string[];
   }
@@ -69,8 +68,8 @@ export function parseTriage(value: unknown): TriageRequest {
   }
 
   const { limit } = body;
-  if (limit !== undefined && !(typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= MAX_EMAILS)) {
-    throw invalid(`"limit" must be a number from 1 to ${MAX_EMAILS}`);
+  if (limit !== undefined && !(typeof limit === "number" && Number.isInteger(limit) && limit >= 1)) {
+    throw invalid("\"limit\" must be a whole number, 1 or more");
   }
   return { task, filter, ...(limit !== undefined && { limit: limit as number }) };
 }

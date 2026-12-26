@@ -11,9 +11,10 @@
 - The `spam` container holds email items of the same shape, pulled from the spam
   (Outlook: Junk Email) folder on request. Nothing reads them into the agenda. The
   [spam agent](../src/spam-agent) adds `agent` with its `Spam` or `Normal` decision.
-- The separate `config` container holds mailbox pull status, and mailboxes added from
-  the Control plane, not agenda items; see `src/func/src/mailboxes.ts` and
-  `src/func/src/newMailbox.ts`.
+- The separate `config` container holds mailbox pull status, mailboxes added from the
+  Control plane, and the web app's tag colors (`id` `colors`, `/type` `settings`), not
+  agenda items; see `src/func/src/mailboxes.ts`, `src/func/src/newMailbox.ts` and
+  `src/func/src/colors.ts`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
 - The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
   in `src/func/src/queue.ts`.

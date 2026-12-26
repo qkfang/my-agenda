@@ -16,7 +16,7 @@ from agent_framework import (
 from email_filter import EmailFilter, parse_request
 
 
-def payload_middleware(run: Callable[[int, EmailFilter], Awaitable[dict]]):
+def payload_middleware(run: Callable[[int | None, EmailFilter], Awaitable[dict]]):
     """Answers a structured request with the triage report as JSON; chat goes on to the model."""
 
     @agent_middleware

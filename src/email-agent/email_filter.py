@@ -7,7 +7,6 @@ import json
 import re
 from dataclasses import dataclass
 
-MAX_EMAILS = 50
 LABELS = ("Action", "Info", "Clean")
 
 _SEARCH_FIELDS = ("c.data.subject", "c.data.preview", "c.data.body", 'c.data["from"].name', 'c.data["from"].address')
@@ -34,7 +33,7 @@ class EmailFilter:
 @dataclass(frozen=True)
 class TriageRequest:
     filter: EmailFilter
-    limit: int
+    limit: int | None  # None reviews every matching email.
 
 
 def conditions(filter: EmailFilter) -> tuple[list[str], list[dict]]:
@@ -76,9 +75,9 @@ def parse_filter(value: object) -> EmailFilter:
     fields = {}
     for key, item in value.items():
         if key == "ids":
-            if not (isinstance(item, list) and 0 < len(item) <= MAX_EMAILS
+            if not (isinstance(item, list) and item
                     and all(isinstance(each, str) and re.fullmatch(r"[0-9a-f]{64}", each) for each in item)):
-                raise ValueError(f'"filter.ids" needs 1-{MAX_EMAILS} email IDs.')
+                raise ValueError('"filter.ids" needs one or more email IDs.')
             fields["ids"] = tuple(item)
         elif key in _TEXT:
             if not (isinstance(item, str) and 0 < len(item) <= 100):
@@ -111,7 +110,7 @@ def parse_request(text: str) -> TriageRequest | None:
     if unknown:
         raise ValueError(f'Unknown field "{sorted(unknown)[0]}".')
     filter = parse_filter(payload.get("filter", {}))
-    limit = payload.get("limit", len(filter.ids) or 20)
-    if type(limit) is not int or not 1 <= limit <= MAX_EMAILS:
-        raise ValueError(f'"limit" must be a number from 1 to {MAX_EMAILS}.')
+    limit = payload.get("limit")
+    if "limit" in payload and (type(limit) is not int or limit < 1):
+        raise ValueError('"limit" must be a whole number, 1 or more.')
     return TriageRequest(filter, limit)

@@ -263,8 +263,31 @@ count. The date range shows **Today**, **3 days**, **7 days** or
 including today. **Reset filters** (the circular arrow) puts the filters back to all mailboxes,
 no search, no categories, **No Drawer** on, any date and latest first. In Email, each email starts with a tag
 naming its folder or label, such as **Inbox**. Folder tags and mailbox tags each have their
-own background colors. To save space, lists show addresses without their domain; point at one
+own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
+
+### Tag colors
+
+Change the colors under **Tag colors** on the **Control plane** tab: pick them, add or
+remove a folder, then choose **Save colors**. A color keeps how see-through it is.
+
+They are kept in the Cosmos DB `config` container, in the item with `id` `colors` and
+`type` `settings`. The Function App saves the defaults the first time the web app needs
+them. You can also edit that item in the Azure portal's **Data Explorer**, then reload
+the page. Each value is a CSS color, such as `#0ea5e955`, whose last two digits make it
+see-through.
+
+- `folders`: by folder name in lower case, wherever the folder is. Add a name to give
+  another folder its own color.
+- `otherFolders`: for the rest, one worked out from each folder's name.
+- `mailboxes`: given in turn to the mailboxes, in the order of their names.
+
+Delete the item to get the defaults back.
+
+In Email, the sliders icon at the top right of the list holds the display options. **Group
+by** **Week**, the default, puts a heading above each week's emails, such as **This week** or
+**Last week**, with weeks starting on Monday; **None** is the plain list. The browser remembers
+the choice, and **Reset filters** leaves it as it is.
 
 Beside an open record, drag the line between it and the list to resize them, or focus the
 line and use the arrow keys. The browser remembers the width; double-click the line to
@@ -344,7 +367,7 @@ so nothing in it loads or runs.
 
 The [spam agent](src/spam-agent) labels each email `Spam` (scams, phishing or
 advertising) or `Normal` (a genuine email that landed there), with a short
-reason. **Check new with spam agent** checks up to 20 of the newest unchecked emails;
+reason. **Check new with spam agent** checks all unchecked emails, newest first;
 tick some, or open one, to check exactly those, which also replaces an earlier label.
 The label is saved in the `spam` container only: your mailbox is not changed, and
 nothing is moved or deleted. Each email is one model request from your Copilot plan, and
@@ -355,6 +378,13 @@ it also removes the Spam label). Open an email to move that one, or tick several
 saved copy moves from the `spam` container to `events`, so it then appears on the Email
 tab. Like your other [changes](#changes-you-can-make), it goes through the action queue.
 The agent cannot do this; a `Normal` label alone moves nothing.
+
+**Delete** moves an email to Deleted Items or Trash, where you can recover it. **Report
+phishing** first reports it to Microsoft as phishing (Graph
+[`reportMessage`](https://learn.microsoft.com/en-us/graph/api/message-reportmessage)),
+then deletes it the same way. If the report is refused, nothing is deleted. Both ask
+first, and both move the saved copy to the `archive` container. Gmail has no way for an
+app to report phishing, so report Gmail messages in Gmail.
 
 The agent holds only the key of `mailSpamLabels`, which can set `Spam` or `Normal` on
 saved spam and nothing else. Publish the Function App, then deploy it with
@@ -400,13 +430,13 @@ from the one the mailbox was pulled from changes nothing.
   sign-in cannot return to a hosted page.
 
 **Triage with agent** starts a session of the [email agent](#email-agent) for that
-mailbox. It labels up to 20 of the newest emails that have no `Action`, `Info` or
-`Clean` label, and the row shows how many got each.
+mailbox. It labels every email that has no `Action`, `Info` or `Clean` label,
+newest first, and the row shows how many got each.
 
 In **Email**, tick one or more emails, open the agent box (the robot icon) and choose
-**Email agent** to have it decide on exactly those, up to 50 at a time. An opened email
+**Email agent** to have it decide on exactly those. An opened email
 has the same box, for that email only. Emails already labelled are reviewed again. The
-page follows the run; leaving or reloading it does not stop the agent.
+page follows the run for up to 20 minutes; leaving or reloading it does not stop the agent.
 
 It needs the Function App, so it is not available with `run.ps1 -ReadOnly`. After
 updating from a version without it, run `deploy.ps1` and publish both apps. The
@@ -416,7 +446,7 @@ agent boxes and buttons also need the [agent deployed](#deploy-it).
 
 | On | Actions |
 | --- | --- |
-| Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete, and on the [Spam](#spam) tab, move to the Inbox |
+| Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete, and on the [Spam](#spam) tab, move to the Inbox or report as phishing |
 | Calendar | Create, edit and delete events |
 
 An opened email has the same read, flag, category and move icons as the toolbar, described
@@ -626,8 +656,8 @@ session that did the review. To read that session's logs, run
 `azd ai agent monitor --session-id <sessionId>`; Foundry deletes a session after
 30 days without use.
 
-- It reviews 20 emails at a time (ask for up to 50) and says how many remain. Ask it
-  to continue for the rest. Each email is one model request from your Copilot plan.
+- It reviews every matching email unless you ask for fewer, and says how many remain.
+  Each email is one model request from your Copilot plan.
 - It runs only when you ask; an hourly pull does not start it.
 - The mailbox must [allow changes](#changes-you-can-make).
 
@@ -663,7 +693,7 @@ the model to interpret it, and replies with a JSON report. Any other input is ch
 
 | Field | Matches emails |
 | --- | --- |
-| `ids` | With one of these item IDs, up to 50 |
+| `ids` | With one of these item IDs |
 | `mailbox` | In this mailbox |
 | `search` | With this word or phrase in the subject, preview, body or sender |
 | `since`, `before` | Received at or after, or before, this UTC date or time |
@@ -672,7 +702,8 @@ the model to interpret it, and replies with a JSON report. Any other input is ch
 | `unlabelledOnly` | Without a triage label. Defaults to `true`, or `false` with `ids` |
 
 An empty `filter` matches all emails that have no triage label. An unknown field is
-refused, so a typo cannot widen the search. `limit` is 1-50.
+refused, so a typo cannot widen the search. `limit` is optional; without it, every
+matching email is reviewed.
 
 ### Store the token
 
@@ -772,6 +803,7 @@ The `config` container holds one item per mailbox (`id` is its name, partition k
 `emails` and `events` counts, and a `spam` object with the same for the last spam pull.
 It also holds one item of type `account` for each mailbox
 added from the Control plane: `provider`, `clientId`, `address` and `addedAt`.
+The item `colors` of type `settings` holds the web app's [tag colors](#tag-colors).
 
 ## Run the Function App locally
 

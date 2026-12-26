@@ -12,14 +12,24 @@ export type Action =
   | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string; agent?: AgentNote }
   | { type: "email"; action: "move"; id: string; folderId: string }
   | { type: "email"; action: "delete"; id: string }
-  /** Moves an email pulled from the spam folder to the Inbox. The ID is of its copy in the spam container. */
-  | { type: "email"; action: "notSpam"; id: string }
+  /**
+   * On an email pulled from a spam folder, so the ID is of its copy in the spam container. It moves
+   * to the Inbox, or to Deleted Items or Trash, after being reported for reportPhishing.
+   */
+  | { type: "email"; action: SpamActionName; id: string }
   | { type: "email"; action: "draft"; mailbox: string; draft: DraftInput }
   | { type: "calendar"; action: "create"; mailbox: string; calendarId: string; event: EventInput }
   | { type: "calendar"; action: "update"; id: string; event: EventInput }
   | { type: "calendar"; action: "delete"; id: string };
 
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+const SPAM_ACTIONS = ["notSpam", "deleteSpam", "reportPhishing"] as const;
+type SpamActionName = typeof SPAM_ACTIONS[number];
+
+export function isSpamAction(action: Action): action is Extract<Action, { action: SpamActionName }> {
+  return (SPAM_ACTIONS as readonly string[]).includes(action.action);
+}
 
 export function invalid(reason: string): IntegrationError {
   return new IntegrationError(`Invalid request: ${reason}.`, 400);
@@ -123,7 +133,9 @@ export function parseAction(value: unknown): Action {
       };
     }
     if (action === "move") return { type, action, id: id(), folderId: text(body.folderId, "folderId", 1024) };
-    if (action === "delete" || action === "notSpam") return { type, action, id: id() };
+    if (action === "delete") return { type, action, id: id() };
+    const spamAction = SPAM_ACTIONS.find((name) => name === action);
+    if (spamAction) return { type, action: spamAction, id: id() };
   }
   if (type === "calendar") {
     if (action === "create") {
@@ -186,19 +198,35 @@ export async function applyAction(action: Action, { store, spam, open, now = new
     return { drafted: true };
   }
 
-  if (action.action === "notSpam") {
+  // Checked before the mailbox changes, so nothing is deleted that cannot be kept.
+  const noArchive = () =>
+    new IntegrationError("The archive is not set up, so nothing was deleted. Run deploy.ps1.", 500);
+
+  if (isSpamAction(action)) {
     if (!spam) throw new IntegrationError("The spam container is not set up. Run deploy.ps1.", 500);
     const saved = await spam.read(action.id, "email");
     if (!saved) throw new IntegrationError("That spam email is not saved.", 404);
+    if (action.action !== "notSpam" && !store.archive) throw noArchive();
     const { writer } = await open(saved.mailbox.name);
-    await writer.notSpam(saved.sourceId);
-    // Now an Inbox email, so it joins the others. The spam agent's note does not apply there.
-    const { agent: _, ...email } = saved;
-    const item = changeItem(email, { folder: INBOX }, changedAt);
-    await saveItems([item], store);
+    let result;
+    if (action.action === "notSpam") {
+      await writer.notSpam(saved.sourceId);
+      // Now an Inbox email, so it joins the others. The spam agent's note does not apply there.
+      const { agent: _, ...email } = saved;
+      const item = changeItem(email, { folder: INBOX }, changedAt);
+      await saveItems([item], store);
+      result = { item };
+    } else {
+      // Reported first, so an email that cannot be reported is left where it is.
+      if (action.action === "reportPhishing") await writer.reportPhishing(saved.sourceId);
+      await writer.deleteMessage(saved.sourceId);
+      // It may also be with the other emails, if it was moved to spam after being pulled from the Inbox.
+      await store.archive!(await store.read(saved.id, "email") ?? saved, changedAt);
+      result = { deleted: true };
+    }
     // Removed only once the copy is saved.
     await spam.remove(saved.id, "email");
-    return { item };
+    return result;
   }
 
   const type: ItemType = action.type;
@@ -239,10 +267,7 @@ export async function applyAction(action: Action, { store, spam, open, now = new
       return save({ ...updated, id: item.id, sourceId: item.sourceId, fetchedAt: item.fetchedAt });
     }
     case "delete":
-      // Checked first, so nothing is deleted that cannot be kept.
-      if (!store.archive) {
-        throw new IntegrationError("The archive is not set up, so nothing was deleted. Run deploy.ps1.", 500);
-      }
+      if (!store.archive) throw noArchive();
       if (action.type === "email") await writer.deleteMessage(item.sourceId);
       else await writer.deleteEvent(item.sourceId);
       await store.archive(item, changedAt);

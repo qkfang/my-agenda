@@ -215,6 +215,46 @@ test("an email that is not spam moves to the Inbox, in the mailbox and in the sa
   assert.deepEqual(gmail.requests[0].body, { addLabelIds: ["INBOX"], removeLabelIds: ["SPAM"] });
 });
 
+test("deleting spam or reporting it as phishing moves it to the bin and archives the saved copy", async () => {
+  const [junk] = toItems({
+    pulledAt: "2026-12-26T00:00:00Z", calendars: [],
+    emails: [{ id: "s1", receivedAt: "2026-12-25T10:00:00Z", folder: { id: "junkemail", name: "Junk Email" } }],
+  }, mailbox);
+  const setUp = () => {
+    const store = memoryStore();
+    const kept = new Map([[junk.id, junk]]);
+    const spam = { read: async (id) => kept.get(id), remove: async (id) => { kept.delete(id); } };
+    const act = (action, writer, items = store) => applyAction(parseAction({ type: "email", action, id: junk.id }),
+      { store: items, spam, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
+    return { store, kept, act };
+  };
+  const binned = { destinationId: "deleteditems" };
+
+  for (const [action, expected] of [
+    ["deleteSpam", [["/v1.0/me/messages/s1/move", binned]]],
+    ["reportPhishing", [
+      ["/v1.0/me/messages/s1/reportMessage", { ReportAction: "phish", IsMessageMoveRequested: false }],
+      ["/v1.0/me/messages/s1/move", binned],
+    ]],
+  ]) {
+    const { store, kept, act } = setUp();
+    const outlook = server(["POST", /messages\/s1\/(move|reportMessage)$/, {}]);
+    assert.deepEqual(await act(action, graphWriter("token", outlook.options)), { deleted: true });
+    assert.deepEqual(outlook.requests.map(({ url, body }) => [url.pathname, body]), expected);
+    assert.deepEqual(store.archived, [{ ...junk, deletedAt: "2026-12-26T05:00:00.000Z" }]);
+    assert.equal(kept.size, 0);
+  }
+
+  // Nothing is deleted when it cannot be reported, or cannot be kept.
+  const { store, kept, act } = setUp();
+  const refused = server(["POST", /reportMessage$/, {}, 403]);
+  await assert.rejects(act("reportPhishing", graphWriter("token", refused.options)), (error) => error.status === 409);
+  const gmail = server();
+  await assert.rejects(act("reportPhishing", googleWriter("token", gmail.options)), (error) => error.status === 501);
+  await assert.rejects(act("deleteSpam", undefined, { ...store, archive: undefined }), (error) => error.status === 500);
+  assert.deepEqual([refused.requests.length, gmail.requests.length, kept.size, store.archived.length], [1, 0, 1, 0]);
+});
+
 test("explains a refused change without retrying it", async () => {
   const { requests, options } = server(["PATCH", /messages\/m1$/, { private: "detail" }, 403]);
   await assert.rejects(graphWriter("token", options).setRead("m1", true),

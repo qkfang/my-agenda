@@ -1,3 +1,4 @@
+import { IntegrationError } from "./errors.js";
 import { CALENDAR, flatten, GMAIL, labelNames, toEvent, userLabels } from "./google.js";
 import type { GmailLabel, GoogleEvent, Part } from "./google.js";
 import { getJson, sendJson } from "./http.js";
@@ -121,6 +122,9 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
     },
     async notSpam(id) {
       await modify(id, ["INBOX"], ["SPAM"]);
+    },
+    async reportPhishing() {
+      throw new IntegrationError("Gmail does not let apps report phishing. Report it in Gmail itself.", 501);
     },
     async deleteMessage(id) {
       await gmail("POST", `messages/${encodeURIComponent(id)}/trash`);

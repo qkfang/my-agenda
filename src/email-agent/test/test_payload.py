@@ -20,7 +20,7 @@ class FilterTest(unittest.TestCase):
         }}))
         where, parameters = conditions(request.filter)
 
-        self.assertEqual(request.limit, 20)
+        self.assertIsNone(request.limit)
         self.assertNotIn("OR 1=1", " ".join(where))
         self.assertIn("c.data.isRead = false", where)
         self.assertIn("NOT EXISTS", where[-1])
@@ -29,15 +29,16 @@ class FilterTest(unittest.TestCase):
             {"@mailbox": "home", "@search": "x' OR 1=1", "@since": "2026-01-31"},
         )
 
-    def test_chosen_emails_are_reviewed_again_and_set_the_limit(self):
-        request = parse_request(json.dumps({"task": "triage", "filter": {"ids": [ID, "b" * 64]}}))
+    def test_any_number_of_chosen_emails_are_reviewed_again(self):
+        ids = [f"{number:064x}" for number in range(200)]
+        request = parse_request(json.dumps({"task": "triage", "filter": {"ids": ids}}))
 
-        self.assertEqual((request.limit, request.filter.unlabelled_only), (2, False))
+        self.assertEqual((len(request.filter.ids), request.limit, request.filter.unlabelled_only), (200, None, False))
         self.assertNotIn("NOT EXISTS", " ".join(conditions(request.filter)[0]))
 
     def test_rejects_anything_that_would_widen_the_search(self):
         for extra in ({"filter": {"mailBox": "home"}}, {"filter": {"ids": []}}, {"filter": {"mailbox": ""}},
-                      {"filter": {"since": "yesterday"}}, {"filters": {}}, {"limit": 51}, {"limit": True}):
+                      {"filter": {"since": "yesterday"}}, {"filters": {}}, {"limit": 0}, {"limit": True}, {"limit": None}):
             with self.assertRaises(ValueError, msg=extra):
                 parse_request(json.dumps({"task": "triage", **extra}))
         for chat in ("Triage my emails", "[1]", '{"subject": "x"}'):

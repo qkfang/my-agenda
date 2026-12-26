@@ -67,6 +67,11 @@ class CheckTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(posted, [("key", {"id": "a", "label": "Normal", "agent": note})])
         self.assertEqual((report["counts"], report["remaining"]), ({"Spam": 0, "Normal": 1}, 1))
 
+    async def test_checks_every_email_without_a_limit(self):
+        report, posted = await self.check(Spam(*map(str, range(60))), Model(), limit=None)
+
+        self.assertEqual((len(posted), report["remaining"]), (60, 0))
+
     async def test_saves_nothing_for_an_unknown_label_and_stops_after_repeated_failures(self):
         report, posted = await self.check(Spam(*"abcde"), Model(reply='{"label": "Delete"}'))
 
@@ -78,13 +83,13 @@ class CheckTest(unittest.IsolatedAsyncioTestCase):
 class RequestTest(unittest.IsolatedAsyncioTestCase):
     def test_a_request_becomes_a_filter(self):
         filter, limit = spam.parse_request(json.dumps({"task": "spam", "filter": {"mailbox": "home"}}))
-        self.assertEqual((filter, limit), (spam.SpamFilter(mailbox="home", unlabelled_only=True), 20))
+        self.assertEqual((filter, limit), (spam.SpamFilter(mailbox="home", unlabelled_only=True), None))
         self.assertIn("NOT IS_DEFINED(c.agent.label)", spam.query(filter)[0])
 
         filter, limit = spam.parse_request(json.dumps({"task": "spam", "filter": {"ids": [ID]}}))
-        self.assertEqual((filter.unlabelled_only, limit), (False, 1))
+        self.assertEqual((filter.unlabelled_only, limit), (False, None))
 
-        for extra in ({"filter": {"mailBox": "x"}}, {"filter": {"ids": []}}, {"limit": 51}):
+        for extra in ({"filter": {"mailBox": "x"}}, {"filter": {"ids": []}}, {"limit": 0}):
             with self.assertRaises(ValueError, msg=extra):
                 spam.parse_request(json.dumps({"task": "spam", **extra}))
         with self.assertRaises(ValueError):
@@ -103,7 +108,7 @@ class RequestTest(unittest.IsolatedAsyncioTestCase):
 
         context = AgentContext(agent=None, messages=[Message("user", ['{"task": "spam"}'])])
         await payload_middleware(run)(context, model)
-        self.assertEqual((json.loads(context.result.text), ran), ({"matched": 0}, [20]))
+        self.assertEqual((json.loads(context.result.text), ran), ({"matched": 0}, [None]))
 
 
 if __name__ == "__main__":
