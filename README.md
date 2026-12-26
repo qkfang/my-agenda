@@ -52,7 +52,16 @@ root.
 You also need an Entra app registration for personal Microsoft accounts only, with
 the public client redirect URI `http://localhost` and the delegated permissions
 listed above. Its client ID goes in `infra/main.bicepparam`. To create one, run
-`.\infra\register-app.ps1`, which prints the client ID.
+`az login` and then `.\infra\register-app.ps1`, which prints the client ID. If a
+registration named `my-agenda-hotmail` already exists, it prints that one's ID.
+
+`register-app.ps1` only registers the app in your Azure tenant. It does **not** sign
+you in to Hotmail; `npm run connect` in step 2 does that.
+
+| Command | What it does | When to run it |
+| --- | --- | --- |
+| `.\infra\register-app.ps1` | Creates the app registration | Once; skip it if you already have a client ID |
+| `npm run connect` | Signs you in to Hotmail and saves the tokens | After creating the storage account, or when a pull returns HTTP 409 |
 
 **1. Create the Azure resources**
 
@@ -75,6 +84,11 @@ The app gets the address in `COSMOS_ENDPOINT` but does not use it yet.
 
 **2. Sign in to Hotmail**
 
+This opens your browser. Sign in with your Hotmail account and approve read access
+to mail and calendars. The tokens are saved to the `hotmail-auth` blob container,
+and the Function App refreshes them itself, so publishing or redeploying to the same
+storage account does not need another sign-in.
+
 ```powershell
 Set-Location .\src\func
 npm ci
@@ -85,6 +99,9 @@ npm run connect
 
 If this reports an authorization error, wait a few minutes for the new storage
 permission to take effect and try again.
+
+To sign in again from a new window, `$clientId` and `$out` are gone: use the client
+ID in `infra/main.bicepparam` and the name of the storage account in `rg-my-agenda`.
 
 **3. Publish**
 
