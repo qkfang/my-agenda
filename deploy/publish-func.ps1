@@ -5,7 +5,7 @@ Builds src/func and publishes it to the Function App.
 
 .DESCRIPTION
 Runs against the currently selected Azure CLI subscription. Create the Azure
-resources with infra/deploy.ps1 first.
+resources with deploy.ps1 first.
 
 .PARAMETER FunctionAppName
 Can be omitted when the resource group has exactly one Function App.
