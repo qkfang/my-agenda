@@ -1,0 +1,20 @@
+<div id="approvals-page" class="page" hidden>
+<div class="split">
+  <section id="approvals-list" aria-labelledby="approvals-title">
+    <h2 id="approvals-title">Waiting for approval</h2>
+    <p id="approvals-status" role="status"></p>
+    <ul id="pending-actions" class="queue"></ul>
+    <section id="failed-section" aria-labelledby="failed-title" hidden>
+      <h2 id="failed-title">Failed</h2>
+      <div class="row">
+        <label><input id="select-failed" type="checkbox" aria-label="Select all failed actions"> Select all</label>
+        <button id="retry-selected" type="button" disabled>Retry selected</button>
+      </div>
+      <ul id="failed-actions" class="queue"></ul>
+    </section>
+    <h2>Recent actions</h2>
+    <ul id="recent-actions" class="queue"></ul>
+  </section>
+  <article id="action-detail" aria-label="Action" hidden></article>
+</div>
+</div>

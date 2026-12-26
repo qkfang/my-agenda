@@ -1,0 +1,44 @@
+<section id="home-page" class="page" aria-label="Summary" hidden>
+  <form id="home-filters">
+    <select name="range" aria-label="Date range" autocomplete="off">
+      <option value="1">Today</option>
+      <option value="3">3 days</option>
+      <option value="7" selected>7 days</option>
+      <option value="90">90 days</option>
+      <option value="120">120 days</option>
+      <option value="240">240 days</option>
+      <option value="custom">Custom dates</option>
+    </select>
+    <span class="dates" hidden>
+      <input name="first" type="date" max="9999-12-30" aria-label="From date" autocomplete="off">
+      to
+      <input name="last" type="date" max="9999-12-30" aria-label="To date" autocomplete="off">
+    </span>
+  </form>
+  <p id="home-status" role="status"></p>
+  <div id="home-report" hidden>
+    <section aria-labelledby="home-emails-title">
+      <h2 id="home-emails-title">Emails</h2>
+      <table class="counts">
+        <thead>
+          <tr id="email-headings"></tr>
+        </thead>
+        <tbody id="email-counts"></tbody>
+      </table>
+      <h2 id="action-title">Needs action</h2>
+      <ul id="action-emails" aria-labelledby="action-title"></ul>
+      <button id="all-action" type="button" hidden></button>
+    </section>
+    <section aria-labelledby="home-events-title">
+      <h2 id="home-events-title">Events</h2>
+      <table class="counts">
+        <thead>
+          <tr id="event-headings"></tr>
+        </thead>
+        <tbody id="event-counts"></tbody>
+      </table>
+      <h2 id="coming-title">Coming up</h2>
+      <ul id="coming-events" aria-labelledby="coming-title"></ul>
+    </section>
+  </div>
+</section>

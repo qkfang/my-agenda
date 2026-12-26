@@ -1,0 +1,21 @@
+<section id="assistant-page" class="page" aria-labelledby="assistant-title" hidden>
+  <div id="chat-side">
+    <button id="new-chat" type="button">New chat</button>
+    <ul id="chats" aria-label="Saved chats"></ul>
+    <p id="chats-status" class="about" role="status"></p>
+  </div>
+  <div id="chat-main">
+    <h2 id="assistant-title">Assistant</h2>
+    <div id="chat-scroll">
+      <p id="chat-hint" class="about">
+        Ask about your mail and calendar, or for a change, such as “Add lunch with Sam on Friday at noon” or
+        “Draft an email to thank Alex”. You approve each change here before it is made, and no email is sent.
+      </p>
+      <ol id="chat-log" role="log" aria-label="Conversation"></ol>
+    </div>
+    <form id="chat-form">
+      <textarea name="message" rows="2" maxlength="3000" aria-label="Message" placeholder="Message the assistant"></textarea>
+      <button>Send</button>
+    </form>
+  </div>
+</section>

@@ -32,7 +32,7 @@ pull.
 | Path | Contents |
 | --- | --- |
 | `src/func` | The Function App |
-| `src/web` | The web app that shows the saved records |
+| `src/web` | The web app that shows the saved records; each page's HTML is in `public/pages`, which the server puts into `public/index.html` |
 | `src/email-agent` | A [Foundry hosted agent](#email-agent) that labels emails `Action`, `Info` or `Clean`. `azure.yaml` deploys it |
 | `src/assistant-agent` | A Foundry hosted agent behind the [Assistant](#assistant) tab. `azure.yaml` deploys it |
 | `src/spam-agent` | A Foundry hosted agent that labels pulled spam `Spam` or `Normal`, behind the [Spam](#spam) tab. `azure.yaml` deploys it |

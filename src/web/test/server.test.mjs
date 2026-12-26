@@ -56,6 +56,15 @@ test("when hosted, visitors who are not signed in get only the login screen", as
   assert.equal((await fetch(`${base}/api/actions`, json(base))).status, 401);
 });
 
+test("puts every page's file into the app page", async () => {
+  const base = await start({ hosted: false });
+  const html = await (await fetch(base)).text();
+  assert.doesNotMatch(html, /<!-- include /);
+  for (const page of ["home", "agenda", "spam", "assistant", "approvals", "control"]) {
+    assert.match(html, new RegExp(`id="${page}-page"`), page);
+  }
+});
+
 test("serves only the listed files and well-formed data requests", async () => {
   const { functionApp, sent } = fake();
   const base = await start({ hosted: false, functionApp });

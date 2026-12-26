@@ -1,0 +1,63 @@
+<section id="control-page" class="page" aria-label="Control plane" hidden>
+  <!-- app.js puts each of these two under a sub tab. -->
+  <div id="control-mailboxes">
+    <div class="row">
+      <form id="pull-range">
+        <label>Pull emails from
+          <select name="range" autocomplete="off">
+            <option value="7" selected>last 7 days</option>
+            <option value="30">last 30 days</option>
+            <option value="90">last 90 days</option>
+            <option value="120">last 120 days</option>
+            <option value="240">last 240 days</option>
+            <option value="custom">custom dates</option>
+          </select>
+        </label>
+        <span class="dates" hidden>
+          <input name="first" type="date" max="9999-12-30" aria-label="Pull from date" autocomplete="off">
+          to
+          <input name="last" type="date" max="9999-12-30" aria-label="Pull to date" autocomplete="off">
+        </span>
+      </form>
+      <button id="pull-all" type="button" disabled>Pull all</button>
+      <button id="add-mailbox" type="button" aria-controls="add-form" aria-expanded="false">Connect new mailbox</button>
+    </div>
+    <form id="add-form" class="row" aria-label="Connect a new mailbox" hidden>
+      <select name="provider" aria-label="Account type">
+        <option value="outlook">Outlook / Hotmail</option>
+        <option value="microsoft365">Microsoft 365 work or school</option>
+        <option value="gmail">Gmail</option>
+      </select>
+      <input name="name" placeholder="Name (optional)" aria-label="Mailbox name" maxlength="40"
+        pattern="[a-z0-9\-]+" title="Lowercase letters, digits and hyphens">
+      <button>Sign in and add</button>
+    </form>
+    <p id="control-status" role="status"></p>
+    <p id="signin-status" role="status"></p>
+    <table>
+      <thead>
+        <tr><th>Mailbox</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
+      </thead>
+      <tbody id="mailbox-rows"></tbody>
+    </table>
+  </div>
+  <div id="control-colors">
+    <fieldset id="colors-editor" hidden>
+      <h3>Folders</h3>
+      <div id="folder-colors" class="swatches"></div>
+      <form id="add-color" class="row">
+        <input name="folder" placeholder="Folder name" aria-label="Folder to color" maxlength="100" required>
+        <button>Add folder</button>
+      </form>
+      <h3>Other folders</h3>
+      <div id="other-colors" class="swatches"></div>
+      <h3>Mailboxes</h3>
+      <div id="mailbox-colors" class="swatches"></div>
+      <div class="row">
+        <button id="save-colors" type="button" disabled>Save colors</button>
+        <button id="discard-colors" type="button" disabled>Discard changes</button>
+      </div>
+    </fieldset>
+    <p id="colors-status" role="status"></p>
+  </div>
+</section>

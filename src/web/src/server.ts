@@ -125,8 +125,16 @@ function json(response: ServerResponse, status: number, value: unknown) {
   send(response, status, JSON.stringify(value), "application/json; charset=utf-8");
 }
 
+const readPublic = (file: string) => readFile(new URL(`../public/${file}`, import.meta.url), "utf8");
+
 async function sendFile(response: ServerResponse, [file, type]: [string, string]) {
-  send(response, 200, await readFile(new URL(`../public/${file}`, import.meta.url)), type);
+  let content = await readPublic(file);
+  // index.html names a file for each page, which is put in its place.
+  for (const [marker, page] of content.matchAll(/<!-- include (pages\/[a-z-]+\.html) -->/g)) {
+    const part = await readPublic(page!);
+    content = content.replace(marker, () => part);
+  }
+  send(response, 200, content, type);
 }
 
 async function handle(request: IncomingMessage, response: ServerResponse, options: Options) {

@@ -1,0 +1,32 @@
+<section id="spam-page" class="page" aria-label="Spam" hidden>
+<div class="split">
+  <section id="spam-list" aria-labelledby="spam-title">
+    <div class="row">
+      <h2 id="spam-title">Spam</h2>
+      <form id="spam-filters">
+        <select name="mailbox" aria-label="Mailbox">
+          <option value="">All mailboxes</option>
+        </select>
+        <select name="label" aria-label="Label" autocomplete="off">
+          <option value="">Any label</option>
+          <option value="none">Not checked</option>
+          <option value="Normal">Normal</option>
+          <option value="Spam">Spam</option>
+        </select>
+      </form>
+    </div>
+    <div class="row">
+      <label><input id="spam-select-all" type="checkbox" aria-label="Select all shown spam" disabled> Select all</label>
+      <button id="spam-check" type="button">Check new with spam agent</button>
+      <button id="spam-not" type="button" disabled>Not spam</button>
+      <button id="spam-report" class="danger" type="button" disabled>Report phishing</button>
+      <button id="spam-delete" class="danger" type="button" disabled>Delete</button>
+    </div>
+    <p id="spam-agent-status" role="status"></p>
+    <p id="spam-status" role="status"></p>
+    <ul id="spam-items"></ul>
+    <button id="spam-more" type="button" hidden>Load more</button>
+  </section>
+  <article id="spam-detail" aria-label="Spam email" hidden></article>
+</div>
+</section>
