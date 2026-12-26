@@ -1,8 +1,9 @@
 import { IntegrationError } from "./errors.js";
 import { EVENT_FIELDS, getAll, GRAPH, PREFER, toEvent } from "./graph.js";
 import type { CalendarEvent } from "./graph.js";
-import { sendJson } from "./http.js";
+import { getJson, sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
+import { embedImages } from "./inlineImages.js";
 import { hasAttendees } from "./writer.js";
 import type { EventInput, Place, Writer } from "./writer.js";
 
@@ -55,7 +56,27 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
   });
   const assertNoAttendees = async (id: string) => hasAttendees(await send("GET", `${event(id)}?$select=attendees`));
 
+  async function html(id: string): Promise<string | undefined> {
+    const read = (path: string) => getJson("Microsoft Graph", GRAPH + path,
+      { ...headers, Prefer: PREFER.replace('body-content-type="text"', 'body-content-type="html"') }, options);
+    const { body: content } = await read(`${message(id)}?$select=body`) as
+      { body?: { contentType?: string; content?: string } };
+    if (content?.contentType !== "html" || !content.content) return undefined;
+    if (!content.content.includes("cid:")) return content.content;
+    const query = new URLSearchParams({ $select: "id,contentType,size,microsoft.graph.fileAttachment/contentId" });
+    const attachments = await getAll<{ id: string; contentId?: string; contentType?: string; size?: number }>(
+      `${message(id)}/attachments?${query}`, token, options);
+    return embedImages(content.content, attachments.flatMap((each) => each.contentId ? [{
+      contentId: each.contentId,
+      type: each.contentType ?? "",
+      size: each.size ?? 0,
+      read: async () => (await read(`${message(id)}/attachments/${encodeURIComponent(each.id)}`) as
+        { contentBytes: string }).contentBytes,
+    }] : []));
+  }
+
   return {
+    html,
     folders,
     async calendars() {
       const calendars = await getAll<{ id: string; name?: string; canEdit?: boolean }>(

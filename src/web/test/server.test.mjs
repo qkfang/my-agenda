@@ -157,6 +157,35 @@ test("forwards mailbox sign-ins only for requests made by this site", async () =
   assert.deepEqual(sent, ["https://func.example/api/connect", "https://func.example/api/connect/finish"]);
 });
 
+test("serves an email's HTML as a locked-down page, or an empty one without it", async () => {
+  const email = { mailbox: { name: "a&b" }, sourceId: "m/1=", data: {} };
+  const emails = { ...store, get: async (itemId, type) => (itemId === id && type === "email" ? email : undefined) };
+  const sent = [];
+  let reply = () => Response.json({ html: "<p>Hi</p>" });
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url) => {
+    sent.push(url);
+    return reply();
+  } };
+  const server = createWebServer(emails, { hosted: false, functionApp });
+  servers.push(server);
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const path = `http://127.0.0.1:${server.address().port}/api/items/email/${id}/html`;
+
+  const page = await fetch(path);
+  assert.match(await page.text(), /^<!doctype html><meta name="rich-email">.*<p>Hi<\/p>$/s);
+  const policy = page.headers.get("content-security-policy");
+  assert.match(policy, /default-src 'none'.*sandbox allow-same-origin/);
+  assert.doesNotMatch(policy, /allow-scripts|script-src/);
+  assert.deepEqual(sent, ["https://func.example/api/body?account=a%26b&id=m%2F1%3D"]);
+
+  for (const without of [() => Response.json({}), () => Response.json({ error: "Gone." }, { status: 404 })]) {
+    reply = without;
+    const empty = await fetch(path);
+    assert.deepEqual([empty.status, await empty.text()], [200, ""]);
+  }
+  assert.equal((await fetch(path.replace("/email/", "/calendar/"))).status, 404);
+});
+
 test("filters are passed to Cosmos DB as parameters", () => {
   const filter = parseFilter(new URLSearchParams(
     { type: "calendar", mailbox: "home", q: "x' OR 1=1", upcoming: "true", order: "oldest", offset: "-5" },

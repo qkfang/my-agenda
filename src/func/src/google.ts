@@ -116,11 +116,11 @@ async function requestToken(body: Record<string, string>, options: RequestOption
   return await response.json() as TokenResponse;
 }
 
-interface Part {
+export interface Part {
   mimeType?: string;
   filename?: string;
   headers?: { name: string; value: string }[];
-  body?: { data?: string };
+  body?: { data?: string; attachmentId?: string; size?: number };
   parts?: Part[];
 }
 interface GmailMessage {
@@ -255,7 +255,7 @@ export function toEvent(calendarId: string, event: GoogleEvent): AgendaEvent {
   };
 }
 
-function flatten(part?: Part): Part[] {
+export function flatten(part?: Part): Part[] {
   return part ? [part, ...(part.parts ?? []).flatMap(flatten)] : [];
 }
 

@@ -12,7 +12,9 @@ on:
 permissions:
   contents: read
 
-concurrency: 20-func
+concurrency:
+  group: 20-func
+  cancel-in-progress: true
 
 jobs:
   deploy:

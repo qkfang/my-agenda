@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectGoogle, getGoogleToken, pullGoogle } from "../dist/google.js";
+import { googleWriter } from "../dist/googleWriter.js";
 
 const now = new Date("2026-12-26T00:00:00Z");
 const encode = (text) => Buffer.from(text).toString("base64url");
@@ -40,6 +41,33 @@ test("asks to connect again when there is no sign-in or Google rejects it", asyn
   await assert.rejects(getGoogleToken("client", file, "mail",
     { fetch: async () => Response.json({ error: "invalid_grant" }, { status: 400 }) }),
   (error) => error.status === 409 && /npm run connect -- mail/.test(error.message));
+});
+
+test("reads an email's HTML on demand, with its attached images embedded", async () => {
+  const calls = [];
+  const fakeFetch = async (input, init) => {
+    const url = new URL(input);
+    calls.push(url.pathname.split("/messages/")[1]);
+    if (url.pathname.endsWith("/attachments/a1")) return Response.json({ data: encode("PNG") });
+    if (url.pathname.endsWith("/m2")) return Response.json({ payload: { mimeType: "text/plain" } });
+    const image = (contentId, mimeType, attachmentId) => ({ mimeType, filename: "f",
+      headers: [{ name: "Content-ID", value: contentId }], body: { attachmentId, size: 3 } });
+    return Response.json({ payload: { parts: [
+      { mimeType: "text/html", body: { data: encode('<img src="cid:logo@x"><img src="cid:other">') } },
+      image("<logo@x>", "image/png", "a1"), image("<unused>", "image/png", "a2"), image("<other>", "text/html", "a3"),
+    ] } });
+  };
+  const original = globalThis.fetch;
+  globalThis.fetch = fakeFetch;
+  try {
+    const writer = googleWriter("token");
+    assert.equal(await writer.html("m1"),
+      `<img src="data:image/png;base64,${Buffer.from("PNG").toString("base64")}"><img src="cid:other">`);
+    assert.deepEqual(calls, ["m1", "m1/attachments/a1"]);
+    assert.equal(await writer.html("m2"), undefined);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("maps Gmail messages and Google Calendar events to the shared snapshot shape", async () => {

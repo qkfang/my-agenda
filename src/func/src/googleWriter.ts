@@ -1,7 +1,8 @@
-import { CALENDAR, GMAIL, labelNames, toEvent, userLabels } from "./google.js";
-import type { GmailLabel, GoogleEvent } from "./google.js";
-import { sendJson } from "./http.js";
+import { CALENDAR, flatten, GMAIL, labelNames, toEvent, userLabels } from "./google.js";
+import type { GmailLabel, GoogleEvent, Part } from "./google.js";
+import { getJson, sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
+import { embedImages } from "./inlineImages.js";
 import { hasAttendees } from "./writer.js";
 import type { EventInput, Writer } from "./writer.js";
 
@@ -34,7 +35,30 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
     return { summary: subject, location, start: time(start), end: time(end) };
   };
 
+  async function html(id: string): Promise<string | undefined> {
+    const path = `${GMAIL}messages/${encodeURIComponent(id)}`;
+    const read = (url: string) => getJson("Gmail", url, headers, options);
+    const parts = flatten((await read(`${path}?format=full`) as { payload?: Part }).payload);
+    // Gmail leaves large parts out of the message, to be read on their own.
+    const content = async ({ body }: Part) => Buffer.from(body?.data ?? (body?.attachmentId
+      ? (await read(`${path}/attachments/${encodeURIComponent(body.attachmentId)}`) as { data: string }).data
+      : ""), "base64url");
+    const page = parts.find((part) => part.mimeType === "text/html" && !part.filename);
+    const text = page && (await content(page)).toString("utf8");
+    if (!text) return undefined;
+    return embedImages(text, parts.flatMap((part) => {
+      const contentId = part.headers?.find((header) => header.name.toLowerCase() === "content-id")?.value;
+      return contentId ? [{
+        contentId,
+        type: part.mimeType ?? "",
+        size: part.body?.size ?? 0,
+        read: async () => (await content(part)).toString("base64"),
+      }] : [];
+    }));
+  }
+
   return {
+    html,
     async folders() {
       return [
         { id: "INBOX", name: "Inbox" },

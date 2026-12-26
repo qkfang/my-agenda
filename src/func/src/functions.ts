@@ -175,6 +175,19 @@ app.http("mailOptions", {
   }),
 });
 
+// Read when an email is opened; only the plain text is saved.
+app.http("mailBody", {
+  route: "body",
+  methods: ["GET"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const account = findAccount(await loadAccounts(), request.query.get("account") ?? undefined);
+    const id = text(request.query.get("id"), "id", 1024);
+    const { writer } = await openMailbox(account, false);
+    return { jsonBody: { html: await writer.html(id) } };
+  }),
+});
+
 // Changes from the web app, which has already signed the user in.
 app.http("mailActions", {
   route: "actions",

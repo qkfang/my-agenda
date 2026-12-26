@@ -13,8 +13,10 @@ export interface EventInput {
   location: string;
 }
 
-/** The changes a mail provider supports. None of them sends mail or invitations. */
+/** The changes a mail provider supports, and the reads made on demand. No change sends mail or invitations. */
 export interface Writer {
+  /** The message's HTML with its attached images embedded, if it has HTML. It is untrusted. */
+  html(messageId: string): Promise<string | undefined>;
   folders(): Promise<Place[]>;
   /** Only calendars that can be changed. */
   calendars(): Promise<Place[]>;

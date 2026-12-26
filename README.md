@@ -123,7 +123,9 @@ linked guide describes.
 | `40-agent` | Tests, then `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `script/register-email-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
-the **Actions** tab.
+the **Actions** tab. A new run cancels any earlier run of the same workflow that has
+not finished. Cancelling does not stop work Azure has already accepted, such as a
+Bicep deployment.
 
 Set up once:
 
@@ -239,6 +241,18 @@ background color.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
+
+An opened email first shows its saved text. If it has HTML, that replaces the text once
+the Function App has read it from the mailbox, with its formatting and images. Nothing
+extra is saved, so this also works for emails pulled earlier.
+
+- The HTML is shown in a sandbox: its scripts and forms do not run, and links open in a
+  new tab.
+- Images on the web load straight from the sender's servers, so a sender can tell that
+  you opened the email. Plain `http` images, web fonts and linked style sheets are
+  blocked.
+- Attached inline images are shown up to 10 MB per email.
+- Without the Function App, or if the mailbox cannot be read, the text stays.
 
 ### Control plane
 
@@ -418,6 +432,7 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `mailScheduledPull` | Pull all mailboxes every hour |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
+| `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
 | `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |

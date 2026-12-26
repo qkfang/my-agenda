@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pullSnapshot } from "../dist/graph.js";
+import { graphWriter } from "../dist/graphWriter.js";
 
 const now = new Date("2026-12-26T00:00:00Z");
 const page = (value, next) => Response.json({ value, ...(next && { "@odata.nextLink": next }) });
@@ -54,6 +55,31 @@ test("pulls every page of recent Inbox mail and every calendar's next 30 days in
   assert.ok(view.url.pathname.includes("/calendars/a%2Fb%3D/calendarView"));
   assert.equal(view.url.searchParams.get("startDateTime"), "2026-12-26T00:00:00.000Z");
   assert.equal(view.url.searchParams.get("endDateTime"), "2027-01-25T00:00:00.000Z");
+});
+
+test("reads an email's HTML on demand, with its attached images embedded", async () => {
+  const requests = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(input);
+    requests.push({ path: url.pathname.split("/messages/")[1], prefer: init.headers.Prefer });
+    if (url.pathname.endsWith("/attachments/a1")) return Response.json({ contentBytes: "UE5H" });
+    if (url.pathname.endsWith("/attachments")) {
+      return page([{ id: "a1", contentId: "logo@x", contentType: "image/png", size: 3 },
+        { id: "a2", contentType: "application/pdf", size: 9 }]);
+    }
+    if (url.pathname.endsWith("/plain")) return Response.json({ body: { contentType: "text", content: "Hi" } });
+    return Response.json({ body: { contentType: "html", content: '<img src="cid:logo@x">' } });
+  };
+  try {
+    const writer = graphWriter("token");
+    assert.equal(await writer.html("m1"), '<img src="data:image/png;base64,UE5H">');
+    assert.deepEqual(requests.map(({ path }) => path), ["m1", "m1/attachments", "m1/attachments/a1"]);
+    assert.match(requests[0].prefer, /body-content-type="html".*ImmutableId/);
+    assert.equal(await writer.html("plain"), undefined);
+  } finally {
+    globalThis.fetch = original;
+  }
 });
 
 test("never sends the token outside Microsoft Graph and stops endless paging", async () => {

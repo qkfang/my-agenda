@@ -24,6 +24,13 @@ const SECURITY_HEADERS = {
   "Referrer-Policy": "no-referrer",
   "X-Content-Type-Options": "nosniff",
 };
+// An email's HTML is untrusted: it may only style itself and show images, and never runs scripts.
+const EMAIL_CSP = "default-src 'none'; img-src https: data:; style-src 'unsafe-inline'; base-uri 'none'; " +
+  "form-action 'none'; frame-ancestors 'self'; sandbox allow-same-origin allow-popups allow-popups-to-escape-sandbox";
+// Put ahead of the email's own HTML. The first tag tells the page there is an email to show.
+const EMAIL_HEAD = '<!doctype html><meta name="rich-email"><meta charset="utf-8"><style>' +
+  "html,body{height:auto!important}body{margin:12px;font:15px/1.45 system-ui,sans-serif;overflow-wrap:break-word}" +
+  "img:not([width]):not([height]){max-width:100%;height:auto}</style>";
 
 export interface Options {
   /** True on App Service, where App Service authentication signs users in. */
@@ -55,19 +62,43 @@ async function readBody(request: IncomingMessage): Promise<string | undefined> {
   return size <= MAX_REQUEST ? Buffer.concat(chunks).toString("utf8") : undefined;
 }
 
-async function forward(response: ServerResponse, { functionApp }: Options, path: string, body?: string) {
-  if (!functionApp) return json(response, 501, { error: "Changes are not set up for this server." });
-  const reply = await (functionApp.fetch ?? fetch)(`${functionApp.url}/api/${path}`, {
+async function callFunction(
+  functionApp: NonNullable<Options["functionApp"]>, path: string, body?: string,
+): Promise<Response> {
+  return (functionApp.fetch ?? fetch)(`${functionApp.url}/api/${path}`, {
     method: body === undefined ? "GET" : "POST",
     headers: { "x-functions-key": functionApp.key, ...(body !== undefined && { "Content-Type": "application/json" }) },
     ...(body !== undefined && { body }),
     redirect: "error",
     signal: AbortSignal.timeout(200_000),
   });
+}
+
+async function forward(response: ServerResponse, { functionApp }: Options, path: string, body?: string) {
+  if (!functionApp) return json(response, 501, { error: "Changes are not set up for this server." });
+  const reply = await callFunction(functionApp, path, body);
   const text = await reply.text();
   // A rejected function key is this server's problem, not the signed-in user's.
   if (reply.status === 401 || !text) return json(response, 502, { error: "The Function App could not be reached." });
   send(response, reply.status, text, "application/json; charset=utf-8");
+}
+
+/** The email's HTML as its own page, for a frame. An empty page means only the saved text can be shown. */
+async function emailPage(response: ServerResponse, { functionApp }: Options, item: object) {
+  const { mailbox, sourceId } = item as { mailbox?: { name: string }; sourceId?: string };
+  let page = "";
+  if (functionApp && mailbox && sourceId) {
+    try {
+      const query = new URLSearchParams({ account: mailbox.name, id: sourceId });
+      const reply = await callFunction(functionApp, `body?${query}`);
+      const { html } = (reply.ok ? await reply.json() : {}) as { html?: string };
+      if (html) page = EMAIL_HEAD + html;
+    } catch (error) {
+      console.error("Email HTML failed:", error instanceof Error ? error.name : "Unknown");
+    }
+  }
+  response.writeHead(200,
+    { ...SECURITY_HEADERS, "Content-Security-Policy": EMAIL_CSP, "Content-Type": "text/html; charset=utf-8" }).end(page);
 }
 
 function allowed(request: IncomingMessage, { hosted, allowedUserId }: Options): boolean {
@@ -154,9 +185,10 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     const items = await store.list(filter);
     return json(response, 200, { items, next: items.length === filter.limit ? filter.offset + filter.limit : null });
   }
-  const match = /^\/api\/items\/(email|calendar)\/([0-9a-f]{64})$/.exec(url.pathname);
-  const item = match && await store.get(match[2]!, match[1]!);
-  if (item) return json(response, 200, item);
+  const match = /^\/api\/items\/(email|calendar)\/([0-9a-f]{64})(\/html)?$/.exec(url.pathname);
+  const [, type, id, html] = match ?? [];
+  const item = !(html && type !== "email") && id && await store.get(id, type!);
+  if (item) return html ? emailPage(response, options, item) : json(response, 200, item);
   return json(response, 404, { error: "Not found." });
 }
 

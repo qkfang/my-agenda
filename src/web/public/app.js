@@ -1,4 +1,4 @@
-// Mail content is untrusted, so it is only ever added as text, never as HTML.
+// Mail content is untrusted, so it is only ever added as text. Its HTML is shown only in a sandboxed frame.
 const filters = document.querySelector("#filters");
 const list = document.querySelector("#items");
 const more = document.querySelector("#more");
@@ -685,9 +685,35 @@ function recordDetails(record) {
     link.rel = "noopener noreferrer";
     parts.push(link);
   }
-  if (record.type === "email") parts.push(element("pre", record.data.body || record.data.preview || "", "body"));
+  if (record.type === "email") parts.push(...emailBody(record));
   parts.push(json("Full record (JSON)", record));
   return parts;
+}
+
+/** The saved text, replaced by the email's HTML from the mailbox when it has any. */
+function emailBody(record) {
+  const text = element("pre", record.data.body || record.data.preview || "", "body");
+  const frame = element("iframe", undefined, "rich-body");
+  // Without allow-scripts the sender's code never runs; the same origin lets this page size the frame.
+  frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
+  frame.title = "Email body";
+  frame.src = `/api/items/email/${record.id}/html`;
+  frame.addEventListener("load", () => {
+    const page = frame.contentDocument;
+    if (!page?.querySelector('meta[name="rich-email"]')) return frame.remove();
+    for (const link of page.querySelectorAll("a[href], area[href]")) {
+      link.target = link.getAttribute("href").startsWith("#") ? "_self" : "_blank";
+      link.rel = "noopener noreferrer";
+    }
+    text.remove();
+    frame.classList.add("shown");
+    const root = page.documentElement;
+    // A wide email scrolls sideways, and its scrollbar needs room.
+    new ResizeObserver(() => {
+      frame.style.height = `${root.offsetHeight + (root.scrollWidth > root.clientWidth ? 20 : 0)}px`;
+    }).observe(root);
+  });
+  return [text, frame];
 }
 
 function json(title, value) {

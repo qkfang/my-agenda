@@ -13,7 +13,9 @@ on:
 permissions:
   contents: read
 
-concurrency: 10-infra
+concurrency:
+  group: 10-infra
+  cancel-in-progress: true
 
 jobs:
   deploy:

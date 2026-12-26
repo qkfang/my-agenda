@@ -14,7 +14,9 @@ on:
 permissions:
   contents: read
 
-concurrency: 40-agent
+concurrency:
+  group: 40-agent
+  cancel-in-progress: true
 
 jobs:
   deploy:
