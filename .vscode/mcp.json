@@ -1,8 +1,26 @@
 {
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "myag-mcp-key",
+      "description": "my-agenda MCP key: az functionapp keys list -g rg-my-agenda -n func-myag --query systemKeys.mcp_extension -o tsv",
+      "password": true
+    }
+  ],
   "servers": {
     "github": {
       "type": "http",
       "url": "https://api.githubcopilot.com/mcp/"
+    },
+    "my-agenda": {
+      "type": "http",
+      "url": "https://func-myag.azurewebsites.net/runtime/webhooks/mcp",
+      "headers": { "x-functions-key": "${input:myag-mcp-key}" }
+    },
+    // The Function App run on this computer with "npm start" in src/func, which needs no key.
+    "my-agenda-local": {
+      "type": "http",
+      "url": "http://localhost:7071/runtime/webhooks/mcp"
     }
   }
 }

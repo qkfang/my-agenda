@@ -2,14 +2,13 @@
 
 Required environment variables:
     COPILOT_GITHUB_TOKEN:  GitHub token with Copilot access
-    COSMOS_ENDPOINT:       Cosmos DB account that holds the saved emails and events
-    FUNCTION_URL:          Function App that queues the proposed changes
+    FUNCTION_URL:          Function App that reads the saved data and queues the proposed changes
+    DATA_KEY:              Key of its mailData function, which can only read
     PROPOSALS_KEY:         Key of its mailProposals function, which cannot approve them
 
 Optional environment variables:
     GITHUB_COPILOT_MODEL:     Copilot model, for example "gpt-5.6-sol"
     COPILOT_TIMEOUT_SECONDS:  Time limit for one reply, 600 by default
-    COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_CONFIG_CONTAINER
 """
 
 import os

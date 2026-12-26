@@ -14,13 +14,16 @@ flowchart LR
   A <--> F
   F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
   F --> B[(Private blobs<br/>snapshots)]
-  F --> C[(Cosmos DB<br/>events, config, actions)]
-  C -- read only --> W[Web app]
+  F <--> C[(Cosmos DB<br/>events, config, actions)]
   C -- change feed runs the worker --> F
-  W -- changes, decisions and pulls --> F
-  N[Other agents] -- proposed changes --> F
+  W[Web app] <-- reads, changes, decisions and pulls --> F
+  N[Agents] <-- reads and proposed changes --> F
+  M[MCP clients] <--> F
   Y[You, signed in with Entra ID] --> W
 ```
+
+Only the Function App reads and writes Cosmos DB. The web app and the agents go
+through its [APIs](#function-app), each with its own keys.
 
 You sign in to each mailbox once, from the app's [Control plane](#control-plane) or
 your own computer. The Function App then refreshes the sign-in by itself on every
@@ -129,9 +132,9 @@ linked guide describes.
 | `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam`, `infra/modules/` |
 | `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
-| `40-email-agent` | Tests, then `deploy/publish-agent.ps1 -Agent email-agent` | `src/email-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
-| `41-assistant-agent` | Tests, then `deploy/publish-agent.ps1 -Agent assistant-agent` | `src/assistant-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
-| `42-spam-agent` | Tests, then `deploy/publish-agent.ps1 -Agent spam-agent` | `src/spam-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
+| `40-email-agent` | Tests, then `deploy/publish-agent.ps1 -Agent email-agent` | `src/email-agent`, `azure.yaml`, `deploy/publish-agent.ps1` |
+| `41-assistant-agent` | Tests, then `deploy/publish-agent.ps1 -Agent assistant-agent` | `src/assistant-agent`, `azure.yaml`, `deploy/publish-agent.ps1` |
+| `42-spam-agent` | Tests, then `deploy/publish-agent.ps1 -Agent spam-agent` | `src/spam-agent`, `azure.yaml`, `deploy/publish-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
 the **Actions** tab. A new run cancels any earlier run of the same workflow that has
@@ -250,9 +253,28 @@ the client, so leave out `-ClientId`. Such a mailbox is signed in again with the
 
 Secrets are kept in Key Vault, not in this repository or the app settings.
 
+### Move from direct Cosmos DB access
+
+Earlier versions let the web app and the agents read Cosmos DB. To move an existing
+deployment, publish the Function App first, then run `deploy.ps1`, publish the web app
+and deploy the agents. Pushed together to `main`, the workflows run at once, so rerun
+any that fail once `20-func` has finished.
+
+`deploy.ps1` does not remove access that was already given. Revoke it by deleting the
+**Data Reader** role assignments, which only the web app and the agents had:
+
+```powershell
+$account = '--account-name', 'cosmos-myag', '--resource-group', 'rg-my-agenda'
+$ids = az cosmosdb sql role assignment list @account `
+  --query "[?ends_with(roleDefinitionId, '00000000-0000-0000-0000-000000000001')].id" -o tsv
+foreach ($id in $ids) { az cosmosdb sql role assignment delete @account --role-assignment-id $id --yes }
+```
+
 ## Web app
 
-Open <https://web-myag.azurewebsites.net>. When no one is signed in it shows a login
+Open <https://web-myag.azurewebsites.net>. The web app has no access to Cosmos DB: it
+reads and changes everything through the Function App, with [its own API key](#api-keys).
+When no one is signed in it shows a login
 screen: choose **Sign in with Microsoft** and use the account you deployed with. Only
 that account is allowed. **Sign out**, at the right of the top bar, returns you to the
 login screen; a local server has no sign-in, so it shows neither. After updating from a
@@ -548,7 +570,7 @@ Pulls ask only for read access. Changes use `Mail.ReadWrite` and
 `Calendars.ReadWrite`, which cannot send mail. For Gmail, the narrowest scope that
 can label mail, `gmail.modify`, would also permit sending; this app never does.
 
-To run the web app on your computer against the deployed database (uses your
+To run the web app on your computer against the deployed Function App (uses your
 `az login`):
 
 ```powershell
@@ -566,7 +588,7 @@ the approved ones.
 
 | From | Approval | Carried out by |
 | --- | --- | --- |
-| Web app | Automatic; saved with `immediate: true` | The API call that added it, at once |
+| Web app, or the `change_mailbox` [MCP tool](#mcp-server) | Automatic; saved with `immediate: true` | The API call that added it, at once |
 | Another agent | Waits on the **Approvals** tab until you approve or reject it | The change feed trigger |
 
 The Approvals tab also has a **Failed** section, with the latest 50 failed actions and
@@ -663,9 +685,9 @@ Invoke-RestMethod -Method Post "https://func-myag.azurewebsites.net/api/proposal
 leave out `calendarId`, to use the mailbox's default calendar, or name one in `calendar`.
 A new event may also [repeat](#repeating-events).
 
-That key can only propose. **Never give an agent the app's function key**, which can
-also make and approve changes, or write access to Cosmos DB, which can mark its own
-actions approved.
+That key can only propose. **Never give an agent a host key or the
+[MCP key](#mcp-server)**, which can also make and approve changes, or write access to
+Cosmos DB, which can mark its own actions approved.
 
 Deploy the new containers and settings before publishing: run `deploy.ps1`, then
 publish both apps.
@@ -697,12 +719,76 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `GET /api/chat` | The saved [assistant](#assistant) chats, latest first |
 | `POST /api/chat` | Send the assistant a message (`message`, `timeZone`, and to continue a chat, `chatId`); returns the chat's `id` at once |
 | `GET /api/chat/<id>` | The chat's messages with their proposed changes, and whether a reply is still `running`. Saves a finished reply |
+| `GET`, `POST /api/colors` | Read and save the [tag colors](#tag-colors) |
+| `/api/data/...` | The [data APIs](#data-apis), which only read |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
 | `mailActionSweep` | Every 5 minutes, carry out any approved changes left waiting |
 
-Anyone with the function key can use these, including making and approving changes.
-The web app keeps a copy of the key in its settings. A key made for `mailProposals`
-alone can only propose changes.
+### API keys
+
+Every API needs a key in the `x-functions-key` header.
+
+| Key | Can use | Held by |
+| --- | --- | --- |
+| Host key `web`, made by `deploy.ps1` | Every API, including making and approving changes | The web app |
+| Host key `default` | Every API | You |
+| `mailData` function key | Only the data APIs, which read | The agents |
+| `mailActions`, `mailProposals` or `mailSpamLabels` function key | Only that function | The email, assistant or spam agent |
+| System key `mcp_extension` | Every [MCP tool](#mcp-server) | Your MCP clients |
+
+To replace the web app's key, set a new one with
+`az functionapp keys set -g rg-my-agenda -n func-myag --key-type functionKeys --key-name web`,
+then run `deploy.ps1`, which gives it to the web app.
+
+### Data APIs
+
+Every query of the saved data, so that the web app and the agents never query Cosmos DB.
+
+| API | Returns |
+| --- | --- |
+| `GET /api/data/items` | A page of 50 emails and events. Filters: `type`, `mailbox`, `q`, `category` (repeatable), `noDrawer`, `upcoming`, `order`, `offset`, and a date range `from`, `to`, `fromDay`, `toDay` |
+| `GET /api/data/items/<email or calendar>/<id>` | One saved item, or its copy in the archive if deleted |
+| `GET /api/data/summary?from=&to=&fromDay=&toDay=` | The emails and events of those days, and email totals by label |
+| `POST /api/data/emails/search` | Emails matching an [agent filter](#agent-input), as summaries; `offset` and `limit` page them |
+| `GET /api/data/events` | Calendar events, by `since` (now by default), `before`, `search` and `limit` (up to 50) |
+| `GET /api/data/spam`, `GET /api/data/spam/<id>` | A page of pulled spam, filtered by `mailbox` and `label`; or one of them in full |
+| `POST /api/data/spam/search` | The ID and subject of all spam matching `ids`, `mailbox` and `unlabelledOnly` |
+| `GET /api/data/mailboxes` | The mailboxes that have saved items |
+| `GET /api/data/status` | Every mailbox with its last fetch and error |
+| `GET /api/data/approvals` | Changes waiting for review, failed ones, and recent ones |
+| `GET /api/data/colors` | The tag colors |
+
+### MCP server
+
+The APIs are also [MCP](https://modelcontextprotocol.io/) tools, on one server at
+`https://func-myag.azurewebsites.net/runtime/webhooks/mcp` (Streamable HTTP). A tool
+runs the same code as its API; `src/func/src/tools.ts` lists them. A failed call
+answers `{"error": "..."}`. Get the key with:
+
+```powershell
+az functionapp keys list -g rg-my-agenda -n func-myag --query systemKeys.mcp_extension -o tsv
+```
+
+For VS Code, add this to `mcp.json`. It asks for the key, so the key is not saved in
+the file:
+
+```json
+{
+  "inputs": [{ "type": "promptString", "id": "myag-mcp-key", "description": "my-agenda MCP key", "password": true }],
+  "servers": {
+    "my-agenda": {
+      "type": "http",
+      "url": "https://func-myag.azurewebsites.net/runtime/webhooks/mcp",
+      "headers": { "x-functions-key": "${input:myag-mcp-key}" }
+    }
+  }
+}
+```
+
+**The MCP key allows everything**, including `change_mailbox`, which changes your real
+mailboxes without review, and `decide_change`, which approves proposals. Email content
+is untrusted and can try to instruct a model, so give the key only to a client that asks
+you before it runs a tool, and never to an unattended agent.
 
 A mailbox that fails does not stop the others: its entry in the response has an
 `error`. The request itself fails only if every mailbox fails.
@@ -742,7 +828,7 @@ and choose **Email agent** from the agent box, or remove its label. A new label 
 the earlier triage label.
 
 To check its work, open an email in the web app and choose its **JSON** tab,
-or query Cosmos DB. The [`agent` node](spec/README.md) holds the decision, the
+or use `GET /api/data/items/email/<id>`. The [`agent` node](spec/README.md) holds the decision, the
 reasoning, the label, the model, the time and the `sessionId` of the hosted agent
 session that did the review. To read that session's logs, run
 `azd ai agent monitor --session-id <sessionId>`; Foundry deletes a session after
@@ -820,7 +906,7 @@ Needs Python 3.13 and `az login` as the person who deployed. In `src/email-agent
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.template .env   # then add your token and the function key
+Copy-Item .env.template .env   # then add your token and the function keys
 python main.py
 ```
 
@@ -854,10 +940,11 @@ azd ai agent invoke email-agent "Triage my emails"
 
 Publish the Function App first. The script deploys all the agents, or one with
 `-Agent email-agent`, `-Agent assistant-agent` or `-Agent spam-agent`. It reads the token
-from Key Vault (or `$env:COPILOT_GITHUB_TOKEN`, if set) and each agent's function key
+from Key Vault (or `$env:COPILOT_GITHUB_TOKEN`, if set), the `mailData` function key that
+all agents read with, and each agent's own function key
 (`mailActions` for email, `mailProposals` for the assistant, `mailSpamLabels` for spam),
-stores them in connections of the `proj-myag` Foundry project, deploys the agents and
-lets them read Cosmos DB. `azd`
+stores them in connections of the `proj-myag` Foundry project and deploys the agents. They
+have no access to Cosmos DB. `azd`
 also keeps them in `.azure/`, which Git ignores. The `mailActions` key allows any
 change the web app can make, although the email agent only adds labels; the
 [assistant](#assistant) gets only the `mailProposals` key. To replace an expired token

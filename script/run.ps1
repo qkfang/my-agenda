@@ -1,15 +1,15 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Runs the web app on this computer against the deployed database.
+Runs the web app on this computer against the deployed Function App.
 
 .DESCRIPTION
 Uses your "az login" and the currently selected Azure CLI subscription. Like the
-published app, changes you make here are made in your real mailboxes and calendars,
-through the Function App. Press Ctrl+C to stop it.
+published app, it reads the data through the Function App, and changes you make here
+are made in your real mailboxes and calendars. Press Ctrl+C to stop it.
 
 .PARAMETER ReadOnly
-Runs without the Function App settings, so nothing can be changed.
+Runs with a key that can only read, so nothing can be changed.
 
 .EXAMPLE
 .\script\run.ps1
@@ -23,7 +23,6 @@ param(
   [ValidateRange(1, 65535)]
   [int] $Port = 8080,
   [string] $ResourceGroupName = 'rg-my-agenda',
-  [string] $CosmosAccountName = 'cosmos-myag',
   [string] $FunctionAppName = 'func-myag'
 )
 
@@ -37,9 +36,7 @@ function Invoke-Tool([string] $Name) {
 
 # The settings, including the function key, must not stay in your terminal afterwards.
 $saved = @{}
-foreach ($name in 'COSMOS_ENDPOINT', 'COSMOS_DATABASE', 'COSMOS_CONTAINER', 'COSMOS_ARCHIVE_CONTAINER',
-  'COSMOS_ACTIONS_CONTAINER', 'COSMOS_SPAM_CONTAINER', 'COSMOS_CONFIG_CONTAINER', 'FUNCTION_URL', 'FUNCTION_KEY',
-  'PORT') {
+foreach ($name in 'FUNCTION_URL', 'FUNCTION_KEY', 'FUNCTION_READ_ONLY', 'PORT') {
   $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
 
@@ -47,23 +44,16 @@ foreach ($name in 'COSMOS_ENDPOINT', 'COSMOS_DATABASE', 'COSMOS_CONTAINER', 'COS
 $npm = @(Get-Command npm -CommandType Application)[0].Source
 Push-Location $source
 try {
-  $env:COSMOS_ENDPOINT = Invoke-Tool az cosmosdb show --resource-group $ResourceGroupName `
-    --name $CosmosAccountName --query documentEndpoint --output tsv --only-show-errors
-  $env:COSMOS_DATABASE = 'myag'
-  $env:COSMOS_CONTAINER = 'events'
-  $env:COSMOS_ARCHIVE_CONTAINER = 'archive'
-  $env:COSMOS_ACTIONS_CONTAINER = 'actions'
-  $env:COSMOS_SPAM_CONTAINER = 'spam'
-  $env:COSMOS_CONFIG_CONTAINER = 'config'
   $env:PORT = $Port
-
-  $env:FUNCTION_URL = $null
-  $env:FUNCTION_KEY = $null
-  if (-not $ReadOnly) {
-    $env:FUNCTION_URL = "https://$FunctionAppName.azurewebsites.net"
-    $env:FUNCTION_KEY = Invoke-Tool az functionapp keys list --resource-group $ResourceGroupName `
-      --name $FunctionAppName --query functionKeys.default --output tsv --only-show-errors
-  }
+  $env:FUNCTION_URL = "https://$FunctionAppName.azurewebsites.net"
+  $env:FUNCTION_READ_ONLY = $ReadOnly ? 'true' : $null
+  # Read-only uses the key of the data APIs alone; otherwise the web app's own key.
+  $env:FUNCTION_KEY = $ReadOnly `
+    ? (Invoke-Tool az functionapp function keys list --resource-group $ResourceGroupName `
+        --name $FunctionAppName --function-name mailData --query default --output tsv --only-show-errors)
+    : (Invoke-Tool az functionapp keys list --resource-group $ResourceGroupName `
+        --name $FunctionAppName --query functionKeys.web --output tsv --only-show-errors)
+  if (-not $env:FUNCTION_KEY) { throw "$FunctionAppName has no key for the web app. Run deploy.ps1." }
 
   if (-not (Test-Path node_modules)) { Invoke-Tool $npm ci }
 

@@ -7,33 +7,20 @@ param webClientId string
 @description('Entra object ID of the person who runs "npm run connect" and may use the web app.')
 param connectUserObjectId string
 
-@description('Name of the Cosmos DB account.')
-param cosmosAccountName string
-
-@description('Endpoint of the Cosmos DB account.')
-param cosmosEndpoint string
-
-@description('Name of the Cosmos DB database.')
-param cosmosDatabaseName string
-
-@description('Names of the Cosmos DB containers, keyed by purpose.')
-param cosmosContainers object
-
 @description('Name of the Function App that holds the mailbox sign-ins and runs the agents.')
 param functionAppName string
 
 @description('Default host name of the Function App.')
 param functionAppHostName string
 
-// Cosmos DB data access has its own roles; this is the built-in Data Reader.
-var cosmosDataReader = '${cosmos.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000001'
-
-resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' existing = {
-  name: cosmosAccountName
-}
-
 resource functionApp 'Microsoft.Web/sites@2024-04-01' existing = {
   name: functionAppName
+}
+
+// The web app's own API key, so it can be changed without affecting anything else that calls the Function App.
+resource webKey 'Microsoft.Web/sites/host/functionKeys@2024-04-01' = {
+  name: '${functionAppName}/default/web'
+  properties: { name: 'web' }
 }
 
 // The web app shows mail, so only one signed-in Entra user can reach it.
@@ -59,21 +46,15 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
       minTlsVersion: '1.2'
       ftpsState: 'Disabled'
       appSettings: [
-        { name: 'COSMOS_ENDPOINT', value: cosmosEndpoint }
-        { name: 'COSMOS_DATABASE', value: cosmosDatabaseName }
-        { name: 'COSMOS_CONTAINER', value: cosmosContainers.events }
-        { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmosContainers.archive }
-        { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmosContainers.actions }
-        { name: 'COSMOS_SPAM_CONTAINER', value: cosmosContainers.spam }
-        { name: 'COSMOS_CONFIG_CONTAINER', value: cosmosContainers.config }
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
-        // The web app sends changes to the Function App, which holds the mailbox sign-ins.
+        // The web app reads and changes everything through the Function App; it has no access to Cosmos DB.
         { name: 'FUNCTION_URL', value: 'https://${functionAppHostName}' }
-        { name: 'FUNCTION_KEY', value: listKeys('${functionApp.id}/host/default', '2024-04-01').functionKeys.default }
+        { name: 'FUNCTION_KEY', value: listKeys('${functionApp.id}/host/default', '2024-04-01').functionKeys.web }
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
       ]
     }
   }
+  dependsOn: [webKey]
 
   resource auth 'config' = {
     name: 'authsettingsV2'
@@ -105,16 +86,6 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
       }
       httpSettings: { requireHttps: true }
     }
-  }
-}
-
-resource webCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
-  parent: cosmos
-  name: guid(cosmos.id, webApp.id, cosmosDataReader)
-  properties: {
-    principalId: webApp.identity.principalId
-    roleDefinitionId: cosmosDataReader
-    scope: cosmos.id
   }
 }
 

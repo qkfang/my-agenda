@@ -5,10 +5,11 @@ Deploys src/email-agent, src/assistant-agent and src/spam-agent to the Foundry
 project as hosted agents, or the ones named by -Agent.
 
 .DESCRIPTION
-Stores the GitHub Copilot token and each agent's Function App key in project
-connections, deploys the agents in azure.yaml and lets them read Cosmos DB. Runs
-against the currently selected Azure CLI subscription. Create the Azure resources
-with deploy.ps1 and publish the Function App first.
+Stores the GitHub Copilot token and each agent's Function App keys in project
+connections and deploys the agents in azure.yaml. The agents read the saved data
+through the Function App, so they are given no access to Cosmos DB. Runs against
+the currently selected Azure CLI subscription. Create the Azure resources with
+deploy.ps1 and publish the Function App first.
 
 Needs the Azure Developer CLI, signed in with "azd auth login", with the
 azure.ai.agents and azure.ai.connections extensions. Your account needs the
@@ -25,7 +26,6 @@ param(
   [string] $ResourceGroupName = 'rg-my-agenda',
   [string] $FoundryAccountName = 'foundry-myag',
   [string] $ProjectName = 'proj-myag',
-  [string] $CosmosAccountName = 'cosmos-myag',
   [string] $KeyVaultName = 'kv-myag',
   [string] $FunctionAppName = 'func-myag'
 )
@@ -33,7 +33,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $environment = 'dev'
 $secretName = 'copilot-github-token'
-# Each agent's connection, and the one function whose key it holds.
+# Each agent's connection, and the one function whose key it holds to make changes.
 $access = @{
   # That function's own key cannot pull mail or approve queued changes.
   'email-agent'     = @{ Connection = 'mail-service'; Function = 'mailActions'; Setting = 'FUNCTION_KEY' }
@@ -76,16 +76,19 @@ $settings = [ordered]@{
   AZURE_AI_PROJECT_ID       = $project.id
   AZURE_AI_PROJECT_ENDPOINT = $endpoint
   FOUNDRY_PROJECT_ENDPOINT  = $endpoint
-  COSMOS_ENDPOINT           = Invoke-Tool az cosmosdb show --resource-group $ResourceGroupName `
-    --name $CosmosAccountName --query documentEndpoint --output tsv --only-show-errors
   COPILOT_GITHUB_TOKEN      = $token
   FUNCTION_URL              = "https://$functionHost"
 }
-foreach ($each in $Agent) {
+function Get-FunctionKey([string] $Function) {
   $key = Invoke-Tool az functionapp function keys list --resource-group $ResourceGroupName `
-    --name $FunctionAppName --function-name $access[$each].Function --query default --output tsv --only-show-errors
+    --name $FunctionAppName --function-name $Function --query default --output tsv --only-show-errors
   if ($env:GITHUB_ACTIONS) { Write-Host "::add-mask::$key" }
-  $settings[$access[$each].Setting] = $key
+  $key
+}
+# All the agents read with the same key, which can do nothing else.
+$settings.DATA_KEY = Get-FunctionKey mailData
+foreach ($each in $Agent) {
+  $settings[$access[$each].Setting] = Get-FunctionKey $access[$each].Function
 }
 if ($env:GITHUB_COPILOT_MODEL) { $settings.GITHUB_COPILOT_MODEL = $env:GITHUB_COPILOT_MODEL }
 
@@ -98,14 +101,10 @@ try {
 
   # The connections hold the secrets, so they go first.
   Invoke-Tool azd deploy github-copilot --environment $environment --no-prompt
+  Invoke-Tool azd deploy data-service --environment $environment --no-prompt
   foreach ($each in $Agent) {
     Invoke-Tool azd deploy $access[$each].Connection --environment $environment --no-prompt
     Invoke-Tool azd deploy $each --environment $environment --no-prompt
   }
 }
 finally { Pop-Location }
-
-foreach ($each in $Agent) {
-  & (Join-Path $PSScriptRoot '..\script\register-email-agent.ps1') -ProjectEndpoint $endpoint -AgentName $each `
-    -ResourceGroupName $ResourceGroupName -CosmosAccountName $CosmosAccountName
-}

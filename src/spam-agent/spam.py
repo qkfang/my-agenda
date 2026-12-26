@@ -10,13 +10,13 @@ import os
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from functools import cache, partial
+from functools import partial
 
 import aiohttp
 from agent_framework_github_copilot import GitHubCopilotAgent
-from azure.cosmos.aio import CosmosClient
-from azure.identity.aio import DefaultAzureCredential
 from copilot import CopilotClient
+
+from data_api import fetch
 
 LABELS = ("Spam", "Normal")
 _MAX_BODY_CHARS = 6_000
@@ -79,24 +79,10 @@ def parse_request(text: str) -> tuple[SpamFilter, int | None] | None:
     return SpamFilter(tuple(ids or ()), mailbox, unlabelled), limit
 
 
-def query(filter: SpamFilter) -> tuple[str, list[dict]]:
-    where, parameters = ["c.type = 'email'"], []
-    if filter.ids:
-        where.append("ARRAY_CONTAINS(@ids, c.id)")
-        parameters.append({"name": "@ids", "value": list(filter.ids)})
-    if filter.mailbox:
-        where.append("c.mailbox.name = @mailbox")
-        parameters.append({"name": "@mailbox", "value": filter.mailbox})
-    if filter.unlabelled_only:
-        where.append("NOT IS_DEFINED(c.agent.label)")
-    return f"SELECT * FROM c WHERE {' AND '.join(where)} ORDER BY c.dateTime DESC", parameters
-
-
-@cache
-def container():
-    client = CosmosClient(os.environ["COSMOS_ENDPOINT"], credential=DefaultAzureCredential())
-    database = client.get_database_client(os.environ.get("COSMOS_DATABASE") or "myag")
-    return database.get_container_client(os.environ.get("COSMOS_SPAM_CONTAINER") or "spam")
+def to_search(filter: SpamFilter) -> dict:
+    """The conditions as the Function App's spam search takes them."""
+    fields = {"ids": list(filter.ids), "mailbox": filter.mailbox, "unlabelledOnly": filter.unlabelled_only}
+    return {key: value for key, value in fields.items() if value}
 
 
 def _for_review(item: dict) -> str:
@@ -145,22 +131,22 @@ async def check_spam(
 ) -> dict:
     """Checks the matching spam one at a time, newest first, saving each label as soon as it is decided."""
     url = f"{os.environ['FUNCTION_URL'].rstrip('/')}/api/spam-labels"
-    text, parameters = query(filter)
-    pending = [item async for item in container().query_items(
-        query=text, parameters=parameters, partition_key="email")]
+    # The ID, mailbox and subject of every match, newest first.
+    pending = (await fetch("spam/search", body=to_search(filter)))["items"]
     labelled, failed = [], []
     failures_in_a_row = 0
 
     headers = {"x-functions-key": os.environ["SPAM_KEY"]}
     async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as http:
-        for item in pending[: None if limit is None else max(limit, 1)]:
+        for entry in pending[: None if limit is None else max(limit, 1)]:
             if failures_in_a_row >= _MAX_FAILURES_IN_A_ROW:
                 break
-            subject = item["data"].get("subject")
-            mailbox = item["mailbox"]["name"]
+            subject = entry.get("subject")
+            mailbox = entry["mailbox"]
             try:
+                item = await fetch(f"spam/{entry['id']}")
                 label, note = await _classify(classifier, client, _for_review(item))
-                async with http.post(url, json={"id": item["id"], "label": label, "agent": note}) as response:
+                async with http.post(url, json={"id": entry["id"], "label": label, "agent": note}) as response:
                     if not response.ok:
                         raise RuntimeError(f"Saving the label failed (HTTP {response.status}).")
             except Exception as error:

@@ -12,8 +12,9 @@ from agent_framework import FunctionTool, tool
 from agent_framework_github_copilot import GitHubCopilotAgent
 from copilot import CopilotClient
 
-from email_filter import LABELS, EmailFilter, conditions
-from email_tool import container
+from data_api import fetch
+from email_filter import LABELS, EmailFilter, to_search
+from email_tool import saved_email
 
 _MAX_BODY_CHARS = 6_000
 _MAX_FAILURES_IN_A_ROW = 3
@@ -41,13 +42,8 @@ class MailServiceError(Exception):
 
 
 async def _matching_emails(filter: EmailFilter) -> list[dict]:
-    where, parameters = conditions(filter)
-    items = container("COSMOS_CONTAINER", "events").query_items(
-        query=f"SELECT c.id, c.mailbox.name AS mailbox FROM c WHERE {' AND '.join(where)} ORDER BY c.dateTime DESC",
-        parameters=parameters,
-        partition_key="email",
-    )
-    return [item async for item in items]
+    """The ID and mailbox of every match, newest first."""
+    return (await fetch("emails/search", body=to_search(filter)))["items"]
 
 
 def _for_review(item: dict) -> str:
@@ -129,9 +125,7 @@ async def triage(
             reviewed += 1
             subject = None
             try:
-                item = await container("COSMOS_CONTAINER", "events").read_item(
-                    item=entry["id"], partition_key="email"
-                )
+                item = await saved_email(entry["id"])
                 subject = item["data"].get("subject")
                 label, note = await _classify(classifier, client, _for_review(item))
                 await _change_label(http, url, entry["id"], "addCategory", label, note)

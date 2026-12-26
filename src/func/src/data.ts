@@ -1,0 +1,133 @@
+// The data APIs: every query of Cosmos DB that the web app and the agents need, so none of them
+// reads the database itself. They change nothing, beyond saving the default colors the first time.
+import { invalid } from "./actions.js";
+import { parseTriage } from "./agent.js";
+import type { EmailFilter } from "./agent.js";
+import { IntegrationError } from "./errors.js";
+import { TRIAGE_LABELS } from "./items.js";
+import { parseEventSearch, parseFilter, parseRange, parseSpamFilter } from "./queries.js";
+import type { EmailSearch, EventSearch, Filter, Range, SpamFilter } from "./queries.js";
+
+export interface Summary {
+  /** The date and categories of each email received in the range. */
+  emails: object[];
+  /** Events running in the range, earliest first. */
+  events: object[];
+  /** All saved emails: `All`, those with each label, and `None` with none of them. */
+  totals: Record<string, number>;
+}
+
+export interface DataStore {
+  /** The spam pulled on request, kept apart from the agenda. Missing when there is no spam container. */
+  spam?: {
+    list(filter: SpamFilter): Promise<object[]>;
+    get(id: string): Promise<object | undefined>;
+    search(filter: EmailFilter): Promise<object[]>;
+  };
+  summary(range: Range, labels: string[]): Promise<Summary>;
+  /** The mailboxes that have saved items. */
+  mailboxes(): Promise<object[]>;
+  list(filter: Filter): Promise<object[]>;
+  /** A saved item, or else its latest copy in the archive. */
+  get(id: string, type: string): Promise<object | undefined>;
+  searchEmails(search: EmailSearch): Promise<object[]>;
+  searchEvents(search: EventSearch): Promise<object[]>;
+  /** Queued changes waiting for review, those that failed, and the latest of the others. */
+  approvals(): Promise<{ pending: object[]; failed: object[]; recent: object[] }>;
+}
+
+export interface DataDependencies {
+  data(): DataStore;
+  /** The configured tag colors. */
+  colors(): Promise<object>;
+  /** Every configured mailbox, with how its last pull went. */
+  status(): Promise<object[]>;
+}
+
+export interface DataRequest {
+  method: string;
+  /** The part of the URL after "data/". */
+  path: string;
+  query: URLSearchParams;
+  body: unknown;
+}
+
+const notFound = () => new IntegrationError("Not found.", 404);
+
+function whole(value: unknown, field: string, minimum: number): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < minimum || value > 1_000_000) {
+    throw invalid(`"${field}" must be a whole number, ${minimum} or more`);
+  }
+  return value;
+}
+
+/** The conditions are those of the agents' structured input (spec/agent-input.schema.json). */
+function parseSearch(task: "triage" | "spam", body: unknown) {
+  const { offset, limit, ...filter } = (body ?? {}) as Record<string, unknown>;
+  return { filter: parseTriage({ task, filter }).filter, offset, limit };
+}
+
+function spamStore({ data }: DataDependencies) {
+  const { spam } = data();
+  if (!spam) throw new IntegrationError("Spam is not set up. Run deploy.ps1.", 501);
+  return spam;
+}
+
+const page = (items: object[], { offset, limit }: { offset: number; limit: number }) =>
+  ({ items, next: items.length === limit ? offset + limit : null });
+
+async function search({ path, body }: DataRequest, dependencies: DataDependencies): Promise<object> {
+  if (path === "emails/search") {
+    const { filter, offset, limit } = parseSearch("triage", body);
+    const from = whole(offset, "offset", 0);
+    const most = whole(limit, "limit", 1) ?? (from ? 1_000_000 : undefined);
+    const items = await dependencies.data().searchEmails(
+      { ...filter, ...(from !== undefined && { offset: from }), ...(most !== undefined && { limit: most }) });
+    return { items };
+  }
+  if (path === "spam/search") {
+    const { filter, offset, limit } = parseSearch("spam", body);
+    if (offset !== undefined || limit !== undefined) throw invalid("spam searches return every match");
+    return { items: await spamStore(dependencies).search(filter) };
+  }
+  throw notFound();
+}
+
+export async function readData(request: DataRequest, dependencies: DataDependencies): Promise<object> {
+  const { method, path, query } = request;
+  // Searches by many IDs do not fit in a URL, so they are posted.
+  if (method === "POST") return search(request, dependencies);
+  const item = /^items\/(email|calendar)\/([0-9a-f]{64})$/.exec(path);
+  if (item) return await dependencies.data().get(item[2]!, item[1]!) ?? Promise.reject(notFound());
+  const spam = /^spam\/([0-9a-f]{64})$/.exec(path);
+  if (spam) return await spamStore(dependencies).get(spam[1]!) ?? Promise.reject(notFound());
+
+  switch (path) {
+    case "colors":
+      return dependencies.colors();
+    case "status":
+      return dependencies.status();
+    case "mailboxes":
+      return dependencies.data().mailboxes();
+    case "approvals":
+      return dependencies.data().approvals();
+    case "summary": {
+      const range = parseRange(query);
+      if (!range) throw new IntegrationError("Choose a date range.", 400);
+      return dependencies.data().summary(range, TRIAGE_LABELS);
+    }
+    case "items": {
+      const filter = parseFilter(query);
+      return page(await dependencies.data().list(filter), filter);
+    }
+    case "events":
+      return { items: await dependencies.data().searchEvents(parseEventSearch(query)) };
+    case "spam": {
+      const filter = parseSpamFilter(query);
+      return page(await spamStore(dependencies).list(filter), filter);
+    }
+    default:
+      throw notFound();
+  }
+}

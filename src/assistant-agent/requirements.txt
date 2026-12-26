@@ -9,7 +9,6 @@ azure-ai-agentserver-invocations==1.0.0b6
 agent-framework-github-copilot>=2,<3
 mcp<2,>=1.24.0
 aiohttp
-azure-cosmos>=4.9,<5
 azure-identity
 python-dotenv
 # Time zone data, where the system has none.

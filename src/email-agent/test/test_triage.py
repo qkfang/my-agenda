@@ -23,13 +23,16 @@ class Emails:
             email_id: {"id": email_id, "mailbox": {"name": mailbox}, "data": {"subject": email_id}}
             for email_id, mailbox in emails
         }
+        self.searches = []
 
-    async def query_items(self, **_):
-        for item in self.items.values():
-            yield {"id": item["id"], "mailbox": item["mailbox"]["name"]}
+    async def search(self, request):
+        """The Function App's email search."""
+        self.searches.append((request.headers["x-functions-key"], await request.json()))
+        found = [{"id": item["id"], "mailbox": item["mailbox"]["name"]} for item in self.items.values()]
+        return web.json_response({"items": found})
 
-    async def read_item(self, item, partition_key):
-        return self.items[item]
+    async def read(self, request):
+        return web.json_response(self.items[request.match_info["id"]])
 
 
 class Model:
@@ -72,11 +75,19 @@ class TriageTest(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_post("/api/actions", actions)
+        app.router.add_post("/api/data/emails/search", emails.search)
+        app.router.add_get("/api/data/items/email/{id}", emails.read)
         async with TestServer(app) as server:
-            settings = {"FUNCTION_URL": str(server.make_url("/")), "FUNCTION_KEY": "key",
+            settings = {"FUNCTION_URL": str(server.make_url("/")), "FUNCTION_KEY": "key", "DATA_KEY": "read-key",
                         "FOUNDRY_AGENT_SESSION_ID": "vm-1"}
-            with mock.patch.dict(os.environ, settings), mock.patch.object(triage, "container", lambda *_: emails):
+            with mock.patch.dict(os.environ, settings):
                 return await triage.triage(model, model, limit, EmailFilter(unlabelled_only=True)), posted
+
+    async def test_finds_the_emails_through_the_data_api_with_its_own_key(self):
+        emails = Emails(("a", "home"))
+        await self.run_triage(emails, Model())
+
+        self.assertEqual(emails.searches, [("read-key", {"unlabelledOnly": True})])
 
     async def test_labels_each_email_up_to_the_limit(self):
         model = Model(reply='{"label": "clean", "reason": "An advert.\\nFor shoes."}')

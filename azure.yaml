@@ -23,6 +23,18 @@ services:
       keys:
         token: ${COPILOT_GITHUB_TOKEN}
 
+  # Lets the agents read the saved data, so none of them needs access to Cosmos DB. This key can only read.
+  data-service:
+    host: azure.ai.connection
+    uses:
+      - ai-project
+    category: CustomKeys
+    target: ${FUNCTION_URL}
+    authType: CustomKeys
+    credentials:
+      keys:
+        key: ${DATA_KEY}
+
   # Lets the agent label emails through the Function App.
   mail-service:
     host: azure.ai.connection
@@ -67,6 +79,7 @@ services:
       - ai-project
       - github-copilot
       - mail-service
+      - data-service
     kind: hosted
     name: email-agent
     description: Labels the saved emails Action, Info or Clean and answers questions about them.
@@ -85,9 +98,9 @@ services:
       # "$$" stops azd expanding this; Foundry resolves it when the agent starts.
       COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
       GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=gpt-5.6-sol}
-      COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
       FUNCTION_URL: ${FUNCTION_URL}
       FUNCTION_KEY: $${{connections.mail-service.credentials.key}}
+      DATA_KEY: $${{connections.data-service.credentials.key}}
       PYTHONNOUSERSITE: "1"
 
   assistant-agent:
@@ -98,6 +111,7 @@ services:
       - ai-project
       - github-copilot
       - proposal-service
+      - data-service
     kind: hosted
     name: assistant-agent
     description: Chats about the saved emails and events, and proposes calendar events and email drafts.
@@ -116,9 +130,9 @@ services:
       # "$$" stops azd expanding this; Foundry resolves it when the agent starts.
       COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
       GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=gpt-5.6-sol}
-      COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
       FUNCTION_URL: ${FUNCTION_URL}
       PROPOSALS_KEY: $${{connections.proposal-service.credentials.key}}
+      DATA_KEY: $${{connections.data-service.credentials.key}}
       PYTHONNOUSERSITE: "1"
 
   spam-agent:
@@ -129,6 +143,7 @@ services:
       - ai-project
       - github-copilot
       - spam-service
+      - data-service
     kind: hosted
     name: spam-agent
     description: Labels the emails pulled from spam folders Spam or Normal.
@@ -147,9 +162,9 @@ services:
       # "$$" stops azd expanding this; Foundry resolves it when the agent starts.
       COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
       GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=gpt-5.6-sol}
-      COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
       FUNCTION_URL: ${FUNCTION_URL}
       SPAM_KEY: $${{connections.spam-service.credentials.key}}
+      DATA_KEY: $${{connections.data-service.credentials.key}}
       PYTHONNOUSERSITE: "1"
 
 # Stops azd from provisioning infra/main.bicep, which deploy/deploy.ps1 owns.

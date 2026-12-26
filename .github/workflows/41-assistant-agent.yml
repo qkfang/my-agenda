@@ -7,7 +7,6 @@ on:
       - src/assistant-agent/**
       - azure.yaml
       - deploy/publish-agent.ps1
-      - script/register-email-agent.ps1
       - .github/workflows/41-assistant-agent.yml
   workflow_dispatch:
 

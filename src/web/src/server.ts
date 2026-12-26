@@ -2,12 +2,7 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
-import { cosmosStore } from "./store.js";
-import type { Filter, Range, SpamFilter, Store } from "./store.js";
 
-const PAGE_SIZE = 50;
-// The labels that email triage adds.
-const CATEGORIES = ["Action", "Info", "Clean"];
 const FILES: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
@@ -19,6 +14,9 @@ const LOGIN_FILES: typeof FILES = {
   "/": ["login.html", "text/html; charset=utf-8"],
   "/style.css": FILES["/style.css"]!,
 };
+// Read by the Function App's data APIs, which have the same paths under "data/".
+const DATA =
+  /^\/api\/((?:colors|mailboxes|summary|approvals|items|spam)|items\/(?:email|calendar)\/[0-9a-f]{64}|spam\/[0-9a-f]{64})$/;
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
   "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -38,8 +36,11 @@ export interface Options {
   hosted: boolean;
   /** Entra object ID of the only user who may read and change the data. */
   allowedUserId?: string | undefined;
-  /** The Function App, which makes all changes to mailboxes. Without it, the data is read-only. */
-  functionApp?: { url: string; key: string; fetch?: typeof fetch } | undefined;
+  /**
+   * The Function App, which reads the database and makes all changes. With `readOnly`, only its data
+   * APIs are called, as when the key is one that can do no more.
+   */
+  functionApp: { url: string; key: string; readOnly?: boolean; fetch?: typeof fetch };
 }
 
 const MAX_REQUEST = 10_000;
@@ -66,7 +67,7 @@ async function readBody(request: IncomingMessage, max: number): Promise<string |
 }
 
 async function callFunction(
-  functionApp: NonNullable<Options["functionApp"]>, path: string, body?: string,
+  functionApp: Options["functionApp"], path: string, body?: string,
 ): Promise<Response> {
   return (functionApp.fetch ?? fetch)(`${functionApp.url}/api/${path}`, {
     method: body === undefined ? "GET" : "POST",
@@ -78,7 +79,9 @@ async function callFunction(
 }
 
 async function forward(response: ServerResponse, { functionApp }: Options, path: string, body?: string) {
-  if (!functionApp) return json(response, 501, { error: "Changes are not set up for this server." });
+  if (functionApp.readOnly && !path.startsWith("data/")) {
+    return json(response, 501, { error: "Changes are not set up for this server." });
+  }
   const reply = await callFunction(functionApp, path, body);
   const text = await reply.text();
   // A rejected function key is this server's problem, not the signed-in user's.
@@ -87,10 +90,13 @@ async function forward(response: ServerResponse, { functionApp }: Options, path:
 }
 
 /** The email's HTML as its own page, for a frame. An empty page means only the saved text can be shown. */
-async function emailPage(response: ServerResponse, { functionApp }: Options, item: object) {
-  const { mailbox, sourceId } = item as { mailbox?: { name: string }; sourceId?: string };
+async function emailPage(response: ServerResponse, { functionApp }: Options, id: string) {
+  const saved = await callFunction(functionApp, `data/items/email/${id}`);
+  if (saved.status === 404) return json(response, 404, { error: "Not found." });
+  if (!saved.ok) return json(response, 502, { error: "The Function App could not be reached." });
+  const { mailbox, sourceId } = await saved.json() as { mailbox?: { name: string }; sourceId?: string };
   let page = "";
-  if (functionApp && mailbox && sourceId) {
+  if (!functionApp.readOnly && mailbox && sourceId) {
     try {
       const query = new URLSearchParams({ account: mailbox.name, id: sourceId });
       const reply = await callFunction(functionApp, `body?${query}`);
@@ -123,51 +129,7 @@ async function sendFile(response: ServerResponse, [file, type]: [string, string]
   send(response, 200, await readFile(new URL(`../public/${file}`, import.meta.url)), type);
 }
 
-/** The days asked for, which the browser works out in its own time zone. */
-export function parseRange(query: URLSearchParams): Range | undefined {
-  const [from = "", to = "", fromDay = "", toDay = ""] =
-    ["from", "to", "fromDay", "toDay"].map((name) => query.get(name) ?? "");
-  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
-  const day = /^\d{4}-\d\d-\d\d$/;
-  if (!time.test(from) || !time.test(to) || !day.test(fromDay) || !day.test(toDay)) return undefined;
-  return { from, to, fromDay: `${fromDay}T00:00:00Z`, toDay: `${toDay}T00:00:00Z` };
-}
-
-export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
-  const range = parseRange(query);
-  const type = query.get("type");
-  const mailbox = query.get("mailbox");
-  const search = query.get("q")?.trim().slice(0, 100);
-  const upcoming = query.get("upcoming") === "true";
-  const categories = CATEGORIES.filter((name) => query.getAll("category").includes(name));
-  const noDrawer = query.get("noDrawer") === "true";
-  return {
-    ...((type === "email" || type === "calendar") && { type }),
-    ...(mailbox && { mailbox }),
-    ...(search && { search }),
-    ...(categories.length > 0 && { categories }),
-    ...(noDrawer && { noDrawer }),
-    ...(upcoming && { from: `${now.toISOString().slice(0, 19)}Z` }),
-    ...(range && { range }),
-    // The calendar always reads forward in time, so the furthest events come last.
-    order: type === "calendar" || query.get("order") === "oldest" ? "oldest" : "newest",
-    offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
-    limit: PAGE_SIZE,
-  };
-}
-
-export function parseSpamFilter(query: URLSearchParams): SpamFilter {
-  const mailbox = query.get("mailbox");
-  const label = query.get("label");
-  return {
-    ...(mailbox && { mailbox }),
-    ...((label === "Spam" || label === "Normal" || label === "none") && { label }),
-    offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
-    limit: PAGE_SIZE,
-  };
-}
-
-async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
+async function handle(request: IncomingMessage, response: ServerResponse, options: Options) {
   const url = new URL(request.url ?? "/", "http://localhost");
   // App Service lets visitors who are not signed in through, without this header.
   if (options.hosted && !request.headers["x-ms-client-principal-id"]) {
@@ -210,47 +172,18 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     const task = url.searchParams.get("task") === "spam" ? "?task=spam" : "";
     return forward(response, options, `triage/${id}${task}`);
   }
-  const spam = /^\/api\/spam(?:\/([0-9a-f]{64}))?$/.exec(url.pathname);
-  if (spam) {
-    if (!store.spam) return json(response, 501, { error: "Spam is not set up. Run deploy.ps1." });
-    if (spam[1]) {
-      const record = await store.spam.get(spam[1]);
-      return record ? json(response, 200, record) : json(response, 404, { error: "Not found." });
-    }
-    const filter = parseSpamFilter(url.searchParams);
-    const items = await store.spam.list(filter);
-    return json(response, 200, { items, next: items.length === filter.limit ? filter.offset + filter.limit : null });
-  }
-
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
   if (file) return sendFile(response, file);
-  if (url.pathname === "/api/colors") {
-    const colors = await store.colors();
-    // The Function App saves the default colors the first time, as this server can only read.
-    return colors ? json(response, 200, colors) : forward(response, options, "colors");
-  }
-  if (url.pathname === "/api/mailboxes") return json(response, 200, await store.mailboxes());
-  if (url.pathname === "/api/summary") {
-    const range = parseRange(url.searchParams);
-    if (!range) return json(response, 400, { error: "Choose a date range." });
-    return json(response, 200, await store.summary(range, CATEGORIES));
-  }
-  if (url.pathname === "/api/approvals") return json(response, 200, await store.approvals());
-  if (url.pathname === "/api/items") {
-    const filter = parseFilter(url.searchParams);
-    const items = await store.list(filter);
-    return json(response, 200, { items, next: items.length === filter.limit ? filter.offset + filter.limit : null });
-  }
-  const match = /^\/api\/items\/(email|calendar)\/([0-9a-f]{64})(\/html)?$/.exec(url.pathname);
-  const [, type, id, html] = match ?? [];
-  const item = !(html && type !== "email") && id && await store.get(id, type!);
-  if (item) return html ? emailPage(response, options, item) : json(response, 200, item);
+  const data = DATA.exec(url.pathname);
+  if (data) return forward(response, options, `data/${data[1]}${url.search}`);
+  const [, emailId] = /^\/api\/items\/email\/([0-9a-f]{64})\/html$/.exec(url.pathname) ?? [];
+  if (emailId) return emailPage(response, options, emailId);
   return json(response, 404, { error: "Not found." });
 }
 
-export function createWebServer(store: Store, options: Options): Server {
+export function createWebServer(options: Options): Server {
   return createServer((request, response) => {
-    handle(request, response, store, options).catch((error: unknown) => {
+    handle(request, response, options).catch((error: unknown) => {
       // Errors can quote mailbox content, so only their type is logged.
       console.error("Request failed:", error instanceof Error ? error.name : "Unknown");
       json(response, 500, { error: "The data could not be read." });
@@ -259,18 +192,12 @@ export function createWebServer(store: Store, options: Options): Server {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER } = process.env;
-  const { COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER, COSMOS_CONFIG_CONTAINER } = process.env;
   const { ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
-  const { FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
-  if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER || !COSMOS_ACTIONS_CONTAINER) {
-    throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER and COSMOS_ACTIONS_CONTAINER.");
-  }
+  const { FUNCTION_URL: url, FUNCTION_KEY: key, FUNCTION_READ_ONLY } = process.env;
+  if (!url || !key) throw new Error("Set FUNCTION_URL and FUNCTION_KEY.");
   const hosted = Boolean(WEBSITE_SITE_NAME);
-  const store = cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER,
-    COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER, COSMOS_CONFIG_CONTAINER);
-  const server = createWebServer(store,
-    { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: url && key ? { url, key } : undefined });
+  const server = createWebServer(
+    { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: { url, key, readOnly: FUNCTION_READ_ONLY === "true" } });
   server.listen(Number(PORT ?? 8080), hosted ? "0.0.0.0" : "127.0.0.1", () => {
     console.log(`Listening on port ${PORT ?? 8080}.`);
   });

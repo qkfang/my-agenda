@@ -1,4 +1,4 @@
-"""The agent's structured input, and the Cosmos DB search conditions it stands for.
+"""The agent's structured input, and the email search it stands for.
 
 The structure is described in spec/agent-input.schema.json.
 """
@@ -9,7 +9,6 @@ from dataclasses import dataclass
 
 LABELS = ("Action", "Info", "Clean")
 
-_SEARCH_FIELDS = ("c.data.subject", "c.data.preview", "c.data.body", 'c.data["from"].name', 'c.data["from"].address')
 _TEXT = {"mailbox": "mailbox", "search": "search", "since": "since", "before": "before", "category": "category"}
 _FLAGS = {"unreadOnly": "unread_only", "flaggedOnly": "flagged_only", "unlabelledOnly": "unlabelled_only"}
 _TIME = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?")
@@ -36,36 +35,11 @@ class TriageRequest:
     limit: int | None  # None reviews every matching email.
 
 
-def conditions(filter: EmailFilter) -> tuple[list[str], list[dict]]:
-    """The WHERE clauses for emails in the events container, and their query parameters."""
-    where, parameters = ["c.type = 'email'"], []
-
-    def add(clause: str, name: str, value) -> None:
-        where.append(clause)
-        parameters.append({"name": name, "value": value})
-
-    if filter.ids:
-        add("ARRAY_CONTAINS(@ids, c.id)", "@ids", list(filter.ids))
-    if filter.mailbox:
-        add("c.mailbox.name = @mailbox", "@mailbox", filter.mailbox)
-    if filter.search:
-        add(f"({' OR '.join(f'CONTAINS({field}, @search, true)' for field in _SEARCH_FIELDS)})",
-            "@search", filter.search)
-    if filter.since:
-        add("c.dateTime >= @since", "@since", filter.since)
-    if filter.before:
-        add("c.dateTime < @before", "@before", filter.before)
-    if filter.category:
-        add("EXISTS(SELECT VALUE name FROM name IN c.data.categories WHERE StringEquals(name, @category, true))",
-            "@category", filter.category)
-    if filter.unread_only:
-        where.append("c.data.isRead = false")
-    if filter.flagged_only:
-        where.append("c.data.isFlagged = true")
-    if filter.unlabelled_only:
-        labelled = " OR ".join(f"StringEquals(label, '{label}', true)" for label in LABELS)
-        where.append(f"NOT EXISTS(SELECT VALUE label FROM label IN c.data.categories WHERE {labelled})")
-    return where, parameters
+def to_search(filter: EmailFilter) -> dict:
+    """The conditions as the Function App's email search takes them."""
+    fields = {key: getattr(filter, name) for key, name in (_TEXT | _FLAGS).items()}
+    fields["ids"] = list(filter.ids)
+    return {key: value for key, value in fields.items() if value}
 
 
 def parse_filter(value: object) -> EmailFilter:

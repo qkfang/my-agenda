@@ -9,22 +9,26 @@ import type { AgentService } from "./agent.js";
 import { openChat, parseChat, sendChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { configuredColors, parseColors } from "./colors.js";
+import { readData } from "./data.js";
+import type { DataDependencies } from "./data.js";
 import { IntegrationError } from "./errors.js";
 import { finishGoogleSignIn, parseWebClient, startGoogleSignIn } from "./google.js";
 import { parseMailRange, parseSpam } from "./graph.js";
 import type { MailRange } from "./graph.js";
 import { listMailboxes, recordPull, recordSpamPull } from "./mailboxes.js";
 import type { StatusStore } from "./mailboxes.js";
+import { registerTool } from "./mcp.js";
 import { openMailbox, pullAccount, pullSpamAccount } from "./pull.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
 import {
-  accountStore, actionStore, chatStore, colorStore, googleClientFile, itemStore, snapshotFile, spamStore, statusStore,
-  tokenFile,
+  accountStore, actionStore, chatStore, colorStore, dataStore, googleClientFile, itemStore, snapshotFile, spamStore,
+  statusStore, tokenFile,
 } from "./storage.js";
 import type { TextFile } from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
+import { APIS } from "./tools.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -122,48 +126,67 @@ async function outcome(id: string): Promise<HttpResponseInit> {
 
 const requestBody = (request: HttpRequest) => request.json().catch(() => undefined);
 
-app.http("mailPull", {
-  route: "pull",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request, context) => {
-    // The body can say which emails to read; the hourly pull and an empty request read the latest.
-    const body = await requestBody(request);
-    const range = parseMailRange(body);
-    const spam = parseSpam(body);
-    const accounts = await allAccounts();
-    const name = request.query.get("account");
-    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, spam);
-    const status = failures.length && failures.length === results.length ? failures[0]!.status : 200;
-    return { status, jsonBody: { accounts: results } };
-  }),
+/** Registers an HTTP API, which needs a function key, and its MCP tools (see tools.ts). */
+function api(name: string, handler: Parameters<typeof http>[0]) {
+  const { route, tools } = APIS[name]!;
+  const run = http(handler);
+  const methods = [...new Set(tools.map((tool) => tool.method))];
+  app.http(name, { route, methods, authLevel: "function", handler: run });
+  for (const tool of tools) registerTool(route, tool, run);
+}
+
+api("mailPull", async (request, context) => {
+  // The body can say which emails to read; the hourly pull and an empty request read the latest.
+  const body = await requestBody(request);
+  const range = parseMailRange(body);
+  const spam = parseSpam(body);
+  const accounts = await allAccounts();
+  const name = request.query.get("account");
+  const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, spam);
+  const status = failures.length && failures.length === results.length ? failures[0]!.status : 200;
+  return { status, jsonBody: { accounts: results } };
 });
 
-app.http("mailMailboxes", {
-  route: "mailboxes",
-  methods: ["GET"],
-  authLevel: "function",
-  handler: http(async () => {
-    const statuses = await statusStore()?.list() ?? [];
-    return { jsonBody: listMailboxes(await allAccounts(), statuses) };
-  }),
+async function mailboxStatuses() {
+  return listMailboxes(await allAccounts(), await statusStore()?.list() ?? []);
+}
+
+api("mailMailboxes", async () => ({ jsonBody: await mailboxStatuses() }));
+
+function colorSettings() {
+  const store = colorStore();
+  if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
+  return store;
+}
+
+// POST saves the Control plane's changes.
+api("mailColors", async (request) => {
+  const store = colorSettings();
+  if (request.method === "GET") return { jsonBody: await configuredColors(store) };
+  const colors = parseColors(await requestBody(request));
+  await store.save(colors);
+  return { jsonBody: colors };
 });
 
-// POST saves the Control plane's changes. The web app reads the config container itself, and uses GET
-// only until the colors are first saved.
-app.http("mailColors", {
-  route: "colors",
-  methods: ["GET", "POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const store = colorStore();
+const dataDependencies: DataDependencies = {
+  data() {
+    const store = dataStore();
     if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
-    if (request.method === "GET") return { jsonBody: await configuredColors(store) };
-    const colors = parseColors(await requestBody(request));
-    await store.save(colors);
-    return { jsonBody: colors };
-  }),
-});
+    return store;
+  },
+  colors: async () => configuredColors(colorSettings()),
+  status: mailboxStatuses,
+};
+
+// Every query of the saved data. Its own key can only read, so the agents are given that one.
+api("mailData", async (request) => ({
+  jsonBody: await readData({
+    method: request.method,
+    path: request.params.path ?? "",
+    query: request.query,
+    body: request.method === "POST" ? await requestBody(request) : undefined,
+  }, dataDependencies),
+}));
 
 async function googleClient() {
   const json = await googleClientFile().read();
@@ -192,123 +215,83 @@ async function signInRequest(request: HttpRequest) {
   return { body, redirectUri, accounts, google, account, address };
 }
 
-app.http("mailConnect", {
-  route: "connect",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const { added, account, google, redirectUri, address } = await signInRequest(request);
-    const mailbox = added ?? account;
-    return {
-      jsonBody: mailbox.provider === "gmail"
-        ? startGoogleSignIn(mailbox.clientId, redirectUri, address)
-        : await startSignIn(createClient(mailbox), redirectUri, address),
-    };
-  }),
+api("mailConnect", async (request) => {
+  const { added, account, google, redirectUri, address } = await signInRequest(request);
+  const mailbox = added ?? account;
+  return {
+    jsonBody: mailbox.provider === "gmail"
+      ? startGoogleSignIn(mailbox.clientId, redirectUri, address)
+      : await startSignIn(createClient(mailbox), redirectUri, address),
+  };
 });
 
-app.http("mailConnectFinish", {
-  route: "connect/finish",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const { body, added, account, accounts, google, redirectUri, address } = await signInRequest(request);
-    const reply = { code: text(body.code, "code", 8000), verifier: text(body.verifier, "verifier", 128, 43), redirectUri };
-    const finish = (mailbox: Pick<Account, "clientId" | "provider">, file: TextFile, expected?: string) =>
-      mailbox.provider === "gmail"
-        ? finishGoogleSignIn(mailbox.clientId, google!.clientSecret, file, reply, expected)
-        : finishSignIn(createClient(mailbox), file, reply, expected);
-    if (!added) return { jsonBody: { address: await finish(account, tokenFile(account.name), address) } };
-    const store = accountStore();
-    const statuses = statusStore();
-    if (!store || !statuses) throw new IntegrationError("Cosmos DB is not configured.", 500);
-    // Held until the address shows what the mailbox is called.
-    let signIn = "";
-    const held = { read: async () => undefined, write: async (value: string) => { signIn = value; } };
-    const signedIn = await finish(added, held);
-    const name = await addMailbox(added, { address: signedIn, signIn },
-      { accounts, statuses: await statuses.list(), store, tokenFile });
-    return { jsonBody: { account: name, address: signedIn } };
-  }),
+api("mailConnectFinish", async (request) => {
+  const { body, added, account, accounts, google, redirectUri, address } = await signInRequest(request);
+  const reply = { code: text(body.code, "code", 8000), verifier: text(body.verifier, "verifier", 128, 43), redirectUri };
+  const finish = (mailbox: Pick<Account, "clientId" | "provider">, file: TextFile, expected?: string) =>
+    mailbox.provider === "gmail"
+      ? finishGoogleSignIn(mailbox.clientId, google!.clientSecret, file, reply, expected)
+      : finishSignIn(createClient(mailbox), file, reply, expected);
+  if (!added) return { jsonBody: { address: await finish(account, tokenFile(account.name), address) } };
+  const store = accountStore();
+  const statuses = statusStore();
+  if (!store || !statuses) throw new IntegrationError("Cosmos DB is not configured.", 500);
+  // Held until the address shows what the mailbox is called.
+  let signIn = "";
+  const held = { read: async () => undefined, write: async (value: string) => { signIn = value; } };
+  const signedIn = await finish(added, held);
+  const name = await addMailbox(added, { address: signedIn, signIn },
+    { accounts, statuses: await statuses.list(), store, tokenFile });
+  return { jsonBody: { account: name, address: signedIn } };
 });
 
-app.http("mailSnapshot", {
-  route: "snapshot",
-  methods: ["GET"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
-    const body = await snapshotFile(account.name).read();
-    if (body === undefined) throw new IntegrationError("No snapshot yet; run a pull first.", 404);
-    return { body, headers: { "Content-Type": "application/json" } };
-  }),
+api("mailSnapshot", async (request) => {
+  const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
+  const body = await snapshotFile(account.name).read();
+  if (body === undefined) throw new IntegrationError("No snapshot yet; run a pull first.", 404);
+  return { body, headers: { "Content-Type": "application/json" } };
 });
 
-app.http("mailOptions", {
-  route: "options",
-  methods: ["GET"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
-    const { writer } = await openMailbox(account, false);
-    const [folders, calendars] = await Promise.all([writer.folders(), writer.calendars()]);
-    return { jsonBody: { folders, calendars } };
-  }),
+api("mailOptions", async (request) => {
+  const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
+  const { writer } = await openMailbox(account, false);
+  const [folders, calendars] = await Promise.all([writer.folders(), writer.calendars()]);
+  return { jsonBody: { folders, calendars } };
 });
 
 // Read when an email is opened; only the plain text is saved.
-app.http("mailBody", {
-  route: "body",
-  methods: ["GET"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
-    const id = text(request.query.get("id"), "id", 1024);
-    const { writer } = await openMailbox(account, false);
-    return { jsonBody: { html: await writer.html(id) } };
-  }),
+api("mailBody", async (request) => {
+  const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
+  const id = text(request.query.get("id"), "id", 1024);
+  const { writer } = await openMailbox(account, false);
+  return { jsonBody: { html: await writer.html(id) } };
 });
 
 // Changes from the web app, which has already signed the user in.
-app.http("mailActions", {
-  route: "actions",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request, context) => {
-    const action = parseAction(await requestBody(request));
-    const { id } = await enqueue(action, { source: "web" }, stores());
-    // Immediate: run now, not when the change feed reports it.
-    await runAction(id, worker(context));
-    return outcome(id);
-  }),
+api("mailActions", async (request, context) => {
+  const action = parseAction(await requestBody(request));
+  const { id } = await enqueue(action, { source: "web" }, stores());
+  // Immediate: run now, not when the change feed reports it.
+  await runAction(id, worker(context));
+  return outcome(id);
 });
 
 // Changes suggested by agents. Give an agent this function's own key, so it cannot approve them.
-app.http("mailProposals", {
-  route: "proposals",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const body = await requestBody(request);
-    const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), false);
-    const action = parseAction(await withCalendar(body, open));
-    const requester = parseRequester(body);
-    if (action.action === "create" || action.action === "draft") findAccount(await allAccounts(), action.mailbox);
-    return { status: 202, jsonBody: { action: await enqueue(action, requester, stores()) } };
-  }),
+api("mailProposals", async (request) => {
+  const body = await requestBody(request);
+  const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), false);
+  const action = parseAction(await withCalendar(body, open));
+  const requester = parseRequester(body);
+  if (action.action === "create" || action.action === "draft") findAccount(await allAccounts(), action.mailbox);
+  return { status: 202, jsonBody: { action: await enqueue(action, requester, stores()) } };
 });
 
-app.http("mailDecisions", {
-  route: "decisions",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request, context) => {
-    const { id, decision } = parseDecision(await requestBody(request));
-    const action = await decide(id, decision, stores().queue);
-    if (decision === "reject") return { jsonBody: { action } };
-    if (decision === "retry") await runAction(id, worker(context));
-    return outcome(id);
-  }),
+api("mailDecisions", async (request, context) => {
+  const { id, decision } = parseDecision(await requestBody(request));
+  const action = await decide(id, decision, stores().queue);
+  if (decision === "reject") return { jsonBody: { action } };
+  if (decision === "retry") await runAction(id, worker(context));
+  return outcome(id);
 });
 
 let credential: DefaultAzureCredential | undefined;
@@ -323,39 +306,24 @@ function agentService(setting = "AGENT_ENDPOINT"): AgentService {
 
 const agentSetting = (task: string | null) => task === "spam" ? "SPAM_AGENT_ENDPOINT" : "AGENT_ENDPOINT";
 
-app.http("mailTriage", {
-  route: "triage",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const triage = parseTriage(await requestBody(request));
-    if (triage.filter.mailbox) findAccount(await allAccounts(), triage.filter.mailbox);
-    return { status: 202, jsonBody: await startTriage(triage, agentService(agentSetting(triage.task))) };
-  }),
+api("mailTriage", async (request) => {
+  const triage = parseTriage(await requestBody(request));
+  if (triage.filter.mailbox) findAccount(await allAccounts(), triage.filter.mailbox);
+  return { status: 202, jsonBody: await startTriage(triage, agentService(agentSetting(triage.task))) };
 });
 
-app.http("mailTriageStatus", {
-  route: "triage/{id}",
-  methods: ["GET"],
-  authLevel: "function",
-  // A run is only known to the agent that was asked for it.
-  handler: http(async (request) => ({
-    jsonBody: await readTriage(request.params.id ?? "", agentService(agentSetting(request.query.get("task")))),
-  })),
-});
+// A run is only known to the agent that was asked for it.
+api("mailTriageStatus", async (request) => ({
+  jsonBody: await readTriage(request.params.id ?? "", agentService(agentSetting(request.query.get("task")))),
+}));
 
-// Labels from the spam agent. It is given this function's own key, which can do nothing else.
-app.http("mailSpamLabels", {
-  route: "spam-labels",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const label = parseSpamLabel(await requestBody(request));
-    const store = spamStore();
-    if (!store) throw new IntegrationError("The spam container is not set up. Run deploy.ps1.", 500);
-    await labelSpam(label, store);
-    return { jsonBody: { id: label.id, label: label.label } };
-  }),
+// Labels from the spam agent. This function's own key can do nothing else.
+api("mailSpamLabels", async (request) => {
+  const label = parseSpamLabel(await requestBody(request));
+  const store = spamStore();
+  if (!store) throw new IntegrationError("The spam container is not set up. Run deploy.ps1.", 500);
+  await labelSpam(label, store);
+  return { jsonBody: { id: label.id, label: label.label } };
 });
 
 function chatDependencies() {
@@ -365,29 +333,16 @@ function chatDependencies() {
   return { chats, queue, agent: () => agentService("ASSISTANT_AGENT_ENDPOINT") };
 }
 
-app.http("mailChats", {
-  route: "chat",
-  methods: ["GET"],
-  authLevel: "function",
-  handler: http(async () => ({ jsonBody: await chatDependencies().chats.list() })),
+api("mailChats", async () => ({ jsonBody: await chatDependencies().chats.list() }));
+
+api("mailChat", async (request) => {
+  const chat = parseChat(await requestBody(request));
+  return { status: 202, jsonBody: await sendChat(chat, chatDependencies()) };
 });
 
-app.http("mailChat", {
-  route: "chat",
-  methods: ["POST"],
-  authLevel: "function",
-  handler: http(async (request) => {
-    const chat = parseChat(await requestBody(request));
-    return { status: 202, jsonBody: await sendChat(chat, chatDependencies()) };
-  }),
-});
-
-app.http("mailChatStatus", {
-  route: "chat/{id}",
-  methods: ["GET"],
-  authLevel: "function",
-  handler: http(async (request) => ({ jsonBody: await openChat(request.params.id ?? "", chatDependencies()) })),
-});
+api("mailChatStatus", async (request) => ({
+  jsonBody: await openChat(request.params.id ?? "", chatDependencies()),
+}));
 
 // The worker: Cosmos DB's change feed calls it when queued actions are added or changed.
 app.cosmosDB("mailActionFeed", {

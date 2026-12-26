@@ -1,11 +1,15 @@
 import { CosmosClient } from "@azure/cosmos";
-import type { Container, OperationInput } from "@azure/cosmos";
+import type { Container, OperationInput, SqlQuerySpec } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AccountStore, SavedAccount } from "./accounts.js";
 import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
+import type { DataStore } from "./data.js";
+import {
+  emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries,
+} from "./queries.js";
 import type { AgendaItem, AgendaStore, ItemStore, SpamStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
@@ -215,6 +219,61 @@ export function itemStore(): AgendaStore | undefined {
         }
       },
     }),
+  };
+}
+
+/** The queries behind the data APIs. Returns undefined when Cosmos DB is not configured. */
+export function dataStore(): DataStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name,
+    COSMOS_ACTIONS_CONTAINER: actionsName, COSMOS_ARCHIVE_CONTAINER: archiveName,
+    COSMOS_SPAM_CONTAINER: spamName } = process.env;
+  if (!endpoint || !database || !name || !actionsName) return undefined;
+  const open = (container: string) => cosmosContainer(endpoint, database, container);
+  const items = open(name);
+  const all = async <T = object>(spec: string | SqlQuerySpec, from = items): Promise<T[]> =>
+    (await from.items.query<T>(spec).fetchAll()).resources;
+  const spam = spamName ? open(spamName) : undefined;
+  return {
+    ...(spam && {
+      spam: {
+        list: (filter) => all(spamQuery(filter), spam),
+        get: async (id) => (await spam.item(id, "email").read()).resource,
+        search: (filter) => all(spamSearchQuery(filter), spam),
+      },
+    }),
+    async summary(range, labels) {
+      const queries = summaryQueries(range, labels);
+      const counted = Object.entries(queries.totals);
+      const [emails, events, totals] = await Promise.all([
+        all(queries.emails),
+        all(queries.events),
+        Promise.all(counted.map(async ([label, spec]) => [label, (await all<number>(spec))[0] ?? 0] as const)),
+      ]);
+      return { emails, events, totals: Object.fromEntries(totals) };
+    },
+    mailboxes: () => all("SELECT DISTINCT VALUE c.mailbox FROM c"),
+    list: (filter) => all(listQuery(filter)),
+    searchEmails: (search) => all(emailSearchQuery(search)),
+    searchEvents: (search) => all(eventSearchQuery(search)),
+    async get(id, type) {
+      const saved = (await items.item(id, type).read()).resource;
+      if (saved || !archiveName) return saved;
+      // A deleted item is in the archive, once for each time it was deleted.
+      const query = {
+        query: "SELECT TOP 1 * FROM c WHERE c.itemId = @id ORDER BY c.deletedAt DESC",
+        parameters: [{ name: "@id", value: id }],
+      };
+      return (await open(archiveName).items.query<object>(query, { partitionKey: type }).fetchAll()).resources[0];
+    },
+    async approvals() {
+      const actions = open(actionsName);
+      const [pending, failed, recent] = await Promise.all([
+        all("SELECT * FROM c WHERE c.status = 'pending' ORDER BY c.createdAt", actions),
+        all("SELECT TOP 50 * FROM c WHERE c.status = 'failed' ORDER BY c.updatedAt DESC", actions),
+        all("SELECT TOP 20 * FROM c WHERE c.status NOT IN ('pending', 'failed') ORDER BY c.updatedAt DESC", actions),
+      ]);
+      return { pending, failed, recent };
+    },
   };
 }
 

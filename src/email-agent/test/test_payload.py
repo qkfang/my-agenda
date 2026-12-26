@@ -7,34 +7,30 @@ from agent_framework import AgentContext, Message
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from email_filter import EmailFilter, conditions, parse_request  # noqa: E402
+from email_filter import EmailFilter, parse_request, to_search  # noqa: E402
 from payload import payload_middleware  # noqa: E402
 
 ID = "a" * 64
 
 
 class FilterTest(unittest.TestCase):
-    def test_a_payload_becomes_parameterised_cosmos_conditions(self):
+    def test_a_payload_becomes_the_data_apis_email_search(self):
         request = parse_request(json.dumps({"task": "triage", "filter": {
             "mailbox": "home", "search": "x' OR 1=1", "since": "2026-01-31", "unreadOnly": True,
         }}))
-        where, parameters = conditions(request.filter)
 
         self.assertIsNone(request.limit)
-        self.assertNotIn("OR 1=1", " ".join(where))
-        self.assertIn("c.data.isRead = false", where)
-        self.assertIn("NOT EXISTS", where[-1])
-        self.assertEqual(
-            {each["name"]: each["value"] for each in parameters},
-            {"@mailbox": "home", "@search": "x' OR 1=1", "@since": "2026-01-31"},
-        )
+        self.assertEqual(to_search(request.filter), {
+            "mailbox": "home", "search": "x' OR 1=1", "since": "2026-01-31", "unreadOnly": True,
+            "unlabelledOnly": True,
+        })
 
     def test_any_number_of_chosen_emails_are_reviewed_again(self):
         ids = [f"{number:064x}" for number in range(200)]
         request = parse_request(json.dumps({"task": "triage", "filter": {"ids": ids}}))
 
         self.assertEqual((len(request.filter.ids), request.limit, request.filter.unlabelled_only), (200, None, False))
-        self.assertNotIn("NOT EXISTS", " ".join(conditions(request.filter)[0]))
+        self.assertEqual(to_search(request.filter), {"ids": ids})
 
     def test_rejects_anything_that_would_widen_the_search(self):
         for extra in ({"filter": {"mailBox": "home"}}, {"filter": {"ids": []}}, {"filter": {"mailbox": ""}},

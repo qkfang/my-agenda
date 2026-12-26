@@ -73,10 +73,6 @@ module web 'modules/web.bicep' = {
     location: location
     webClientId: webClientId
     connectUserObjectId: connectUserObjectId
-    cosmosAccountName: data.outputs.cosmosAccountName
-    cosmosEndpoint: data.outputs.cosmosEndpoint
-    cosmosDatabaseName: data.outputs.cosmosDatabaseName
-    cosmosContainers: data.outputs.cosmosContainers
     functionAppName: functions.outputs.functionAppName
     functionAppHostName: functions.outputs.functionAppHostName
   }

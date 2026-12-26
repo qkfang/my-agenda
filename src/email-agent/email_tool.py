@@ -1,39 +1,28 @@
-"""Tools that read the emails saved in Cosmos DB (see spec/agenda-item.schema.json)."""
+"""Tools that read the saved emails (see spec/agenda-item.schema.json)."""
 
-import os
-from functools import cache
+import re
 from typing import Annotated
 
 from agent_framework import tool
-from azure.cosmos.aio import CosmosClient
-from azure.cosmos.exceptions import CosmosResourceNotFoundError
-from azure.identity.aio import DefaultAzureCredential
 
-from email_filter import EmailFilter, conditions
+from data_api import DataError, fetch
+from email_filter import EmailFilter, to_search
 
 _MAX_RESULTS = 50
 _MAX_BODY_CHARS = 20_000
+_NOT_FOUND = {"error": "No email has this id."}
 
 
-@cache
-def _client() -> CosmosClient:
-    return CosmosClient(os.environ["COSMOS_ENDPOINT"], credential=DefaultAzureCredential())
-
-
-def container(variable: str, default: str):
-    database = _client().get_database_client(os.environ.get("COSMOS_DATABASE") or "myag")
-    return database.get_container_client(os.environ.get(variable) or default)
+async def saved_email(email_id: str) -> dict:
+    """The whole saved item of an email."""
+    return await fetch(f"items/email/{email_id}")
 
 
 @tool
 async def list_mailboxes() -> list[dict]:
     """List the mailboxes with their address, last successful fetch, last error and email count."""
-    items = container("COSMOS_CONFIG_CONTAINER", "config").query_items(
-        query="SELECT c.id AS name, c.provider, c.address, c.lastFetchedAt, c.lastError, c.emails "
-        "FROM c WHERE c.type = 'mailbox'",
-        partition_key="mailbox",
-    )
-    return [item async for item in items]
+    fields = ("name", "provider", "address", "lastFetchedAt", "lastError", "emails")
+    return [{field: box[field] for field in fields if field in box} for box in await fetch("status")]
 
 
 @tool
@@ -49,23 +38,15 @@ async def search_emails(
     limit: Annotated[int, f"Maximum results, up to {_MAX_RESULTS}"] = 20,
 ) -> list[dict]:
     """Search the saved emails, newest first. Returns summaries without bodies."""
-    where, parameters = conditions(EmailFilter(
+    query = to_search(EmailFilter(
         mailbox=mailbox, search=search, since=since, before=before, category=category,
         unread_only=unread_only, flagged_only=flagged_only,
     ))
-    parameters += [
-        {"name": "@offset", "value": max(offset, 0)},
-        {"name": "@limit", "value": min(max(limit, 1), _MAX_RESULTS)},
-    ]
-    items = container("COSMOS_CONTAINER", "events").query_items(
-        query='SELECT c.id, c.mailbox.name AS mailbox, c.dateTime, c.data.subject, c.data["from"] AS sender, '
-        "c.data.preview, c.data.isRead, c.data.isFlagged, c.data.hasAttachments, c.data.categories, "
-        f"c.data.folder.name AS folder FROM c WHERE {' AND '.join(where)} "
-        "ORDER BY c.dateTime DESC OFFSET @offset LIMIT @limit",
-        parameters=parameters,
-        partition_key="email",
-    )
-    return [item async for item in items]
+    query |= {"offset": max(offset, 0), "limit": min(max(limit, 1), _MAX_RESULTS)}
+    try:
+        return (await fetch("emails/search", body=query))["items"]
+    except DataError as error:
+        return [{"error": str(error)}]
 
 
 @tool
@@ -73,10 +54,16 @@ async def read_email(
     email_id: Annotated[str, "id returned by search_emails"],
 ) -> dict:
     """Read one saved email, including its recipients, plain text body and any triage decision."""
+    # The ID becomes part of the URL.
+    if not re.fullmatch(r"[0-9a-f]{64}", email_id):
+        return _NOT_FOUND
     try:
-        item = await container("COSMOS_CONTAINER", "events").read_item(item=email_id, partition_key="email")
-    except CosmosResourceNotFoundError:
-        return {"error": "No email has this id."}
+        item = await saved_email(email_id)
+    except DataError as error:
+        return _NOT_FOUND if error.status == 404 else {"error": str(error)}
+    # The API also finds deleted emails, in the archive.
+    if "deletedAt" in item:
+        return _NOT_FOUND
     data = item["data"]
     body = data.get("body") or ""
     return {

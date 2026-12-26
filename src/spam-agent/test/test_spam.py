@@ -24,9 +24,13 @@ class Spam:
     def __init__(self, *ids):
         self.items = [{"id": id, "mailbox": {"name": "home"}, "data": {"subject": id}} for id in ids]
 
-    async def query_items(self, **_):
-        for item in self.items:
-            yield item
+    async def search(self, request):
+        """The Function App's spam search."""
+        found = [{"id": item["id"], "mailbox": "home", "subject": item["data"]["subject"]} for item in self.items]
+        return web.json_response({"items": found})
+
+    async def read(self, request):
+        return web.json_response(next(item for item in self.items if item["id"] == request.match_info["id"]))
 
 
 class Model:
@@ -55,9 +59,11 @@ class CheckTest(unittest.IsolatedAsyncioTestCase):
 
         app = web.Application()
         app.router.add_post("/api/spam-labels", labels)
+        app.router.add_post("/api/data/spam/search", emails.search)
+        app.router.add_get("/api/data/spam/{id}", emails.read)
         async with TestServer(app) as server:
-            settings = {"FUNCTION_URL": str(server.make_url("/")), "SPAM_KEY": "key"}
-            with mock.patch.dict(os.environ, settings), mock.patch.object(spam, "container", lambda: emails):
+            settings = {"FUNCTION_URL": str(server.make_url("/")), "SPAM_KEY": "key", "DATA_KEY": "read-key"}
+            with mock.patch.dict(os.environ, settings):
                 return await spam.check_spam(model, model, limit, spam.SpamFilter()), posted
 
     async def test_labels_each_email_up_to_the_limit(self):
@@ -84,7 +90,7 @@ class RequestTest(unittest.IsolatedAsyncioTestCase):
     def test_a_request_becomes_a_filter(self):
         filter, limit = spam.parse_request(json.dumps({"task": "spam", "filter": {"mailbox": "home"}}))
         self.assertEqual((filter, limit), (spam.SpamFilter(mailbox="home", unlabelled_only=True), None))
-        self.assertIn("NOT IS_DEFINED(c.agent.label)", spam.query(filter)[0])
+        self.assertEqual(spam.to_search(filter), {"mailbox": "home", "unlabelledOnly": True})
 
         filter, limit = spam.parse_request(json.dumps({"task": "spam", "filter": {"ids": [ID]}}))
         self.assertEqual((filter.unlabelled_only, limit), (False, None))
