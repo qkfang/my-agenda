@@ -10,6 +10,7 @@ export type Action =
   | { type: "email"; action: "read" | "flag"; id: string; value: boolean }
   | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string; agent?: AgentNote }
   | { type: "email"; action: "move"; id: string; folderId: string }
+  | { type: "email"; action: "delete"; id: string }
   | { type: "calendar"; action: "create"; mailbox: string; calendarId: string; event: EventInput }
   | { type: "calendar"; action: "update"; id: string; event: EventInput }
   | { type: "calendar"; action: "delete"; id: string };
@@ -84,6 +85,7 @@ export function parseAction(value: unknown): Action {
       };
     }
     if (action === "move") return { type, action, id: id(), folderId: text(body.folderId, "folderId", 1024) };
+    if (action === "delete") return { type, action, id: id() };
   }
   if (type === "calendar") {
     if (action === "create") {
@@ -160,7 +162,8 @@ export async function applyAction(action: Action, { store, open, now = new Date(
       return save({ ...updated, id: item.id, sourceId: item.sourceId, fetchedAt: item.fetchedAt });
     }
     case "delete":
-      await writer.deleteEvent(item.sourceId);
+      if (action.type === "email") await writer.deleteMessage(item.sourceId);
+      else await writer.deleteEvent(item.sourceId);
       await store.remove(item.id, type);
       return { deleted: true };
   }

@@ -79,6 +79,10 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     async move(id, folder) {
       await send("POST", `${message(id)}/move`, { destinationId: folder.id });
     },
+    async deleteMessage(id) {
+      // Graph's DELETE erases a message that is already in Deleted Items; a move never does.
+      await send("POST", `${message(id)}/move`, { destinationId: "deleteditems" });
+    },
     async createEvent(calendarId, input) {
       return toEvent(await send("POST", `me/calendars/${encodeURIComponent(calendarId)}/events`,
         body(input)) as CalendarEvent);

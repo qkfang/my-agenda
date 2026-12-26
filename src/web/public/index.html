@@ -28,6 +28,7 @@
         <option value="oldest">Earliest first</option>
       </select>
       <label data-only="calendar"><input name="upcoming" type="checkbox" value="true"> From now on</label>
+      <button id="reset-filters" type="button">Reset filters</button>
       <button id="new-event" type="button" data-only="calendar" disabled>New event</button>
     </form>
     <div id="bulk" role="group" aria-label="Actions for selected items">
@@ -48,7 +49,7 @@
         </select>
         <button disabled>Move</button>
       </form>
-      <button id="bulk-delete" type="button" data-only="calendar" class="danger" disabled>Delete events</button>
+      <button id="bulk-delete" type="button" class="danger" disabled>Delete</button>
       <span id="bulk-status" role="status"></span>
       <span id="agent-status" role="status" data-only="email"></span>
     </div>
@@ -88,6 +89,7 @@
       <button id="pull-all" type="button" disabled>Pull all</button>
     </div>
     <p id="control-status" role="status"></p>
+    <p id="signin-status" role="status"></p>
     <table>
       <thead>
         <tr><th>Mailbox</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
@@ -95,6 +97,16 @@
       <tbody id="mailbox-rows"></tbody>
     </table>
   </section>
+  <dialog id="confirm" aria-labelledby="confirm-text">
+    <form method="dialog">
+      <p id="confirm-text"></p>
+      <div class="row">
+        <!-- Focused first, so pressing Enter does not delete anything. -->
+        <button value="cancel" autofocus>Cancel</button>
+        <button value="ok" class="danger">Delete</button>
+      </div>
+    </form>
+  </dialog>
   <script src="/app.js" type="module"></script>
 </body>
 </html>

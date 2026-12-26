@@ -8,6 +8,7 @@ const newEvent = document.querySelector("#new-event");
 const agendaPage = document.querySelector("#agenda-page");
 const controlPage = document.querySelector("#control-page");
 const controlStatus = document.querySelector("#control-status");
+const signInStatus = document.querySelector("#signin-status");
 const mailboxRows = document.querySelector("#mailbox-rows");
 const pullAll = document.querySelector("#pull-all");
 const bulk = document.querySelector("#bulk");
@@ -45,6 +46,7 @@ const failedActions = document.querySelector("#failed-actions");
 const selectFailed = document.querySelector("#select-failed");
 const retrySelected = document.querySelector("#retry-selected");
 const actionDetail = document.querySelector("#action-detail");
+const confirmDialog = document.querySelector("#confirm");
 const pendingCount = document.querySelector("#pending-count");
 
 let next = null;
@@ -76,6 +78,17 @@ function button(text, onClick, className) {
   node.type = "button";
   node.addEventListener("click", onClick);
   return node;
+}
+
+/** Asks in a popup. True only if the action button is chosen; Cancel or Escape give false. */
+function ask(message, verb = "Delete") {
+  confirmDialog.querySelector("p").textContent = message;
+  confirmDialog.querySelector("[value=ok]").textContent = verb;
+  confirmDialog.returnValue = "";
+  confirmDialog.showModal();
+  return new Promise((resolve) => {
+    confirmDialog.addEventListener("close", () => resolve(confirmDialog.returnValue === "ok"), { once: true });
+  });
 }
 
 async function api(path, body) {
@@ -222,7 +235,7 @@ function renderBulk() {
   for (const control of [...bulk.querySelectorAll("[data-action]"), ...bulkCategory.elements]) {
     control.disabled = bulkBusy || emails.length === 0;
   }
-  bulkDelete.disabled = bulkBusy || selection("calendar").length === 0;
+  bulkDelete.disabled = bulkBusy || chosen === 0;
   bulkAgent.disabled = bulkBusy || agentBusy || emails.length === 0;
   renderFolders(emails);
 }
@@ -420,6 +433,12 @@ function emailActions(record) {
   toggles.append(
     button(data.isRead ? "Mark unread" : "Mark read", () => change("read", { value: !data.isRead })),
     button(data.isFlagged ? "Remove flag" : "Flag", () => change("flag", { value: !data.isFlagged })),
+    button("Delete", async () => {
+      if (!await ask(`Delete "${data.subject || "(no subject)"}"? It moves to Deleted Items or Trash.`)) return;
+      act({ type: "email", action: "delete", id }, () => {
+        detail.hidden = true;
+      });
+    }, "danger"),
   );
 
   const categories = element("div", undefined, "row");
@@ -462,9 +481,9 @@ function calendarActions(record) {
   const panel = element("section", undefined, "actions row");
   panel.append(
     button("Edit", () => eventForm(record)),
-    button("Delete", () => {
+    button("Delete", async () => {
       const scope = record.data.seriesMasterId ? " Only this occurrence of the series is deleted." : "";
-      if (!confirm(`Delete "${record.data.subject || "(no subject)"}" from your calendar?${scope}`)) return;
+      if (!await ask(`Delete "${record.data.subject || "(no subject)"}" from your calendar?${scope}`)) return;
       act({ type: "calendar", action: "delete", id: record.id }, () => {
         detail.hidden = true;
       });
@@ -687,6 +706,13 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   triage.title = "Have the email agent label this mailbox's newest unlabelled emails";
   triage.setAttribute("aria-label", `Triage ${name} with the agent`);
   buttons.append(run, triage);
+  // Gmail only allows sign-ins made with the local script.
+  if (provider !== "gmail") {
+    const connect = button("Sign in", () => signIn(name));
+    connect.title = "Sign in to this mailbox, or renew its sign-in";
+    connect.setAttribute("aria-label", `Sign in to ${name}`);
+    buttons.append(connect);
+  }
   action.append(buttons);
 
   const line = element("tr");
@@ -714,6 +740,56 @@ async function loadStatuses() {
   renderMailboxes();
 }
 
+/** Goes to Microsoft's sign-in page, which returns here with a code. */
+async function signIn(name) {
+  // The app is only registered for localhost, not 127.0.0.1.
+  if (location.hostname === "127.0.0.1") {
+    signInStatus.textContent = `To sign in, open this page as http://localhost:${location.port} instead.`;
+    return;
+  }
+  signInStatus.textContent = `Opening the sign-in for ${name}…`;
+  try {
+    const redirectUri = `${location.origin}/`;
+    const { url, state, verifier } = await api("/api/control/connect", { account: name, redirectUri });
+    // Kept by this tab only, so no other page can finish the sign-in.
+    sessionStorage.setItem("signIn", JSON.stringify({ account: name, redirectUri, state, verifier }));
+    location.assign(url);
+  } catch (error) {
+    signInStatus.textContent = `Could not sign in to ${name}: ${error.message}`;
+  }
+}
+
+/** Completes a sign-in when Microsoft has sent the browser back here. */
+async function finishSignIn() {
+  const reply = new URLSearchParams(location.hash.slice(1));
+  const state = reply.get("state");
+  if (!state) return;
+  // Takes the code out of the address bar and history.
+  history.replaceState(null, "", "#control");
+  const saved = JSON.parse(sessionStorage.getItem("signIn") ?? "null");
+  sessionStorage.removeItem("signIn");
+  if (saved?.state !== state) {
+    signInStatus.textContent = "That sign-in was not started in this tab. Choose Sign in again.";
+    return;
+  }
+  const { account, redirectUri, verifier } = saved;
+  const code = reply.get("code");
+  if (!code) {
+    signInStatus.textContent = `Sign-in for ${account} was cancelled or refused (${reply.get("error")}).`;
+    return;
+  }
+  signInStatus.textContent = `Signing in ${account}…`;
+  // The page is shown while this runs.
+  try {
+    const { address } = await api("/api/control/connect/finish", { account, redirectUri, verifier, code });
+    signInStatus.textContent = `${account} is signed in as ${address}.`;
+    // Shows that the new sign-in works, and clears the old error.
+    await pull(account);
+  } catch (error) {
+    signInStatus.textContent = `Could not sign in to ${account}: ${error.message}`;
+  }
+}
+
 async function pull(name) {
   if (pulling.has(name)) return;
   pulling.add(name);
@@ -739,7 +815,7 @@ const ACTION_TITLES = {
   move: () => "Move email",
   create: () => "Create event",
   update: () => "Change event",
-  delete: () => "Delete event",
+  delete: ({ type }) => (type === "email" ? "Delete email" : "Delete event"),
 };
 const STATUS_TITLES = {
   pending: "Waiting for approval", approved: "Queued", running: "Running", done: "Done", failed: "Failed",
@@ -828,6 +904,10 @@ function entryControls(entry) {
   if (status === "pending") {
     const buttons = element("div", undefined, "row");
     const decide = async (decision) => {
+      if (decision === "approve" && action.action === "delete") {
+        const effect = action.type === "email" ? "It moves to Deleted Items or Trash." : "It leaves your calendar.";
+        if (!await ask(`Approve deleting "${target.subject || "(no subject)"}"? ${effect}`)) return;
+      }
       buttons.querySelectorAll("button").forEach((node) => { node.disabled = true; });
       approvalsStatus.textContent = "Saving…";
       let message = "";
@@ -890,7 +970,7 @@ async function openAction(entry) {
   const kind = action.type === "email" ? "email" : "event";
   const id = entry.itemId ?? action.id;
   if (action.action === "delete" && status === "done") {
-    record.append(element("p", "The event was deleted.", "about"));
+    record.append(element("p", `The ${kind} was deleted.`, "about"));
   } else if (!id) {
     record.append(element("p", "There is no saved event yet.", "about"));
   } else {
@@ -926,9 +1006,12 @@ async function retry(entries) {
   if (retrying || entries.length === 0) return;
   // A change can fail after reaching the mailbox, and repeating a new event would add it twice.
   const events = entries.filter(({ action }) => action.action === "create").length;
-  if (events && !confirm(`Check your calendar first: retrying could add ${events} event(s) a second time. Retry?`)) {
-    return;
-  }
+  const deletions = entries.filter(({ action }) => action.action === "delete").length;
+  const warnings = [
+    deletions && `${deletions} of these will delete an email or event.`,
+    events && `Check your calendar first: retrying could add ${events} event(s) a second time.`,
+  ].filter(Boolean);
+  if (warnings.length && !await ask(`${warnings.join(" ")} Retry?`, "Retry")) return;
   retrying = true;
   renderFailed();
   const failures = [];
@@ -1030,15 +1113,22 @@ async function loadMailboxes() {
   list.querySelectorAll("[data-mailbox]").forEach(colorMailbox);
 }
 
-filters.addEventListener("input", () => {
-  // Never act on items chosen under a different filter.
+// Never act on items chosen under a different filter.
+function filtersChanged(delay) {
   selected.clear();
   anchor = null;
   for (const box of list.querySelectorAll("input:checked")) box.checked = false;
   bulkStatus.textContent = "";
   renderBulk();
   clearTimeout(typing);
-  typing = setTimeout(load, 250);
+  typing = setTimeout(load, delay);
+}
+
+filters.addEventListener("input", () => filtersChanged(250));
+document.querySelector("#reset-filters").addEventListener("click", () => {
+  // The hidden type field keeps the tab's value.
+  filters.reset();
+  filtersChanged(0);
 });
 filters.addEventListener("submit", (event) => event.preventDefault());
 selectAll.addEventListener("change", () => {
@@ -1062,12 +1152,14 @@ bulkMove.addEventListener("submit", (event) => {
   bulkAct(selection("email"), { action: "move", folderId: bulkMove.elements.folder.value });
 });
 bulkAgent.addEventListener("click", processSelected);
-bulkDelete.addEventListener("click", () => {
-  const events = selection("calendar");
-  if (confirm(`Delete ${events.length} selected event(s) from your calendar? ` +
-    "Only the selected occurrence of a repeating event is deleted.")) {
-    bulkAct(events, { action: "delete" });
-  }
+bulkDelete.addEventListener("click", async () => {
+  // The Email and Calendar tabs each select one type.
+  const targets = selection();
+  const question = targets[0]?.type === "email"
+    ? `Delete ${targets.length} selected email(s)? They move to Deleted Items or Trash.`
+    : `Delete ${targets.length} selected event(s) from your calendar? ` +
+      "Only the selected occurrence of a repeating event is deleted.";
+  if (await ask(question)) bulkAct(targets, { action: "delete" });
 });
 // Shift-click selects items, not the text between them.
 list.addEventListener("mousedown", (event) => {
@@ -1087,6 +1179,8 @@ selectFailed.addEventListener("change", () => {
 });
 retrySelected.addEventListener("click", () => retry(failedEntries.filter(({ id }) => selectedFailed.has(id))));
 
+// Before navigating, as a return from Microsoft carries its reply in the address.
+finishSignIn();
 navigate();
 loadMailboxes();
 // For the number waiting in the navigation; the Approvals page has already asked for it.

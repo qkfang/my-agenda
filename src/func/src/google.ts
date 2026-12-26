@@ -90,17 +90,21 @@ export async function connectGoogle(
   return saved.address;
 }
 
+/** Gmail sign-ins are made with the local script, not the Control plane. */
+const signInAgain = (name: string, reason: string) =>
+  reconnect(name, reason, `Run "npm run connect -- ${name}" to sign in.`);
+
 export async function getGoogleToken(
   clientId: string, file: TextFile, name: string, options: RequestOptions = {},
 ): Promise<{ token: string; address: string }> {
   const text = await file.read();
-  if (!text) throw reconnect(name, "is not connected yet");
+  if (!text) throw signInAgain(name, "is not connected yet");
   const saved = JSON.parse(text) as SavedSignIn;
   const tokens = await requestToken({
     client_id: clientId, client_secret: saved.clientSecret,
     refresh_token: saved.refreshToken, grant_type: "refresh_token",
   }, options);
-  if (tokens.error === "invalid_grant") throw reconnect(name, "has a sign-in that expired or was revoked");
+  if (tokens.error === "invalid_grant") throw signInAgain(name, "has a sign-in that expired or was revoked");
   if (!tokens.access_token) throw new IntegrationError("Google sign-in failed; check the client ID and secret.", 502);
   return { token: tokens.access_token, address: saved.address };
 }

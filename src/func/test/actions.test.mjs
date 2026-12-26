@@ -48,7 +48,7 @@ const run = (store, writer, body) =>
 test("rejects malformed actions before any mailbox is opened", () => {
   const id = "a".repeat(64);
   const create = { type: "calendar", action: "create", mailbox: "home", calendarId: "c1" };
-  for (const body of [undefined, { type: "email", action: "send", id }, { type: "email", action: "delete", id },
+  for (const body of [undefined, { type: "email", action: "send", id }, { type: "email", action: "delete", id: "../x" },
     { type: "email", action: "read", id: "../x", value: true }, { type: "email", action: "read", id, value: "yes" },
     { type: "email", action: "addCategory", id, category: " " },
     { ...create, event: { ...event, end: event.start } },
@@ -121,6 +121,20 @@ test("creates, edits and deletes calendar events, but never ones with attendees"
   attendees = [];
   assert.deepEqual(await run(store, writer, { type: "calendar", action: "delete", id: store.event.id }), { deleted: true });
   assert.ok(!store.saved.has(store.event.id));
+});
+
+test("deleting an email only moves it to the bin, in Outlook and Gmail", async () => {
+  const store = memoryStore();
+  const outlook = server(["POST", /messages\/m1\/move$/, {}]);
+  assert.deepEqual(await run(store, graphWriter("token", outlook.options),
+    { type: "email", action: "delete", id: store.email.id }), { deleted: true });
+  assert.deepEqual(outlook.requests.map(({ method, body }) => [method, body]),
+    [["POST", { destinationId: "deleteditems" }]]);
+  assert.ok(!store.saved.has(store.email.id));
+
+  const gmail = server(["POST", /messages\/m1\/trash$/, {}]);
+  await googleWriter("token", gmail.options).deleteMessage("m1");
+  assert.equal(gmail.requests.length, 1);
 });
 
 test("uses Gmail labels for categories and folders, without sending updates", async () => {

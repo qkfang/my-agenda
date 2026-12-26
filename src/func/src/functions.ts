@@ -3,16 +3,17 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/fu
 import { DefaultAzureCredential } from "@azure/identity";
 import { findAccount, loadAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
-import { parseAction } from "./actions.js";
+import { parseAction, text } from "./actions.js";
 import { parseTriage, readTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
+import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { IntegrationError } from "./errors.js";
 import { listMailboxes, recordPull } from "./mailboxes.js";
 import type { PullOutcome } from "./mailboxes.js";
 import { openMailbox, pullAccount } from "./pull.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
-import { actionStore, itemStore, snapshotFile, statusStore } from "./storage.js";
+import { actionStore, itemStore, snapshotFile, statusStore, tokenFile } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -113,6 +114,40 @@ app.http("mailMailboxes", {
   handler: http(async () => {
     const statuses = await statusStore()?.list() ?? [];
     return { jsonBody: listMailboxes(await loadAccounts(), statuses) };
+  }),
+});
+
+/** The Microsoft mailbox a Control plane sign-in is for, with the address it signed in as before. */
+async function signInRequest(request: HttpRequest) {
+  const body = (await requestBody(request) ?? {}) as Record<string, unknown>;
+  const account = findAccount(await loadAccounts(), text(body.account, "account", 40));
+  if (account.provider === "gmail") {
+    throw new IntegrationError(`Sign in to Gmail with .\\script\\register-gmail.ps1 -Name ${account.name}.`, 400);
+  }
+  const redirectUri = parseRedirectUri(body.redirectUri);
+  const address = (await statusStore()?.read(account.name))?.address;
+  return { body, account, redirectUri, address };
+}
+
+app.http("mailConnect", {
+  route: "connect",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const { account, redirectUri, address } = await signInRequest(request);
+    return { jsonBody: await startSignIn(createClient(account), redirectUri, address) };
+  }),
+});
+
+app.http("mailConnectFinish", {
+  route: "connect/finish",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const { body, account, redirectUri, address } = await signInRequest(request);
+    const reply = { code: text(body.code, "code", 8000), verifier: text(body.verifier, "verifier", 128, 43), redirectUri };
+    const file = tokenFile(account.name);
+    return { jsonBody: { address: await finishSignIn(createClient(account), file, reply, address) } };
   }),
 });
 

@@ -123,6 +123,23 @@ test("starts and follows agent runs, only for this site and well-formed run IDs"
   ]);
 });
 
+test("forwards mailbox sign-ins only for requests made by this site", async () => {
+  const sent = [];
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url) => {
+    sent.push(url);
+    return Response.json({});
+  } };
+  const base = await start({ hosted: false, functionApp });
+  const post = (path, origin) => fetch(base + path,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: "{}" });
+
+  for (const path of ["/api/control/connect", "/api/control/connect/finish"]) {
+    assert.equal((await post(path, "https://evil.example")).status, 403);
+    assert.equal((await post(path, base)).status, 200);
+  }
+  assert.deepEqual(sent, ["https://func.example/api/connect", "https://func.example/api/connect/finish"]);
+});
+
 test("filters are passed to Cosmos DB as parameters", () => {
   const filter = parseFilter(new URLSearchParams(
     { type: "calendar", mailbox: "home", q: "x' OR 1=1", upcoming: "true", order: "oldest", offset: "-5" },

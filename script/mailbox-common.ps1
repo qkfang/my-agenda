@@ -38,9 +38,10 @@ function Get-MicrosoftAppId([string] $DisplayName, [string] $Audience) {
   }
   else {
     $appId = Invoke-Az ad app create --display-name $DisplayName `
-      --sign-in-audience $Audience --requested-access-token-version 2 `
-      --public-client-redirect-uris http://localhost --query appId --output tsv
+      --sign-in-audience $Audience --requested-access-token-version 2 --query appId --output tsv
   }
+  # Where sign-ins return to: the local script and web app, and the hosted Control plane.
+  $redirects = 'http://localhost', 'https://web-myag.azurewebsites.net/'
 
   # Delegated Microsoft Graph permissions. None of them can send mail.
   $permissions = @{
@@ -57,7 +58,8 @@ function Get-MicrosoftAppId([string] $DisplayName, [string] $Audience) {
   $file = New-TemporaryFile
   try {
     ConvertTo-Json @($access) -Depth 4 | Set-Content $file
-    Invoke-Az ad app update --id $appId --required-resource-accesses "@$file" | Out-Null
+    Invoke-Az ad app update --id $appId --required-resource-accesses "@$file" `
+      --public-client-redirect-uris @redirects | Out-Null
   }
   finally { Remove-Item $file }
   $appId

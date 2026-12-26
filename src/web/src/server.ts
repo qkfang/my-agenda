@@ -97,7 +97,8 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
 async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const url = new URL(request.url ?? "/", "http://localhost");
-  const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage"];
+  const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
+    "/api/control/connect", "/api/control/connect/finish"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request);
@@ -105,6 +106,9 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     if (url.pathname === "/api/actions") return forward(response, options, "actions", body);
     if (url.pathname === "/api/decisions") return forward(response, options, "decisions", body);
     if (url.pathname === "/api/control/triage") return forward(response, options, "triage", body);
+    if (url.pathname.startsWith("/api/control/connect")) {
+      return forward(response, options, url.pathname.slice("/api/control/".length), body);
+    }
     const mailbox = url.searchParams.get("mailbox");
     // Without a name, the Function App would pull every mailbox in one long request.
     if (!mailbox) return json(response, 400, { error: "Choose a mailbox." });

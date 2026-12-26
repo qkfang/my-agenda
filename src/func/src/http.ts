@@ -46,7 +46,7 @@ export async function getJson(
     await response.body?.cancel();
     const { status } = response;
     if (status === 401 || status === 403) {
-      throw new IntegrationError(`${service} refused access. Run "npm run connect" to sign in again.`, 502);
+      throw new IntegrationError(`${service} refused access. Sign in to this mailbox again.`, 502);
     }
     const seconds = Number(response.headers.get("Retry-After") ?? 2 ** attempt);
     const delay = Number.isFinite(seconds) ? seconds * 1000 : MAX_RETRY_DELAY;

@@ -225,7 +225,8 @@ Open <https://web-myag.azurewebsites.net> and sign in with the account you deplo
 with. Only that account is allowed. The bar at the top switches between **Email**,
 **Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
 Email and Calendar you can filter by mailbox, search, and open any record to see all
-its fields and JSON. Calendar can also show only upcoming events. In Email, each
+its fields and JSON. Calendar can also show only upcoming events. **Reset filters**
+puts the filters back to all mailboxes, no search and latest first. In Email, each
 mailbox's tag has its own background color.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
@@ -254,7 +255,7 @@ agent buttons also need the [agent deployed](#deploy-it).
 
 | On | Actions |
 | --- | --- |
-| Email | Mark read or unread, flag (Gmail star), add or remove categories, move to a folder |
+| Email | Mark read or unread, flag (Gmail star), add or remove categories, move to a folder, delete |
 | Calendar | Create, edit and delete events |
 
 To change several items at once, tick their checkboxes in the list, or **Select all**
@@ -268,8 +269,9 @@ Every change goes through the [action queue](#action-queue-and-approvals). Yours
 approved automatically, made in the mailbox itself and saved to Cosmos DB at once.
 Nothing sends mail or invitations:
 
-- You cannot send, reply to or delete mail. Deleted Items and Trash are not offered
-  as folders.
+- You cannot send or reply to mail. **Delete** moves an email to Deleted Items or
+  Trash, where you can recover it, and removes it from this app. Nothing is erased for
+  good.
 - Events with attendees cannot be edited or deleted here, because that would notify
   them.
 - Editing or deleting a repeating event changes only that occurrence.
@@ -571,7 +573,7 @@ Every email and calendar event is one item. See [the schema](spec/README.md).
 | `agent` | Only on emails the [email agent](#email-agent) labelled: its decision and reasoning |
 
 A pull creates new items, rewrites changed ones and leaves the rest untouched.
-Items are never deleted, so an event removed from a calendar stays in Cosmos DB.
+A pull never deletes items, so an event removed in your calendar app stays in Cosmos DB.
 A failed pull can leave some items saved; the next pull completes them.
 
 The `config` container holds one item per mailbox (`id` is its name, partition key

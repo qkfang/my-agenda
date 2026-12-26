@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { PublicClientApplication } from "@azure/msal-node";
-import { connect, createClient, getAccessToken } from "../dist/auth.js";
+import { connect, createClient, finishSignIn, getAccessToken, startSignIn } from "../dist/auth.js";
 
 const clientId = "11111111-1111-1111-1111-111111111111";
 const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -79,6 +80,37 @@ test("sign-in uses the consumers authority, PKCE and no send permission, without
   assert.ok(file.text.includes("refresh-1"));
 });
 
+test("a sign-in from the web app uses PKCE, returns the code in the fragment and saves the tokens", async () => {
+  const redirectUri = "https://web.example/";
+  const { client, requests } = msal(() => tokens("1", 3600));
+  const { url, state, verifier } = await startSignIn(client, redirectUri, "me@hotmail.com");
+  const query = new URL(url).searchParams;
+  assert.deepEqual(
+    ["redirect_uri", "response_mode", "code_challenge_method", "state", "login_hint"].map((name) => query.get(name)),
+    [redirectUri, "fragment", "S256", state, "me@hotmail.com"],
+  );
+  assert.equal(query.get("code_challenge"), createHash("sha256").update(verifier).digest("base64url"));
+  assert.ok(query.get("scope").split(" ").some((scope) => scope.endsWith("Mail.ReadWrite")));
+
+  const file = memoryFile();
+  const reply = { code: "auth-code", verifier, redirectUri };
+  assert.equal(await finishSignIn(client, file, reply, "ME@hotmail.com"), "me@hotmail.com");
+  assert.equal(requests[0].form.get("code_verifier"), verifier);
+  assert.ok(file.text.includes("refresh-1"));
+});
+
+test("a web sign-in saves nothing for another account or a refused code", async () => {
+  const reply = { code: "auth-code", verifier: "v".repeat(43), redirectUri: "http://localhost:8080/" };
+  const file = memoryFile();
+
+  await assert.rejects(finishSignIn(msal(() => tokens("1", 3600)).client, file, reply, "other@hotmail.com"),
+    (error) => error.status === 409 && /other@hotmail.com/.test(error.message));
+  const refused = msal(() => ({ status: 400, body: { error: "invalid_grant", error_description: "private" } }));
+  await assert.rejects(finishSignIn(refused.client, file, reply),
+    (error) => error.status === 400 && !error.message.includes("private"));
+  assert.equal(file.writes, 0);
+});
+
 test("reuses a valid token, and refreshes and saves an expired one", async () => {
   const valid = memoryFile();
   await signIn(valid, 3600);
@@ -96,7 +128,7 @@ test("reuses a valid token, and refreshes and saves an expired one", async () =>
 
 test("asks for a new sign-in when there is none or Microsoft rejects the refresh token", async () => {
   await assert.rejects(getAccessToken(createClient({ clientId, provider: "outlook" }), memoryFile(), "home"),
-    (error) => error.status === 409 && /npm run connect -- home/.test(error.message));
+    (error) => error.status === 409 && /Sign in on the Control plane/.test(error.message));
   const file = memoryFile();
   await signIn(file, 1);
   const before = file.text;

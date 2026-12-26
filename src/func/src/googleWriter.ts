@@ -73,6 +73,9 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
       if (folder.id !== "INBOX") remove.push("INBOX");
       await modify(id, folder.id === "ARCHIVE" ? [] : [folder.id], remove);
     },
+    async deleteMessage(id) {
+      await gmail("POST", `messages/${encodeURIComponent(id)}/trash`);
+    },
     async createEvent(calendarId, input) {
       return toEvent(calendarId, await calendar("POST",
         `calendars/${encodeURIComponent(calendarId)}/events?sendUpdates=none`, body(input)) as GoogleEvent);

@@ -83,6 +83,6 @@ test("waits as told when throttled, but gives up on long waits and repeated fail
 
 test("explains refused access without repeating the response, and rejects malformed data", async () => {
   await assert.rejects(graph(() => new Response("private detail", { status: 403 })).pull(),
-    (error) => /npm run connect/.test(error.message) && !error.message.includes("private"));
+    (error) => /Sign in to this mailbox again/.test(error.message) && !error.message.includes("private"));
   await assert.rejects(graph(() => Response.json({})).pull(), /invalid response/);
 });

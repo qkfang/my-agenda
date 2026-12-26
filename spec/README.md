@@ -13,7 +13,7 @@
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
 - The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
   in `src/func/src/queue.ts`.
-- A completed action updates the item. Deleting an event removes its item.
+- A completed action updates the item. Deleting an email or event removes its item.
 - `agent` is added to an email when the [email agent](../src/email-agent) labels it,
   with its decision, reasoning and the label. The Function App writes it
   (`src/func/src/actions.ts`); pulls keep it. It stays if you later change the

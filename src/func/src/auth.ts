@@ -1,4 +1,7 @@
-import { AuthError, InteractionRequiredAuthError, PublicClientApplication } from "@azure/msal-node";
+import { randomBytes } from "node:crypto";
+import {
+  AuthError, CryptoProvider, InteractionRequiredAuthError, PublicClientApplication, ResponseMode,
+} from "@azure/msal-node";
 import type { IPublicClientApplication } from "@azure/msal-node";
 import type { Account } from "./accounts.js";
 import { IntegrationError } from "./errors.js";
@@ -40,6 +43,62 @@ export async function connect(
   return account.username;
 }
 
+/** Where Microsoft returns to. It also refuses any address not registered for the app. */
+export function parseRedirectUri(value: unknown): string {
+  if (typeof value !== "string" || !/^(http:\/\/localhost(:\d{1,5})?|https:\/\/[a-z0-9.-]+)\/$/.test(value)) {
+    throw new IntegrationError("Sign in from this site's https or http://localhost address.", 400);
+  }
+  return value;
+}
+
+export type SignInReply = { code: string; verifier: string; redirectUri: string };
+
+/**
+ * The first half of a sign-in made in the web app: the Microsoft page to open, and what the
+ * browser must keep to finish. Only the browser that started can finish, as it holds the verifier.
+ */
+export async function startSignIn(client: IPublicClientApplication, redirectUri: string, address?: string) {
+  const { verifier, challenge } = await new CryptoProvider().generatePkceCodes();
+  const state = randomBytes(24).toString("base64url");
+  const url = await client.getAuthCodeUrl({
+    scopes: [...SCOPES, ...WRITE_SCOPES],
+    redirectUri,
+    codeChallenge: challenge,
+    codeChallengeMethod: "S256",
+    state,
+    // A fragment is never sent to a server, so the code stays in the browser until it is posted.
+    responseMode: ResponseMode.FRAGMENT,
+    // Renewing goes to the mailbox's account; a first sign-in asks which one.
+    ...(address ? { loginHint: address } : { prompt: "select_account" }),
+  });
+  return { url, state, verifier };
+}
+
+/** Exchanges the code for tokens and saves them, unless another account than `expected` signed in. */
+export async function finishSignIn(
+  client: IPublicClientApplication, file: TextFile, { code, verifier, redirectUri }: SignInReply, expected?: string,
+): Promise<string> {
+  let result;
+  try {
+    result = await client.acquireTokenByCode({
+      code, codeVerifier: verifier, redirectUri, scopes: [...SCOPES, ...WRITE_SCOPES],
+    });
+  } catch (error) {
+    if (error instanceof AuthError) {
+      throw new IntegrationError("Microsoft did not accept the sign-in. Start it again.", 400);
+    }
+    throw error;
+  }
+  const address = result.account?.username;
+  if (!address) throw new IntegrationError("Microsoft did not return an account.", 502);
+  // Another account would file its mail under this mailbox's name.
+  if (expected && address.toLowerCase() !== expected.toLowerCase()) {
+    throw new IntegrationError(`You signed in as ${address}, but this mailbox is ${expected}. Nothing was changed.`, 409);
+  }
+  await file.write(client.getTokenCache().serialize());
+  return address;
+}
+
 export async function getAccessToken(
   client: IPublicClientApplication, file: TextFile, name: string, scopes = SCOPES,
 ): Promise<{ token: string; address: string }> {
@@ -66,6 +125,6 @@ export async function getAccessToken(
   }
 }
 
-export function reconnect(name: string, reason: string): IntegrationError {
-  return new IntegrationError(`Mailbox "${name}" ${reason}. Run "npm run connect -- ${name}" to sign in.`, 409);
+export function reconnect(name: string, reason: string, how = "Choose Sign in on the Control plane."): IntegrationError {
+  return new IntegrationError(`Mailbox "${name}" ${reason}. ${how}`, 409);
 }
