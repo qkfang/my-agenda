@@ -137,11 +137,13 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
   const search = query.get("q")?.trim().slice(0, 100);
   const upcoming = query.get("upcoming") === "true";
   const categories = CATEGORIES.filter((name) => query.getAll("category").includes(name));
+  const noDrawer = query.get("noDrawer") === "true";
   return {
     ...((type === "email" || type === "calendar") && { type }),
     ...(mailbox && { mailbox }),
     ...(search && { search }),
     ...(categories.length > 0 && { categories }),
+    ...(noDrawer && { noDrawer }),
     ...(upcoming && { from: `${now.toISOString().slice(0, 19)}Z` }),
     ...(range && { range }),
     order: query.get("order") === "oldest" ? "oldest" : "newest",

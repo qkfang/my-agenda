@@ -238,4 +238,8 @@ test("filters are passed to Cosmos DB as parameters", () => {
   const labelled = listQuery(parseFilter(new URLSearchParams("category=Clean&category=Action&category=Other")));
   assert.match(labelled.query, /FROM label IN c\.data\.categories WHERE [^)]*@category0, true\) OR [^)]*@category1, true\)\)/);
   assert.deepEqual(labelled.parameters.slice(2).map(({ value }) => value), ["Action", "Clean"]);
+
+  const kept = listQuery(parseFilter(new URLSearchParams("category=Info&noDrawer=true"))).query;
+  assert.match(kept, /EXISTS\(.* AND NOT \(IS_STRING\(c\.data\.folder\.name\) AND .*'\/Drawer', true\)\)\) ORDER BY/);
+  assert.ok(!labelled.query.includes("Drawer"));
 });

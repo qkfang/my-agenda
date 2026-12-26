@@ -88,6 +88,13 @@ az cognitiveservices usage list -l australiaeast -o table --query "[?name.value=
 
 The app does not call the model yet.
 
+The project is connected to Application Insights (`appi-myag`), which the Function
+App also writes to. Agent runs appear under **Traces** in the
+[Foundry portal](https://ai.azure.com) after a few minutes, with timings, tool calls,
+models and token counts. The email agent leaves message text, so also email content,
+out of its traces; setting `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=true`
+on the agent would copy it there.
+
 For [hosted agents](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent),
 it creates a container registry (`acrmyag`, Basic tier, billed daily) connected to
 the project. The project's identity can pull images from it. The person in
@@ -242,11 +249,19 @@ Email and Calendar you can filter by mailbox (the tray icon), search, and open a
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
 an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
 icon at the start of the second row and tick any of **Action**, **Info** and **Clean** to show only emails with
-those [triage labels](#triage). The date range shows **Today**, **3 days**, **7 days** or
+those [triage labels](#triage). **No Drawer**, ticked to begin with, leaves out emails in
+the Drawer folder or label; untick it to see them. The Home page's **Show all** button
+unticks it, to match its count. The date range shows **Today**, **3 days**, **7 days** or
 **Custom dates**: Email looks at the last days and Calendar at the next ones, both
 including today. **Reset filters** (the circular arrow) puts the filters back to all mailboxes,
-no search, no categories, any date and latest first. In Email, each mailbox's tag has its own
-background color.
+no search, no categories, **No Drawer** ticked, any date and latest first. In Email, each email starts with a tag
+naming its folder or label, such as **Inbox**. Folder tags and mailbox tags each have their
+own background colors. To save space, lists show addresses without their domain; point at one
+to see it whole.
+
+Beside an open record, drag the line between it and the list to resize them, or focus the
+line and use the arrow keys. The browser remembers the width; double-click the line to
+reset it. Narrow screens stack the two instead.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
@@ -334,18 +349,23 @@ agent boxes and buttons also need the [agent deployed](#deploy-it).
 | Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete |
 | Calendar | Create, edit and delete events |
 
-An opened email has the same read, flag and category icons as the toolbar, described
+An opened email has the same read, flag, category and move icons as the toolbar, described
 below, and a **×** on each category to remove it.
 
 To change several items at once, tick their checkboxes in the list, or the one beside
 the shown count to select all of those shown (the count of ticked items appears there
-too), then use the actions below the search bar. The envelope, flag and tag icons open
-the read, flag and category choices. Choosing a category replaces any other of
+too), then use the actions below the search bar. The envelope, flag, tag and folder icons
+open the read, flag, category and move choices. Choosing a category replaces any other of
 **Action**, **Info** and **Clean**, and **None** removes all three. Ctrl-click (Cmd-click on a
 Mac) an item to add or remove just that one without opening it. Shift-click a checkbox
 or an item to select everything from the last one you clicked to it; Shift-clicking a
-ticked checkbox unticks the range instead. **Move** needs all selected emails to be in
-one mailbox. Changing a filter or tab clears the selection.
+ticked checkbox unticks the range instead. Changing a filter or tab clears the selection.
+
+The move menu starts with **Drawer**, the folder or label for emails you have reviewed and
+want to keep. It has the focus when the menu opens, so Enter moves there. A mailbox needs
+its own folder or label named Drawer, which can be inside another folder; the app does not
+create it. With emails from several mailboxes selected, the menu lists only the folders
+they all have, matched by name, and moves each email within its own mailbox.
 
 Every change goes through the [action queue](#action-queue-and-approvals). Yours are
 approved automatically, made in the mailbox itself and saved to Cosmos DB at once.

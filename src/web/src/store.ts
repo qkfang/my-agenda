@@ -20,6 +20,8 @@ export interface Filter {
   search?: string;
   /** Only emails with at least one of these categories, ignoring case. */
   categories?: string[];
+  /** Leaves out emails in a Drawer folder, wherever that folder is. */
+  noDrawer?: boolean;
   /** Only items at or after this UTC time. */
   from?: string;
   order: "newest" | "oldest";
@@ -108,6 +110,11 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   if (filter.mailbox) add("c.mailbox.name = @mailbox", "@mailbox", filter.mailbox);
   if (filter.from) add("c.dateTime >= @from", "@from", filter.from);
   if (filter.categories) where.push(hasCategory(filter.categories, parameters));
+  // IS_STRING is false without a folder, so such an item is kept.
+  if (filter.noDrawer) {
+    where.push("NOT (IS_STRING(c.data.folder.name) AND (STRINGEQUALS(c.data.folder.name, 'Drawer', true) " +
+      "OR ENDSWITH(c.data.folder.name, '/Drawer', true)))");
+  }
   if (filter.range) where.push(inRange(filter.range, filter.type, parameters));
   if (filter.search) {
     const fields = ['c.data.subject', 'c.data.preview', 'c.data.location', 'c.data["from"].name',

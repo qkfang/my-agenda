@@ -4,6 +4,7 @@ const list = document.querySelector("#items");
 const more = document.querySelector("#more");
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
+const splitter = document.querySelector("#splitter");
 const newEvent = document.querySelector("#new-event");
 const agendaPage = document.querySelector("#agenda-page");
 const controlPage = document.querySelector("#control-page");
@@ -17,7 +18,7 @@ const addForm = document.querySelector("#add-form");
 const bulk = document.querySelector("#bulk");
 const selectAll = document.querySelector("#select-all");
 const selectedCount = document.querySelector("#selected-count");
-const bulkMove = document.querySelector("#bulk-move");
+const moveMenu = document.querySelector("#menu-move");
 const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
 const agentStatus = document.querySelector("#agent-status");
@@ -169,6 +170,43 @@ function person(value) {
   return value.name && value.name !== value.address ? `${value.name} <${value.address}>` : value.address ?? "";
 }
 
+/** An address without its domain, to save room in lists. Other text is left as it is. */
+function shortAddress(text = "") {
+  return /^\S+@\S+$/.test(text) ? text.slice(0, text.lastIndexOf("@")) : text;
+}
+
+/** A list entry's mailbox tag, in short. Pointing at it shows the whole address. */
+function accountTag(item) {
+  const full = item.mailbox.address || item.mailbox.name;
+  const tag = element("span", shortAddress(full), "tag account");
+  tag.title = full;
+  if (item.type === "email") {
+    tag.dataset.mailbox = item.mailbox.name;
+    colorMailbox(tag);
+  }
+  return tag;
+}
+
+/** The sender's name in a list, or a short address. Pointing at it shows the name and whole address. */
+function senderName({ sender }) {
+  const node = element("span", shortAddress(sender?.name || sender?.address), "from");
+  node.title = person(sender);
+  return node;
+}
+
+/**
+ * A list entry's folder tag, colored by the folder's name, wherever it is, as in Inbox/Desk.
+ * Folders without their own color get one worked out from the name, so it stays the same.
+ */
+function folderTag(name) {
+  const tag = element("span", name, "tag folder");
+  tag.title = name;
+  const last = name.split("/").at(-1).toLowerCase();
+  tag.dataset.folder = ["inbox", "desk", "drawer", "archive"].includes(last) ? last
+    : [...last].reduce((sum, letter) => sum + letter.codePointAt(0), 0) % 4;
+  return tag;
+}
+
 // Each mailbox gets its own color, by its place among the mailbox names.
 function colorMailbox(tag) {
   const place = [...new Set(mailboxes.map((item) => item.name))].sort().indexOf(tag.dataset.mailbox);
@@ -188,24 +226,19 @@ function row(item) {
     }
   }, item.isRead === false ? "item unread" : "item");
   entry.dataset.id = item.id;
-  const account = element("span", item.mailbox.address || item.mailbox.name, "tag");
-  if (item.type === "email") {
-    account.dataset.mailbox = item.mailbox.name;
-    colorMailbox(account);
-  }
+  const account = accountTag(item);
   const meta = element("span", undefined, "meta");
-  meta.append(
-    element("span", item.type === "email" ? "Email" : "Event", `tag ${item.type}`),
+  const tags = element("span", undefined, "tags");
+  tags.append(
+    item.type === "email" ? folderTag(item.folder?.name ?? "Inbox") : element("span", "Event", "tag calendar"),
     account,
-    ...(item.type === "email" ? [element("span", person(item.sender))] : []),
+    ...(item.type === "email" ? [senderName(item)] : []),
     ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
     ...(item.isFlagged ? [element("span", "⚑ Flagged", "flag")] : []),
-    element("time", when(item.dateTime, item.isAllDay)),
   );
-  const about = item.type === "email"
-    ? [item.folder && item.folder.id !== "inbox" ? `in ${item.folder.name}` : ""]
-    : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""];
-  const details = about.filter(Boolean).join(" · ");
+  meta.append(tags, element("time", when(item.dateTime, item.isAllDay)));
+  const details = item.type === "email" ? ""
+    : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""].filter(Boolean).join(" · ");
   entry.append(meta, element("strong", item.subject || "(no subject)"),
     ...(details ? [element("span", details, "about")] : []));
   const box = element("input");
@@ -239,26 +272,63 @@ function selection(type) {
   return [...selected].map((id) => items.get(id)).filter((item) => item && (!type || item.type === type));
 }
 
-// Folders belong to a mailbox, so emails can only be moved together when they share one.
+/**
+ * Lists the folders that all these mailboxes have, matched by name, in a menu. Drawer, for emails
+ * reviewed and to be kept, comes first and has the focus, so Enter chooses it. `move` is given
+ * a function for the chosen folder's ID in each mailbox.
+ */
+function folderMenu(menu, mailboxNames, move) {
+  const loading = element("span", "Loading folders…", "about");
+  menu.replaceChildren(loading);
+  return Promise.all(mailboxNames.map(mailboxChoices)).then((found) => {
+    // The menu may have been filled for other mailboxes meanwhile.
+    if (loading.parentNode !== menu) return;
+    const where = mailboxNames.length > 1 ? "every selected mailbox" : "this mailbox";
+    // Takes the folder to use in each mailbox, in the order of the names.
+    const option = (label, folders) => button(label, () => {
+      menu.hidePopover();
+      move((mailbox) => folders[mailboxNames.indexOf(mailbox)].id);
+    });
+    // It may be inside another folder, as in Inbox/Drawer.
+    const drawers = found.map(({ folders }) =>
+      folders.find((folder) => folder.name.split("/").at(-1).toLowerCase() === "drawer"));
+    const drawer = drawers.every(Boolean);
+    let first = element("span", `No Drawer folder in ${where}`, "about");
+    if (drawer) {
+      first = option(mailboxNames.length > 1 ? "Drawer" : drawers[0].name, drawers);
+      first.className = "default";
+      first.autofocus = true;
+    }
+    const byName = found.map(({ folders }) => new Map(folders.map((folder) => [folder.name.toLowerCase(), folder])));
+    const others = found[0].folders
+      .filter((folder) => !drawer || folder !== drawers[0])
+      .map((folder) => byName.map((folders) => folders.get(folder.name.toLowerCase())))
+      .filter((matches) => matches.every(Boolean))
+      .map((matches) => option(matches[0].name, matches));
+    if (!drawer && !others.length) first.textContent = "These mailboxes have no folders in common";
+    menu.replaceChildren(first, ...others);
+    if (drawer && menu.matches(":popover-open")) first.focus();
+  }).catch((error) => {
+    if (loading.parentNode === menu) loading.textContent = `No folders: ${error.message}`;
+    throw error;
+  });
+}
+
+// Folders belong to a mailbox, so emails from several are offered only the folders they all have.
 function renderFolders(emails) {
-  const names = new Set(emails.map((item) => item.mailbox.name));
-  const name = names.size === 1 ? [...names][0] : "";
+  const names = [...new Set(emails.map((item) => item.mailbox.name))].sort();
   // Mailbox names never contain "*".
-  const wanted = name || (names.size ? "*" : "");
-  for (const control of bulkMove.elements) control.disabled = bulkBusy || !name;
+  const wanted = names.join("*");
   if (wanted === folderChoices) return;
   folderChoices = wanted;
-  const folder = bulkMove.elements.folder;
-  const placeholder = name ? "Loading folders…" : wanted ? "Move: one mailbox only" : "Move to…";
-  folder.replaceChildren(new Option(placeholder, ""));
-  if (!name) return;
-  mailboxChoices(name).then(({ folders }) => {
-    if (folderChoices !== name) return;
-    folder.replaceChildren(new Option("Move to…", ""), ...folders.map((item) => new Option(item.name, item.id)));
-  }).catch((error) => {
-    if (folderChoices !== name) return;
-    folder.replaceChildren(new Option(`No folders: ${error.message}`, ""));
-    folderChoices = undefined;
+  if (!names.length) {
+    moveMenu.replaceChildren();
+    return;
+  }
+  folderMenu(moveMenu, names, (folderId) => bulkAct(selection("email"),
+    (item) => [{ action: "move", folderId: folderId(item.mailbox.name) }])).catch(() => {
+    // Asked for again at the next change of selection.
+    if (folderChoices === wanted) folderChoices = undefined;
   });
 }
 
@@ -526,19 +596,10 @@ function emailActions(record) {
   const change = (action, fields) => act({ type: "email", action, id, ...fields }, saved);
   const panel = element("section", undefined, "actions");
 
-  const move = element("form", undefined, "row");
-  const folder = element("select");
-  folder.setAttribute("aria-label", "Folder");
-  folder.required = true;
-  folder.append(new Option("Loading folders…", ""));
-  move.append(folder, element("button", "Move"));
-  move.addEventListener("submit", (event) => {
-    event.preventDefault();
-    change("move", { folderId: folder.value });
-  });
-  mailboxChoices(record.mailbox.name).then(({ folders }) => {
-    folder.replaceChildren(new Option("Move to…", ""), ...folders.map((item) => new Option(item.name, item.id)));
-  }).catch((error) => folder.replaceChildren(new Option(`No folders: ${error.message}`, "")));
+  const move = recordMenu("move");
+  // The menu itself says why there are no folders.
+  folderMenu(move[1], [record.mailbox.name],
+    (folderId) => change("move", { folderId: folderId(record.mailbox.name) })).catch(() => {});
 
   const agent = recordMenu("agent", (value) => processWithAgent(value, [id]));
   agent[0].disabled = agentBusy;
@@ -554,7 +615,7 @@ function emailActions(record) {
       const changes = categoryChanges(data, value).map((each) => ({ type: "email", id, ...each }));
       if (changes.length) act(changes, saved);
     }),
-    move,
+    ...move,
     button("Delete", async () => {
       if (!await ask(`Delete "${data.subject || "(no subject)"}"? It moves to Deleted Items or Trash.`)) return;
       act({ type: "email", action: "delete", id }, () => {
@@ -1281,14 +1342,10 @@ function openFromHome(item) {
 
 function homeEntry(item, about = "") {
   const entry = button(undefined, () => openFromHome(item), item.isRead === false ? "item unread" : "item");
-  const account = element("span", item.mailbox.address || item.mailbox.name, "tag");
-  if (item.type === "email") {
-    account.dataset.mailbox = item.mailbox.name;
-    colorMailbox(account);
-  }
   const meta = element("span", undefined, "meta");
-  meta.append(account, ...(item.type === "email" ? [element("span", person(item.sender))] : []),
-    element("time", when(item.dateTime, item.isAllDay)));
+  const tags = element("span", undefined, "tags");
+  tags.append(accountTag(item), ...(item.type === "email" ? [senderName(item)] : []));
+  meta.append(tags, element("time", when(item.dateTime, item.isAllDay)));
   entry.append(meta, element("strong", item.subject || "(no subject)"),
     ...(about ? [element("span", about, "about")] : []));
   const line = element("li");
@@ -1495,7 +1552,7 @@ function renderMailboxFilter() {
 
 /** The funnel is filled while it filters, and its name lists the ticked categories. */
 function renderCategoryFilter() {
-  const ticked = [...categoryList.querySelectorAll(":checked")].map((box) => box.value);
+  const ticked = [...categoryList.querySelectorAll(":checked")].map((box) => box.parentElement.textContent.trim());
   categoryButton.setAttribute("aria-label", `Filter by category${ticked.length ? `: ${ticked.join(", ")}` : ""}`);
   categoryButton.classList.toggle("active", ticked.length > 0);
 }
@@ -1567,10 +1624,6 @@ for (const control of bulk.querySelectorAll("[data-action]")) {
       : { action, value: value === "true" });
   });
 }
-bulkMove.addEventListener("submit", (event) => {
-  event.preventDefault();
-  bulkAct(selection("email"), { action: "move", folderId: bulkMove.elements.folder.value });
-});
 for (const option of bulk.querySelectorAll("#menu-agent button")) {
   option.addEventListener("click", () => {
     option.closest("[popover]").hidePopover();
@@ -1596,6 +1649,8 @@ allAction.addEventListener("click", () => {
   showType("email");
   filters.reset();
   categoryList.querySelector('[value="Action"]').checked = true;
+  // The Home page counts emails in Drawer too, so all of them are shown.
+  filters.elements.noDrawer.checked = false;
   // The same dates as on the Home page.
   for (const name of ["range", "first", "last"]) filters.elements[name].value = homeFilters.elements[name].value;
   filtersChanged(0);
@@ -1623,11 +1678,45 @@ selectFailed.addEventListener("change", () => {
 });
 retrySelected.addEventListener("click", () => retry(failedEntries.filter(({ id }) => selectedFailed.has(id))));
 
+/** Gives the list this percentage of the width beside an open record, or with 0 the usual share. */
+function sizeList(share) {
+  const kept = share && Math.min(80, Math.max(15, share));
+  if (kept) {
+    splitter.parentElement.style.setProperty("--list-width", `${kept}%`);
+    localStorage.setItem("listWidth", kept);
+  } else {
+    splitter.parentElement.style.removeProperty("--list-width");
+    localStorage.removeItem("listWidth");
+  }
+  splitter.setAttribute("aria-valuenow", Math.round(kept || 42));
+}
+splitter.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  // Keeps the drag from selecting text.
+  event.preventDefault();
+  splitter.setPointerCapture(event.pointerId);
+});
+splitter.addEventListener("pointermove", (event) => {
+  if (!splitter.hasPointerCapture(event.pointerId)) return;
+  const { left, width } = splitter.parentElement.getBoundingClientRect();
+  sizeList((event.clientX - left) / width * 100);
+});
+splitter.addEventListener("dblclick", () => sizeList(0));
+splitter.addEventListener("keydown", (event) => {
+  const step = { ArrowLeft: -2, ArrowRight: 2 }[event.key];
+  if (!step) return;
+  event.preventDefault();
+  // From the width now shown, which may be held at a smallest size.
+  sizeList(splitter.previousElementSibling.offsetWidth / splitter.parentElement.clientWidth * 100 + step);
+});
+sizeList(Number(localStorage.getItem("listWidth")) || 0);
+
 // A local server has no sign-in to leave.
 document.querySelector("#sign-out").hidden = ["localhost", "127.0.0.1"].includes(location.hostname);
 
 // Before navigating, as a return from Microsoft carries its reply in the address.
 finishSignIn();
+renderCategoryFilter();
 navigate();
 loadMailboxes();
 // For the number waiting in the navigation; the Approvals page has already asked for it.

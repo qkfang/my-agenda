@@ -27,6 +27,8 @@ input[type="search"] { flex: 1 1 220px; }
 .choices label { padding: 4px 8px; border-radius: 4px; white-space: nowrap; cursor: pointer; }
 .choices label:hover { background: #2563eb1a; }
 .choices legend { padding: 4px 8px; }
+/* Set apart from the categories, as it leaves emails out. */
+.choices .apart { border-top: 1px solid var(--line); border-radius: 0; }
 /* Named, because opening on hover gives a list no button to sit beside. */
 #mailbox-filter { anchor-name: --mailbox-filter; }
 #menu-mailbox-filter { position-anchor: --mailbox-filter; }
@@ -41,16 +43,29 @@ main, .split { flex: 1; display: flex; min-height: 0; }
 #list, #approvals-list { flex: 1; min-width: 0; }
 #detail, #action-detail { flex: 1.4; min-width: 0; border-left: 1px solid var(--line); }
 #detail[hidden], #action-detail[hidden] { display: none; }
+/* Dragged to share the width between the list and the open record, in place of the line between them. */
+#detail { border-left: 0; }
+#splitter {
+  flex: none; width: 7px; cursor: col-resize; touch-action: none;
+  background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat;
+}
+#splitter:hover, #splitter:focus-visible { background-color: #2563eb33; }
+#splitter:has(+ #detail[hidden]) { display: none; }
+@media (min-width: 721px) {
+  main > #list:has(~ #detail:not([hidden])) { flex: 0 0 clamp(220px, var(--list-width, 42%), 100% - 320px); }
+}
 ul { list-style: none; margin: 0; padding: 0; }
 #bulk { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; gap: 8px; align-items: center; }
-#bulk select { max-width: 220px; }
 .icon {
   width: 16px; height: 16px; vertical-align: -3px;
   fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
 }
 /* Opens beside the button that names it in popovertarget. */
-.options { position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block; inset: auto; margin: 2px 0; padding: 4px; border: 1px solid var(--line); border-radius: 8px; }
+.options { position-area: bottom span-right; position-try-fallbacks: flip-inline, flip-block; inset: auto; margin: 2px 0; padding: 4px; max-height: 60vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
 .options:popover-open { display: flex; flex-direction: column; }
+.options > * { flex-shrink: 0; }
+.options > .about { padding: 4px 8px; }
+.options button.default { font-weight: 600; border-bottom: 1px solid var(--line); }
 .options button { text-align: left; background: none; color: inherit; border: 0; border-radius: 4px; cursor: pointer; }
 .options button:hover:enabled { background: #2563eb1a; }
 .options button:disabled { opacity: 0.5; cursor: default; }
@@ -72,10 +87,25 @@ ul { list-style: none; margin: 0; padding: 0; }
 .item:hover, .item[aria-current] { background: #2563eb1a; }
 .item strong { font-weight: 500; }
 .item.unread strong { font-weight: 700; }
-.meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; }
-.meta time { margin-left: auto; }
+/* The tags wrap among themselves, so the time stays at the top right. */
+.meta { display: flex; gap: 8px; align-items: baseline; font-size: 12px; }
+.meta time { margin-left: auto; white-space: nowrap; }
+.tags { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; gap: 2px 8px; align-items: center; }
+.tags > * { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* These two share what room is left, and wrap only when that is very little. */
+.tags .account, .tags .from { flex: 1 1 10ch; max-width: max-content; }
 .tag { padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
 .tag.calendar { border-color: var(--accent); }
+/* One per folder name, with squarer corners than a mailbox's tag. */
+.tag.folder { border-color: transparent; border-radius: 4px; }
+.tag[data-folder="inbox"] { background: #0ea5e955; }
+.tag[data-folder="desk"] { background: #84cc1655; }
+.tag[data-folder="drawer"] { background: #d9770655; }
+.tag[data-folder="archive"] { background: #64748b55; }
+.tag[data-folder="0"] { background: #06b6d455; }
+.tag[data-folder="1"] { background: #6366f155; }
+.tag[data-folder="2"] { background: #d946ef55; }
+.tag[data-folder="3"] { background: #f43f5e55; }
 /* One per mailbox. See-through, so the text stays readable in light and dark. */
 .tag[data-color] { border-color: transparent; }
 .tag[data-color="0"] { background: #3b82f640; }
@@ -94,7 +124,6 @@ ul { list-style: none; margin: 0; padding: 0; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .row:empty { display: none; }
 .row > .row { margin: 0; }
-.actions select { max-width: 220px; }
 .field { display: flex; flex-direction: column; gap: 2px; max-width: 420px; margin-bottom: 8px; }
 .field input[type="checkbox"] { align-self: flex-start; }
 .tag.category { border-color: #16a34a; background: none; color: inherit; font-size: 12px; }
@@ -174,6 +203,7 @@ dialog .row { justify-content: flex-end; margin: 0; }
   body { height: auto; }
   main, .split { flex-direction: column-reverse; }
   #detail, #action-detail { border-left: 0; border-bottom: 1px solid var(--line); }
+  #splitter { display: none; }
   #control-page thead { display: none; }
   #control-page tr { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); padding: 8px 0; }
   #control-page td { border: 0; padding: 2px 0; }

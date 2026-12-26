@@ -109,6 +109,7 @@
           <label><input name="category" type="checkbox" value="Action" form="filters" autocomplete="off"> Action</label>
           <label><input name="category" type="checkbox" value="Info" form="filters" autocomplete="off"> Info</label>
           <label><input name="category" type="checkbox" value="Clean" form="filters" autocomplete="off"> Clean</label>
+          <label class="apart"><input name="noDrawer" type="checkbox" value="true" form="filters" autocomplete="off" checked> No Drawer</label>
         </fieldset>
       </div>
     </div>
@@ -143,12 +144,11 @@
         <button type="button" data-action="category" data-value="Clean">Clean</button>
         <button type="button" data-action="category" data-value="">None</button>
       </div>
-      <form id="bulk-move" data-only="email">
-        <select name="folder" aria-label="Folder for selected emails" required disabled>
-          <option value="">Move to…</option>
-        </select>
-        <button disabled>Move</button>
-      </form>
+      <button type="button" class="menu-button" popovertarget="menu-move" data-only="email" title="Move to folder" aria-label="Move to folder" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h6l2 3h10v11H3zM8 13.5h7M12.5 11l2.5 2.5-2.5 2.5" /></svg> ▾
+      </button>
+      <!-- app.js lists the folders of the selected emails' mailbox. -->
+      <div id="menu-move" class="options" popover></div>
       <button id="bulk-delete" type="button" class="danger" disabled>Delete</button>
       <span id="bulk-status" role="status"></span>
       <span id="agent-status" role="status" data-only="email"></span>
@@ -165,6 +165,8 @@
       <ul id="items"></ul>
       <button id="more" type="button" hidden>Load more</button>
     </section>
+    <div id="splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the list"
+      aria-valuemin="15" aria-valuemax="80" aria-valuenow="42" title="Drag to resize, double-click to reset"></div>
     <article id="detail" aria-label="Record" hidden></article>
   </main>
   </div>
