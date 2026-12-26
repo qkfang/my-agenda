@@ -42,6 +42,35 @@ test("serves only the listed files and well-formed record requests", async () =>
   assert.equal((await fetch(base, { method: "POST" })).status, 405);
 });
 
+test("forwards changes to the Function App only for requests made by this site", async () => {
+  const sent = [];
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url, init) => {
+    sent.push({ url, init });
+    return Response.json({ error: "Sign in again." }, { status: 409 });
+  } };
+  const base = await start({ hosted: false, functionApp });
+  const post = (headers, body = "{}") => fetch(`${base}/api/actions`, { method: "POST", headers, body });
+  const own = { "Content-Type": "application/json", Origin: base };
+
+  for (const headers of [{ "Content-Type": "application/json" }, { ...own, Origin: "https://evil.example" },
+    { ...own, "Content-Type": "text/plain" }]) {
+    assert.equal((await post(headers)).status, 403);
+  }
+  assert.equal((await post(own, "x".repeat(20_000))).status, 413);
+  assert.equal(sent.length, 0);
+
+  const reply = await post(own, '{"action":"read"}');
+  assert.deepEqual([reply.status, await reply.json()], [409, { error: "Sign in again." }]);
+  await fetch(`${base}/api/options?mailbox=a%26b`);
+  assert.deepEqual(sent.map(({ url, init }) => [url, init.method, init.headers["x-functions-key"]]), [
+    ["https://func.example/api/actions", "POST", "secret"],
+    ["https://func.example/api/options?account=a%26b", "GET", "secret"],
+  ]);
+
+  const readOnly = await start({ hosted: false });
+  assert.equal((await fetch(`${readOnly}/api/options?mailbox=home`)).status, 501);
+});
+
 test("filters are passed to Cosmos DB as parameters", () => {
   const filter = parseFilter(new URLSearchParams(
     { type: "calendar", mailbox: "home", q: "x' OR 1=1", upcoming: "true", order: "oldest", offset: "-5" },

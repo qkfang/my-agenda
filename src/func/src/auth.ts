@@ -4,9 +4,15 @@ import type { Account } from "./accounts.js";
 import { IntegrationError } from "./errors.js";
 import type { TextFile } from "./storage.js";
 
+/** What a pull asks for, so sign-ins made before write access keep working. */
 export const SCOPES = [
   "https://graph.microsoft.com/Mail.Read",
   "https://graph.microsoft.com/Calendars.Read",
+];
+/** What an action asks for. Neither permission can send mail. */
+export const WRITE_SCOPES = [
+  "https://graph.microsoft.com/Mail.ReadWrite",
+  "https://graph.microsoft.com/Calendars.ReadWrite",
 ];
 
 export function createClient({ clientId, provider }: Pick<Account, "clientId" | "provider">): PublicClientApplication {
@@ -23,7 +29,7 @@ export async function connect(
   openBrowser: (url: string) => Promise<void>,
 ): Promise<string> {
   const { account } = await client.acquireTokenInteractive({
-    scopes: SCOPES,
+    scopes: [...SCOPES, ...WRITE_SCOPES],
     prompt: "select_account",
     openBrowser,
     successTemplate: "Sign-in finished. You can close this tab and return to the terminal.",
@@ -35,7 +41,7 @@ export async function connect(
 }
 
 export async function getAccessToken(
-  client: IPublicClientApplication, file: TextFile, name: string,
+  client: IPublicClientApplication, file: TextFile, name: string, scopes = SCOPES,
 ): Promise<{ token: string; address: string }> {
   const saved = await file.read();
   if (!saved) throw reconnect(name, "is not connected yet");
@@ -44,7 +50,7 @@ export async function getAccessToken(
   const [account] = await cache.getAllAccounts();
   if (!account) throw reconnect(name, "has an empty saved sign-in");
   try {
-    const { accessToken } = await client.acquireTokenSilent({ account, scopes: SCOPES });
+    const { accessToken } = await client.acquireTokenSilent({ account, scopes });
     // Each refresh returns a newer refresh token; saving it keeps the sign-in alive.
     const updated = cache.serialize();
     if (updated !== saved) await file.write(updated);
@@ -52,7 +58,9 @@ export async function getAccessToken(
   } catch (error) {
     if (error instanceof InteractionRequiredAuthError ||
         (error instanceof AuthError && error.errorCode === "invalid_grant")) {
-      throw reconnect(name, "has a sign-in that expired or was revoked");
+      throw reconnect(name, scopes === SCOPES
+        ? "has a sign-in that expired or was revoked"
+        : "has not allowed changes yet, or its sign-in expired");
     }
     throw error;
   }

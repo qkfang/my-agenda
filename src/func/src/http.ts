@@ -9,6 +9,31 @@ export interface RequestOptions {
   now?: Date;
 }
 
+/** Sends one change to a mail service. It is not retried, so a change is never applied twice. */
+export async function sendJson(
+  service: string, method: string, url: string, headers: Record<string, string>,
+  body: unknown, options: RequestOptions,
+): Promise<unknown> {
+  const response = await (options.fetch ?? fetch)(url, {
+    method,
+    headers: { ...headers, ...(body !== undefined && { "Content-Type": "application/json" }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+    redirect: "error",
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    const { status } = response;
+    if (status === 401 || status === 403) {
+      throw new IntegrationError(`${service} refused the change. Sign in to this mailbox again to allow changes.`, 409);
+    }
+    if (status === 404 || status === 410) throw new IntegrationError(`This is no longer in ${service}.`, 404);
+    throw new IntegrationError(`${service} request failed (HTTP ${status}).`, 502);
+  }
+  const text = await response.text();
+  return text ? JSON.parse(text) : undefined;
+}
+
 /** Reads JSON from a mail service, waiting when it asks to. Response bodies are never put in errors. */
 export async function getJson(
   service: string, url: string, headers: Record<string, string>, options: RequestOptions,

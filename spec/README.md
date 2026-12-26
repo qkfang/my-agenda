@@ -8,6 +8,7 @@
 
 - Database `myag`, container `events`, partition key `/type`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
+- Actions in the web app update the item at once. Deleting an event there removes its item.
 - Optional fields are left out when the mail service does not return them.
 - An item's identity is its mailbox name, type and `sourceId`. Renaming a mailbox
   in `data/accounts.json` therefore creates new items.

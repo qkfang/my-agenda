@@ -205,6 +205,9 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
+        // The web app sends changes to the Function App, which holds the mailbox sign-ins.
+        { name: 'FUNCTION_URL', value: 'https://${functionApp.properties.defaultHostName}' }
+        { name: 'FUNCTION_KEY', value: listKeys('${functionApp.id}/host/default', '2024-04-01').functionKeys.default }
         { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
       ]
     }

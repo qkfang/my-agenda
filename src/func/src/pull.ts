@@ -1,22 +1,30 @@
 import type { Account } from "./accounts.js";
-import { createClient, getAccessToken } from "./auth.js";
+import { createClient, getAccessToken, WRITE_SCOPES } from "./auth.js";
 import { getGoogleToken, pullGoogle } from "./google.js";
+import { googleWriter } from "./googleWriter.js";
 import { pullSnapshot } from "./graph.js";
+import { graphWriter } from "./graphWriter.js";
 import { saveItems, toItems } from "./items.js";
 import { itemStore, snapshotFile, tokenFile } from "./storage.js";
 
-async function read(account: Account) {
+async function signIn(account: Account, scopes?: string[]) {
   const file = tokenFile(account.name);
-  if (account.provider === "gmail") {
-    const { token, address } = await getGoogleToken(account.clientId, file, account.name);
-    return { address, snapshot: await pullGoogle(token) };
-  }
-  const { token, address } = await getAccessToken(createClient(account), file, account.name);
-  return { address, snapshot: await pullSnapshot(token) };
+  // A Google refresh token carries every permission given at sign-in.
+  return account.provider === "gmail"
+    ? getGoogleToken(account.clientId, file, account.name)
+    : getAccessToken(createClient(account), file, account.name, scopes);
+}
+
+/** A writer for listing folders and calendars, or with write access, for changing them. */
+export async function openMailbox(account: Account, write: boolean) {
+  const { token, address } = await signIn(account, write ? WRITE_SCOPES : undefined);
+  const writer = account.provider === "gmail" ? googleWriter(token) : graphWriter(token);
+  return { writer, mailbox: { name: account.name, provider: account.provider, address } };
 }
 
 export async function pullAccount(account: Account) {
-  const { address, snapshot } = await read(account);
+  const { token, address } = await signIn(account);
+  const snapshot = await (account.provider === "gmail" ? pullGoogle(token) : pullSnapshot(token));
   const store = itemStore();
   const mailbox = { name: account.name, provider: account.provider, address };
   const items = store && await saveItems(toItems(snapshot, mailbox), store);

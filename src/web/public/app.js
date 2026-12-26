@@ -4,10 +4,13 @@ const list = document.querySelector("#items");
 const more = document.querySelector("#more");
 const status = document.querySelector("#status");
 const detail = document.querySelector("#detail");
+const newEvent = document.querySelector("#new-event");
 
 let next = null;
 let listRequest = 0;
 let detailRequest = 0;
+let mailboxes = [];
+const choices = new Map();
 
 function element(tag, text, className) {
   const node = document.createElement(tag);
@@ -16,10 +19,31 @@ function element(tag, text, className) {
   return node;
 }
 
-async function api(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error(response.status === 401 ? "Signed out. Reload the page." : `HTTP ${response.status}`);
-  return response.json();
+function button(text, onClick, className) {
+  const node = element("button", text, className);
+  node.type = "button";
+  node.addEventListener("click", onClick);
+  return node;
+}
+
+async function api(path, body) {
+  const response = await fetch(path, body === undefined
+    ? { headers: { Accept: "application/json" } }
+    : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  if (response.status === 401) throw new Error("Signed out. Reload the page.");
+  const value = await response.json().catch(() => undefined);
+  if (!response.ok) throw new Error(value?.error ?? `HTTP ${response.status}`);
+  return value;
+}
+
+// Folders and calendars come from the mailbox itself, so they are read once per page.
+function mailboxChoices(name) {
+  if (!choices.has(name)) {
+    const request = api(`/api/options?${new URLSearchParams({ mailbox: name })}`);
+    request.catch(() => choices.delete(name));
+    choices.set(name, request);
+  }
+  return choices.get(name);
 }
 
 // All-day events are dates, so they must not shift with the time zone.
@@ -29,28 +53,45 @@ function when(value, allDay) {
     : new Date(value).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+// An all-day event ends at the midnight after its last day.
+function addDays(value, days) {
+  return new Date(Date.parse(value) + days * 86_400_000).toISOString().slice(0, 19) + "Z";
+}
+
+function localInput(value) {
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
 function person(value) {
   if (!value) return "";
   return value.name && value.name !== value.address ? `${value.name} <${value.address}>` : value.address ?? "";
 }
 
 function row(item) {
-  const button = element("button", undefined, item.isRead === false ? "item unread" : "item");
-  button.type = "button";
+  const entry = button(undefined, () => open(item), item.isRead === false ? "item unread" : "item");
+  entry.dataset.id = item.id;
   const meta = element("span", undefined, "meta");
   meta.append(
     element("span", item.type === "email" ? "Email" : "Event", `tag ${item.type}`),
     element("span", item.mailbox.name, "tag"),
+    ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
+    ...(item.isFlagged ? [element("span", "⚑ Flagged", "flag")] : []),
     element("time", when(item.dateTime, item.isAllDay)),
   );
   const about = item.type === "email"
-    ? person(item.sender)
-    : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""].filter(Boolean).join(" · ");
-  button.append(meta, element("strong", item.subject || "(no subject)"), element("span", about, "about"));
-  button.addEventListener("click", () => open(item, button));
-  const entry = element("li");
-  entry.append(button);
-  return entry;
+    ? [person(item.sender), item.folder && item.folder.id !== "inbox" ? `in ${item.folder.name}` : ""]
+    : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""];
+  entry.append(meta, element("strong", item.subject || "(no subject)"),
+    element("span", about.filter(Boolean).join(" · "), "about"));
+  const line = element("li");
+  line.append(entry);
+  return line;
+}
+
+function highlight(id) {
+  list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  list.querySelector(`[data-id="${CSS.escape(id ?? "")}"]`)?.setAttribute("aria-current", "true");
 }
 
 async function load(offset = 0) {
@@ -73,6 +114,181 @@ async function load(offset = 0) {
   }
 }
 
+/** Runs one change, keeping the controls disabled so it is not sent twice. */
+async function act(body, done) {
+  const request = detailRequest;
+  const message = detail.querySelector(".message");
+  const controls = [...detail.querySelectorAll("button, input, select")].filter((node) => !node.disabled);
+  controls.forEach((node) => { node.disabled = true; });
+  message.textContent = "Saving…";
+  try {
+    const result = await api("/api/actions", body);
+    await load();
+    // Another record may have been opened meanwhile.
+    if (request !== detailRequest) return;
+    done(result);
+  } catch (error) {
+    message.textContent = error.message;
+    controls.forEach((node) => { node.disabled = false; });
+  }
+}
+
+const saved = ({ item }) => show(item, "Saved.");
+
+function emailActions(record) {
+  const { id, data } = record;
+  const change = (action, fields) => act({ type: "email", action, id, ...fields }, saved);
+  const panel = element("section", undefined, "actions");
+
+  const toggles = element("div", undefined, "row");
+  toggles.append(
+    button(data.isRead ? "Mark unread" : "Mark read", () => change("read", { value: !data.isRead })),
+    button(data.isFlagged ? "Remove flag" : "Flag", () => change("flag", { value: !data.isFlagged })),
+  );
+
+  const categories = element("div", undefined, "row");
+  for (const name of data.categories ?? []) {
+    const chip = button(`${name} ×`, () => change("removeCategory", { category: name }), "tag category");
+    chip.title = `Remove category ${name}`;
+    categories.append(chip);
+  }
+  const add = element("form", undefined, "row");
+  const input = element("input");
+  input.placeholder = "Category";
+  input.setAttribute("aria-label", "Category to add");
+  input.maxLength = 100;
+  input.required = true;
+  add.append(input, element("button", "Add category"));
+  add.addEventListener("submit", (event) => {
+    event.preventDefault();
+    change("addCategory", { category: input.value });
+  });
+
+  const move = element("form", undefined, "row");
+  const folder = element("select");
+  folder.setAttribute("aria-label", "Folder");
+  folder.required = true;
+  folder.append(new Option("Loading folders…", ""));
+  move.append(folder, element("button", "Move"));
+  move.addEventListener("submit", (event) => {
+    event.preventDefault();
+    change("move", { folderId: folder.value });
+  });
+  mailboxChoices(record.mailbox.name).then(({ folders }) => {
+    folder.replaceChildren(new Option("Move to…", ""), ...folders.map((item) => new Option(item.name, item.id)));
+  }).catch((error) => folder.replaceChildren(new Option(`No folders: ${error.message}`, "")));
+
+  panel.append(toggles, categories, add, move);
+  return panel;
+}
+
+function calendarActions(record) {
+  const panel = element("section", undefined, "actions row");
+  panel.append(
+    button("Edit", () => eventForm(record)),
+    button("Delete", () => {
+      const scope = record.data.seriesMasterId ? " Only this occurrence of the series is deleted." : "";
+      if (!confirm(`Delete "${record.data.subject || "(no subject)"}" from your calendar?${scope}`)) return;
+      act({ type: "calendar", action: "delete", id: record.id }, () => {
+        detail.hidden = true;
+      });
+    }, "danger"),
+  );
+  return panel;
+}
+
+function labelled(text, control) {
+  const label = element("label", text, "field");
+  label.append(control);
+  return label;
+}
+
+/** Edits the given event, or creates one. */
+function eventForm(record) {
+  detailRequest++;
+  detail.hidden = false;
+  const data = record?.data;
+  const form = element("form");
+  const subject = element("input");
+  subject.required = true;
+  subject.maxLength = 255;
+  subject.value = data?.subject ?? "";
+  const location = element("input");
+  location.maxLength = 255;
+  location.value = data?.location ?? "";
+  const allDay = element("input");
+  allDay.type = "checkbox";
+  allDay.checked = Boolean(data?.isAllDay);
+  const start = element("input");
+  const end = element("input");
+  start.required = end.required = true;
+
+  const now = new Date();
+  now.setMinutes(0, 0, 0);
+  const from = data?.start ?? new Date(now.getTime() + 3_600_000).toISOString();
+  const to = data?.end ?? new Date(now.getTime() + 7_200_000).toISOString();
+  const fill = (first, last, dates) => {
+    start.type = end.type = dates ? "date" : "datetime-local";
+    start.value = dates ? first.slice(0, 10) : localInput(first);
+    end.value = dates ? last.slice(0, 10) : localInput(last);
+  };
+  if (data?.isAllDay) fill(from, addDays(to, -1), true);
+  else fill(from, to, false);
+  allDay.addEventListener("change", () => {
+    const day = start.value.slice(0, 10) || localInput(now).slice(0, 10);
+    const last = end.value.slice(0, 10) || day;
+    start.type = end.type = allDay.checked ? "date" : "datetime-local";
+    start.value = allDay.checked ? day : `${day}T09:00`;
+    end.value = allDay.checked ? last : `${last}T10:00`;
+  });
+
+  const mailbox = element("select");
+  const calendar = element("select");
+  calendar.required = true;
+  if (!record) {
+    mailbox.append(...mailboxes.map((item) => new Option(`${item.name} (${item.address})`, item.name)));
+    const fillCalendars = () => {
+      const name = mailbox.value;
+      calendar.replaceChildren(new Option("Loading calendars…", ""));
+      mailboxChoices(name).then(({ calendars }) => {
+        if (mailbox.value === name) calendar.replaceChildren(...calendars.map((item) => new Option(item.name, item.id)));
+      }).catch((error) => calendar.replaceChildren(new Option(`No calendars: ${error.message}`, "")));
+    };
+    mailbox.addEventListener("change", fillCalendars);
+    fillCalendars();
+    form.append(labelled("Mailbox", mailbox), labelled("Calendar", calendar));
+  }
+
+  const buttons = element("div", undefined, "row");
+  buttons.append(element("button", record ? "Save" : "Create"),
+    button("Cancel", () => { if (record) show(record); else detail.hidden = true; }));
+  form.append(labelled("Subject", subject), labelled("All day", allDay), labelled("Starts", start),
+    labelled(allDay.checked ? "Last day" : "Ends", end), labelled("Location", location), buttons);
+  allDay.addEventListener("change", () => {
+    end.parentElement.firstChild.textContent = allDay.checked ? "Last day" : "Ends";
+  });
+
+  form.addEventListener("submit", (submit) => {
+    submit.preventDefault();
+    const utc = (value) => new Date(value).toISOString().slice(0, 19) + "Z";
+    const event = {
+      subject: subject.value,
+      location: location.value,
+      isAllDay: allDay.checked,
+      start: allDay.checked ? `${start.value}T00:00:00Z` : utc(start.value),
+      end: allDay.checked ? addDays(`${end.value}T00:00:00Z`, 1) : utc(end.value),
+    };
+    act(record
+      ? { type: "calendar", action: "update", id: record.id, event }
+      : { type: "calendar", action: "create", mailbox: mailbox.value, calendarId: calendar.value, event }, saved);
+  });
+
+  const note = data?.seriesMasterId ? [element("p", "Changes apply to this occurrence only.", "about")] : [];
+  detail.replaceChildren(element("h2", record ? "Edit event" : "New event"), ...note,
+    element("p", "", "message"), form);
+  detail.scrollTop = 0;
+}
+
 function fields(record) {
   const { data } = record;
   const rows = [
@@ -86,13 +302,14 @@ function fields(record) {
       ["To", (data.to ?? []).map(person).join(", ")],
       ["Cc", (data.cc ?? []).map(person).join(", ")],
       ["Received", when(data.receivedAt)],
+      ["Folder", data.folder?.name],
       ["Read", data.isRead ? "Yes" : "No"],
       ["Attachments", data.hasAttachments ? "Yes" : "No"],
     );
   } else {
     rows.push(
       ["Starts", when(data.start, data.isAllDay)],
-      ["Ends", when(data.end, data.isAllDay)],
+      ["Ends", data.isAllDay ? when(addDays(data.end, -1), true) : when(data.end)],
       ["All day", data.isAllDay ? "Yes" : "No"],
       ["Location", data.location],
       ["Organizer", person(data.organizer)],
@@ -110,32 +327,41 @@ function fields(record) {
   return table;
 }
 
-async function open(item, button) {
+function show(record, message = "") {
+  detailRequest++;
+  detail.hidden = false;
+  highlight(record.id);
+  const parts = [
+    button("Close", () => { detail.hidden = true; }, "close"),
+    element("h2", record.data.subject || "(no subject)"),
+    record.type === "email" ? emailActions(record) : calendarActions(record),
+    element("p", message, "message"),
+    fields(record),
+  ];
+  if (record.data.webLink?.startsWith("https://")) {
+    const link = element("a", "Open in mailbox");
+    link.href = record.data.webLink;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    parts.push(link);
+  }
+  if (record.type === "email") parts.push(element("pre", record.data.body || record.data.preview || "", "body"));
+  const raw = element("details");
+  raw.append(element("summary", "Full record (JSON)"), element("pre", JSON.stringify(record, null, 2)));
+  parts.push(raw);
+  detail.replaceChildren(...parts);
+  detail.scrollTop = 0;
+}
+
+async function open(item) {
   const request = ++detailRequest;
-  list.querySelector("[aria-current]")?.removeAttribute("aria-current");
-  button.setAttribute("aria-current", "true");
+  highlight(item.id);
   detail.hidden = false;
   detail.replaceChildren(element("p", "Loading…"));
   try {
     const record = await api(`/api/items/${item.type}/${item.id}`);
     if (request !== detailRequest) return;
-    const close = element("button", "Close", "close");
-    close.type = "button";
-    close.addEventListener("click", () => { detail.hidden = true; });
-    const parts = [close, element("h2", record.data.subject || "(no subject)"), fields(record)];
-    if (record.data.webLink?.startsWith("https://")) {
-      const link = element("a", "Open in mailbox");
-      link.href = record.data.webLink;
-      link.target = "_blank";
-      link.rel = "noopener noreferrer";
-      parts.push(link);
-    }
-    if (record.type === "email") parts.push(element("pre", record.data.body || record.data.preview || "", "body"));
-    const raw = element("details");
-    raw.append(element("summary", "Full record (JSON)"), element("pre", JSON.stringify(record, null, 2)));
-    parts.push(raw);
-    detail.replaceChildren(...parts);
-    detail.scrollTop = 0;
+    show(record);
   } catch (error) {
     if (request !== detailRequest) return;
     detail.replaceChildren(element("p", `Could not load: ${error.message}`));
@@ -149,14 +375,15 @@ filters.addEventListener("input", () => {
 });
 filters.addEventListener("submit", (event) => event.preventDefault());
 more.addEventListener("click", () => load(next));
+newEvent.addEventListener("click", () => eventForm());
 
 load();
 try {
-  for (const mailbox of await api("/api/mailboxes")) {
-    const option = element("option", `${mailbox.name} (${mailbox.address})`);
-    option.value = mailbox.name;
-    filters.elements.mailbox.append(option);
+  mailboxes = await api("/api/mailboxes");
+  for (const mailbox of mailboxes) {
+    filters.elements.mailbox.append(new Option(`${mailbox.name} (${mailbox.address})`, mailbox.name));
   }
+  newEvent.disabled = mailboxes.length === 0;
 } catch {
-  // The list still works; only the mailbox filter is missing.
+  // The list still works; only the mailbox filter and new events are missing.
 }

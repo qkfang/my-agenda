@@ -21,8 +21,46 @@ const SECURITY_HEADERS = {
 export interface Options {
   /** True on App Service, where App Service authentication signs users in. */
   hosted: boolean;
-  /** Entra object ID of the only user who may read the data. */
+  /** Entra object ID of the only user who may read and change the data. */
   allowedUserId?: string | undefined;
+  /** The Function App, which makes all changes to mailboxes. Without it, the data is read-only. */
+  functionApp?: { url: string; key: string; fetch?: typeof fetch } | undefined;
+}
+
+const MAX_REQUEST = 10_000;
+
+// The sign-in is a cookie, so refuse requests that another website could make the browser send.
+function sameOrigin(request: IncomingMessage): boolean {
+  const { origin, host } = request.headers;
+  const site = request.headers["sec-fetch-site"];
+  return Boolean(request.headers["content-type"]?.startsWith("application/json")) &&
+    (site === undefined || site === "same-origin") &&
+    URL.canParse(origin ?? "") && new URL(origin!).host === host;
+}
+
+async function readBody(request: IncomingMessage): Promise<string | undefined> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of request as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size <= MAX_REQUEST) chunks.push(chunk);
+  }
+  return size <= MAX_REQUEST ? Buffer.concat(chunks).toString("utf8") : undefined;
+}
+
+async function forward(response: ServerResponse, { functionApp }: Options, path: string, body?: string) {
+  if (!functionApp) return json(response, 501, { error: "Changes are not set up for this server." });
+  const reply = await (functionApp.fetch ?? fetch)(`${functionApp.url}/api/${path}`, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "x-functions-key": functionApp.key, ...(body !== undefined && { "Content-Type": "application/json" }) },
+    ...(body !== undefined && { body }),
+    redirect: "error",
+    signal: AbortSignal.timeout(200_000),
+  });
+  const text = await reply.text();
+  // A rejected function key is this server's problem, not the signed-in user's.
+  if (reply.status === 401 || !text) return json(response, 502, { error: "The Function App could not be reached." });
+  send(response, reply.status, text, "application/json; charset=utf-8");
 }
 
 function allowed(request: IncomingMessage, { hosted, allowedUserId }: Options): boolean {
@@ -58,8 +96,18 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
 
 async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
-  if (request.method !== "GET") return json(response, 405, { error: "Only GET is supported." });
   const url = new URL(request.url ?? "/", "http://localhost");
+  if (request.method === "POST" && url.pathname === "/api/actions") {
+    if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
+    const body = await readBody(request);
+    if (body === undefined) return json(response, 413, { error: "The request is too large." });
+    return forward(response, options, "actions", body);
+  }
+  if (request.method !== "GET") return json(response, 405, { error: "That method is not supported." });
+  if (url.pathname === "/api/options") {
+    const account = new URLSearchParams({ account: url.searchParams.get("mailbox") ?? "" });
+    return forward(response, options, `options?${account}`);
+  }
 
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
   if (file) {
@@ -89,12 +137,13 @@ export function createWebServer(store: Store, options: Options): Server {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
+  const { FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
   if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER) {
     throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE and COSMOS_CONTAINER.");
   }
   const hosted = Boolean(WEBSITE_SITE_NAME);
   const server = createWebServer(cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER),
-    { hosted, allowedUserId: ALLOWED_USER_ID });
+    { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: url && key ? { url, key } : undefined });
   server.listen(Number(PORT ?? 8080), hosted ? "0.0.0.0" : "127.0.0.1", () => {
     console.log(`Listening on port ${PORT ?? 8080}.`);
   });

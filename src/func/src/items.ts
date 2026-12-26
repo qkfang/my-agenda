@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Provider } from "./accounts.js";
-import type { Snapshot } from "./graph.js";
+import type { AgendaEvent, Snapshot } from "./graph.js";
 
 // Cosmos DB rejects items over 2 MB, so very long email bodies are cut.
 const MAX_BODY = 400_000;
@@ -37,10 +37,13 @@ export interface ItemStore {
   /** Returns false when an item with this ID already exists. */
   create(item: AgendaItem): Promise<boolean>;
   replace(item: AgendaItem): Promise<void>;
+  remove(id: string, type: ItemType): Promise<void>;
 }
 
-export function toItems(snapshot: Snapshot, mailbox: Mailbox): AgendaItem[] {
-  const item = (type: ItemType, sourceId: string, dateTime: string, data: object): AgendaItem => ({
+export function toItem(
+  mailbox: Mailbox, type: ItemType, sourceId: string, dateTime: string, data: object, now: string,
+): AgendaItem {
+  return {
     // Source IDs can contain characters that Cosmos DB does not allow in an ID.
     id: hash(`${mailbox.name}|${type}|${sourceId}`),
     type,
@@ -48,17 +51,33 @@ export function toItems(snapshot: Snapshot, mailbox: Mailbox): AgendaItem[] {
     mailbox,
     sourceId,
     dateTime,
-    fetchedAt: snapshot.pulledAt,
-    updatedAt: snapshot.pulledAt,
+    fetchedAt: now,
+    updatedAt: now,
     contentHash: hash(JSON.stringify([mailbox, data])),
     data,
-  });
+  };
+}
+
+export function toEventItem(
+  mailbox: Mailbox, calendar: { id: string; name: string }, { id, ...event }: AgendaEvent, now: string,
+): AgendaItem {
+  const data = { ...event, calendar: { id: calendar.id, name: calendar.name } };
+  return toItem(mailbox, "calendar", id, event.start, data, now);
+}
+
+export function toItems(snapshot: Snapshot, mailbox: Mailbox): AgendaItem[] {
   return [
-    ...snapshot.emails.map(({ id, body, ...email }) =>
-      item("email", id, email.receivedAt, { ...email, body: body?.slice(0, MAX_BODY) })),
-    ...snapshot.calendars.flatMap((calendar) => calendar.events.map(({ id, ...event }) =>
-      item("calendar", id, event.start, { ...event, calendar: { id: calendar.id, name: calendar.name } }))),
+    ...snapshot.emails.map(({ id, body, ...email }) => toItem(mailbox, "email", id, email.receivedAt,
+      { ...email, body: body?.slice(0, MAX_BODY) }, snapshot.pulledAt)),
+    ...snapshot.calendars.flatMap((calendar) =>
+      calendar.events.map((event) => toEventItem(mailbox, calendar, event, snapshot.pulledAt))),
   ];
+}
+
+/** The saved item with some of its data changed, as after an action in the mailbox. */
+export function changeItem(item: AgendaItem, changes: object, now: string): AgendaItem {
+  const data = { ...item.data, ...changes };
+  return { ...item, data, updatedAt: now, contentHash: hash(JSON.stringify([item.mailbox, data])) };
 }
 
 export async function saveItems(items: AgendaItem[], store: ItemStore) {

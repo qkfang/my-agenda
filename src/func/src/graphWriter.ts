@@ -1,0 +1,96 @@
+import { IntegrationError } from "./errors.js";
+import { EVENT_FIELDS, getAll, GRAPH, PREFER, toEvent } from "./graph.js";
+import type { CalendarEvent } from "./graph.js";
+import { sendJson } from "./http.js";
+import type { RequestOptions } from "./http.js";
+import { hasAttendees } from "./writer.js";
+import type { EventInput, Place, Writer } from "./writer.js";
+
+// Moving mail into these would delete it, or make no sense.
+const EXCLUDED_FOLDERS = ["deleteditems", "drafts", "sentitems", "outbox"];
+const MAX_DEPTH = 3;
+
+interface Folder { id: string; displayName?: string; childFolderCount?: number }
+
+export function graphWriter(token: string, options: RequestOptions = {}): Writer {
+  const headers = { Authorization: `Bearer ${token}`, Prefer: PREFER };
+  const send = (method: string, path: string, body?: unknown) =>
+    sendJson("Microsoft Graph", method, GRAPH + path, headers, body, options);
+  const message = (id: string) => `me/messages/${encodeURIComponent(id)}`;
+  const event = (id: string) => `me/events/${encodeURIComponent(id)}`;
+
+  async function folderId(name: string): Promise<string | undefined> {
+    try {
+      return (await send("GET", `me/mailFolders/${name}?$select=id`) as { id: string }).id;
+    } catch (error) {
+      if (error instanceof IntegrationError && error.status === 404) return undefined;
+      throw error;
+    }
+  }
+
+  async function folders(): Promise<Place[]> {
+    const excluded = new Set(await Promise.all(EXCLUDED_FOLDERS.map(folderId)));
+    const found: Place[] = [];
+    async function walk(path: string, prefix: string, depth: number) {
+      const query = new URLSearchParams({ $select: "id,displayName,childFolderCount", $top: "100" });
+      for (const folder of await getAll<Folder>(`${path}?${query}`, token, options)) {
+        if (excluded.has(folder.id)) continue;
+        const name = prefix + (folder.displayName ?? "");
+        found.push({ id: folder.id, name });
+        if (folder.childFolderCount && depth < MAX_DEPTH) {
+          await walk(`me/mailFolders/${encodeURIComponent(folder.id)}/childFolders`, `${name}/`, depth + 1);
+        }
+      }
+    }
+    await walk("me/mailFolders", "", 1);
+    return found;
+  }
+
+  const body = ({ subject, start, end, isAllDay, location }: EventInput) => ({
+    subject,
+    isAllDay,
+    location: { displayName: location },
+    start: { dateTime: start.slice(0, 19), timeZone: "UTC" },
+    end: { dateTime: end.slice(0, 19), timeZone: "UTC" },
+  });
+  const assertNoAttendees = async (id: string) => hasAttendees(await send("GET", `${event(id)}?$select=attendees`));
+
+  return {
+    folders,
+    async calendars() {
+      const calendars = await getAll<{ id: string; name?: string; canEdit?: boolean }>(
+        "me/calendars?$select=id,name,canEdit&$top=100", token, options);
+      return calendars.filter((calendar) => calendar.canEdit !== false)
+        .map(({ id, name }) => ({ id, name: name ?? "" }));
+    },
+    async setRead(id, isRead) {
+      await send("PATCH", message(id), { isRead });
+    },
+    async setFlag(id, isFlagged) {
+      await send("PATCH", message(id), { flag: { flagStatus: isFlagged ? "flagged" : "notFlagged" } });
+    },
+    async setCategory(id, category, add) {
+      const current = await send("GET", `${message(id)}?$select=categories`) as { categories?: string[] };
+      const others = (current.categories ?? []).filter((name) => name.toLowerCase() !== category.toLowerCase());
+      const categories = add ? [...others, category] : others;
+      await send("PATCH", message(id), { categories });
+      return categories;
+    },
+    async move(id, folder) {
+      await send("POST", `${message(id)}/move`, { destinationId: folder.id });
+    },
+    async createEvent(calendarId, input) {
+      return toEvent(await send("POST", `me/calendars/${encodeURIComponent(calendarId)}/events`,
+        body(input)) as CalendarEvent);
+    },
+    async updateEvent(id, input) {
+      await assertNoAttendees(id);
+      await send("PATCH", event(id), body(input));
+      return toEvent(await send("GET", `${event(id)}?$select=${EVENT_FIELDS}`) as CalendarEvent);
+    },
+    async deleteEvent(id) {
+      await assertNoAttendees(id);
+      await send("DELETE", event(id));
+    },
+  };
+}

@@ -20,6 +20,9 @@
     "hasAttachments": false,
     "preview": "Your booking is confirmed.",
     "webLink": "https://outlook.live.com/owa/?ItemID=example",
-    "body": "Your booking is confirmed.\nSee you soon."
+    "body": "Your booking is confirmed.\nSee you soon.",
+    "categories": ["Travel"],
+    "isFlagged": false,
+    "folder": { "id": "inbox", "name": "Inbox" }
   }
 }

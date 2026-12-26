@@ -40,7 +40,7 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   // The list leaves out bodies; the full record is read when one is opened.
   const query = "SELECT c.id, c.type, c.source, c.mailbox, c.dateTime, c.data.subject, c.data.preview, " +
     'c.data.location, c.data["from"] AS sender, c.data["end"] AS endTime, c.data.isAllDay, ' +
-    "c.data.isRead, c.data.isCancelled, c.data.calendar FROM c" +
+    "c.data.isRead, c.data.isCancelled, c.data.calendar, c.data.categories, c.data.isFlagged, c.data.folder FROM c" +
     (where.length ? ` WHERE ${where.join(" AND ")}` : "") +
     ` ORDER BY c.dateTime ${filter.order === "oldest" ? "ASC" : "DESC"} OFFSET @offset LIMIT @limit`;
   return { query, parameters };

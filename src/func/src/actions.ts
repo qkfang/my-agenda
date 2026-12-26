@@ -1,0 +1,146 @@
+import { IntegrationError } from "./errors.js";
+import { changeItem, toEventItem } from "./items.js";
+import type { AgendaItem, ItemStore, ItemType, Mailbox } from "./items.js";
+import type { EventInput, Place, Writer } from "./writer.js";
+
+export type Action =
+  | { type: "email"; action: "read" | "flag"; id: string; value: boolean }
+  | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string }
+  | { type: "email"; action: "move"; id: string; folderId: string }
+  | { type: "calendar"; action: "create"; mailbox: string; calendarId: string; event: EventInput }
+  | { type: "calendar"; action: "update"; id: string; event: EventInput }
+  | { type: "calendar"; action: "delete"; id: string };
+
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+function invalid(reason: string): IntegrationError {
+  return new IntegrationError(`Invalid request: ${reason}.`, 400);
+}
+
+function text(value: unknown, field: string, maximum: number, minimum = 1): string {
+  const result = typeof value === "string" ? value.trim() : undefined;
+  // Control characters are never valid in these values.
+  if (result === undefined || result.length < minimum || result.length > maximum || /[\u0000-\u001f]/.test(result)) {
+    throw invalid(`"${field}" needs ${minimum}-${maximum} characters on one line`);
+  }
+  return result;
+}
+
+function flag(value: unknown, field: string): boolean {
+  if (typeof value !== "boolean") throw invalid(`"${field}" must be true or false`);
+  return value;
+}
+
+function time(value: unknown, field: string): string {
+  const real = typeof value === "string" && TIME.test(value) && !Number.isNaN(Date.parse(value)) &&
+    new Date(value).toISOString().startsWith(value.slice(0, 19));
+  if (!real) throw invalid(`"${field}" must be a UTC time such as 2026-12-27T01:00:00Z`);
+  return value;
+}
+
+function eventInput(value: unknown): EventInput {
+  const event = (value ?? {}) as Record<string, unknown>;
+  const result = {
+    subject: text(event.subject, "subject", 255),
+    start: time(event.start, "start"),
+    end: time(event.end, "end"),
+    isAllDay: flag(event.isAllDay, "isAllDay"),
+    location: text(event.location ?? "", "location", 255, 0),
+  };
+  if (result.end <= result.start) throw invalid("the event must end after it starts");
+  if (result.isAllDay && ![result.start, result.end].every((item) => item.endsWith("T00:00:00Z"))) {
+    throw invalid("an all-day event starts and ends at midnight");
+  }
+  return result;
+}
+
+export function parseAction(value: unknown): Action {
+  const body = (value ?? {}) as Record<string, unknown>;
+  const { type, action } = body;
+  const id = () => {
+    if (typeof body.id !== "string" || !/^[0-9a-f]{64}$/.test(body.id)) throw invalid("\"id\" is not an item ID");
+    return body.id;
+  };
+  if (type === "email") {
+    if (action === "read" || action === "flag") return { type, action, id: id(), value: flag(body.value, "value") };
+    if (action === "addCategory" || action === "removeCategory") {
+      return { type, action, id: id(), category: text(body.category, "category", 100) };
+    }
+    if (action === "move") return { type, action, id: id(), folderId: text(body.folderId, "folderId", 1024) };
+  }
+  if (type === "calendar") {
+    if (action === "create") {
+      return {
+        type, action, mailbox: text(body.mailbox, "mailbox", 40),
+        calendarId: text(body.calendarId, "calendarId", 1024), event: eventInput(body.event),
+      };
+    }
+    if (action === "update") return { type, action, id: id(), event: eventInput(body.event) };
+    if (action === "delete") return { type, action, id: id() };
+  }
+  throw invalid("unknown action");
+}
+
+export interface Dependencies {
+  store: ItemStore;
+  /** Signs in to the mailbox with permission to change it. */
+  open(mailbox: string): Promise<{ writer: Writer; mailbox: Mailbox }>;
+  now?: Date;
+}
+
+/** Changes the mailbox first, then the saved item, so the web app shows the result at once. */
+export async function applyAction(action: Action, { store, open, now = new Date() }: Dependencies) {
+  const changedAt = now.toISOString();
+  const find = (list: Place[], id: string, field: string) => {
+    const place = list.find((item) => item.id === id);
+    if (!place) throw invalid(`"${field}" is not one of this mailbox's choices`);
+    return place;
+  };
+
+  if (action.action === "create") {
+    const { writer, mailbox } = await open(action.mailbox);
+    const calendar = find(await writer.calendars(), action.calendarId, "calendarId");
+    const item = toEventItem(mailbox, calendar, await writer.createEvent(calendar.id, action.event), changedAt);
+    if (!await store.create(item)) await store.replace(item);
+    return { item };
+  }
+
+  const type: ItemType = action.type;
+  const item = await store.read(action.id, type);
+  if (!item) throw new IntegrationError("That item is not saved.", 404);
+  const { writer } = await open(item.mailbox.name);
+  const data = item.data as { calendar?: Place; folder?: Place };
+  const save = async (changed: AgendaItem) => {
+    await store.replace(changed);
+    return { item: changed };
+  };
+  const change = (changes: object) => save(changeItem(item, changes, changedAt));
+
+  switch (action.action) {
+    case "read":
+      await writer.setRead(item.sourceId, action.value);
+      return change({ isRead: action.value });
+    case "flag":
+      await writer.setFlag(item.sourceId, action.value);
+      return change({ isFlagged: action.value });
+    case "addCategory":
+    case "removeCategory":
+      return change({
+        categories: await writer.setCategory(item.sourceId, action.category, action.action === "addCategory"),
+      });
+    case "move": {
+      const folder = find(await writer.folders(), action.folderId, "folderId");
+      await writer.move(item.sourceId, folder, data.folder?.id);
+      return change({ folder });
+    }
+    case "update": {
+      const event = await writer.updateEvent(item.sourceId, action.event);
+      const updated = toEventItem(item.mailbox, data.calendar!, event, changedAt);
+      return save({ ...updated, id: item.id, sourceId: item.sourceId, fetchedAt: item.fetchedAt });
+    }
+    case "delete":
+      await writer.deleteEvent(item.sourceId);
+      await store.remove(item.id, type);
+      return { deleted: true };
+  }
+}

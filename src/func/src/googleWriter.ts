@@ -1,0 +1,91 @@
+import { CALENDAR, GMAIL, labelNames, toEvent, userLabels } from "./google.js";
+import type { GmailLabel, GoogleEvent } from "./google.js";
+import { sendJson } from "./http.js";
+import type { RequestOptions } from "./http.js";
+import { hasAttendees } from "./writer.js";
+import type { EventInput, Writer } from "./writer.js";
+
+export function googleWriter(token: string, options: RequestOptions = {}): Writer {
+  const headers = { Authorization: `Bearer ${token}` };
+  const gmail = (method: string, path: string, body?: unknown) =>
+    sendJson("Gmail", method, GMAIL + path, headers, body, options);
+  const calendar = (method: string, path: string, body?: unknown) =>
+    sendJson("Google Calendar", method, CALENDAR + path, headers, body, options);
+  const modify = (id: string, addLabelIds: string[], removeLabelIds: string[]) =>
+    gmail("POST", `messages/${encodeURIComponent(id)}/modify`, { addLabelIds, removeLabelIds });
+  const toggle = (id: string, label: string, on: boolean) =>
+    modify(id, on ? [label] : [], on ? [] : [label]);
+  const labels = async () => userLabels((await gmail("GET", "labels") as { labels?: GmailLabel[] }).labels);
+
+  // Google Calendar events are saved as "<calendar ID>/<event ID>".
+  const eventPath = (sourceId: string) => {
+    const slash = sourceId.lastIndexOf("/");
+    const calendarId = sourceId.slice(0, slash);
+    return {
+      calendarId,
+      path: `calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(sourceId.slice(slash + 1))}`,
+    };
+  };
+  // The unused one of date and dateTime is cleared, so an event can change to or from all-day.
+  const body = ({ subject, start, end, isAllDay, location }: EventInput) => {
+    const time = (value: string) => isAllDay
+      ? { date: value.slice(0, 10), dateTime: null }
+      : { date: null, dateTime: value };
+    return { summary: subject, location, start: time(start), end: time(end) };
+  };
+
+  return {
+    async folders() {
+      return [
+        { id: "INBOX", name: "Inbox" },
+        { id: "ARCHIVE", name: "Archive" },
+        ...[...await labels()].map(([id, name]) => ({ id, name })),
+      ];
+    },
+    async calendars() {
+      const { items = [] } = await calendar("GET", "users/me/calendarList?maxResults=250") as
+        { items?: { id: string; summary?: string; accessRole?: string }[] };
+      return items.filter((item) => item.accessRole === "owner" || item.accessRole === "writer")
+        .map(({ id, summary }) => ({ id, name: summary ?? "" }));
+    },
+    async setRead(id, isRead) {
+      await toggle(id, "UNREAD", !isRead);
+    },
+    async setFlag(id, isFlagged) {
+      await toggle(id, "STARRED", isFlagged);
+    },
+    async setCategory(id, category, add) {
+      const known = await labels();
+      let labelId = [...known].find(([, name]) => name.toLowerCase() === category.toLowerCase())?.[0];
+      if (!labelId && add) {
+        labelId = (await gmail("POST", "labels", { name: category }) as { id: string }).id;
+        known.set(labelId, category);
+      }
+      if (labelId) await toggle(id, labelId, add);
+      const message = await gmail("GET", `messages/${encodeURIComponent(id)}?format=minimal`) as
+        { labelIds?: string[] };
+      return labelNames(message.labelIds, known);
+    },
+    async move(id, folder, fromFolderId) {
+      // Gmail has labels instead of folders: moving swaps the Inbox or previous label for the new one.
+      const known = await labels();
+      const remove = fromFolderId && fromFolderId !== folder.id && known.has(fromFolderId) ? [fromFolderId] : [];
+      if (folder.id !== "INBOX") remove.push("INBOX");
+      await modify(id, folder.id === "ARCHIVE" ? [] : [folder.id], remove);
+    },
+    async createEvent(calendarId, input) {
+      return toEvent(calendarId, await calendar("POST",
+        `calendars/${encodeURIComponent(calendarId)}/events?sendUpdates=none`, body(input)) as GoogleEvent);
+    },
+    async updateEvent(sourceId, input) {
+      const { calendarId, path } = eventPath(sourceId);
+      hasAttendees(await calendar("GET", path));
+      return toEvent(calendarId, await calendar("PATCH", `${path}?sendUpdates=none`, body(input)) as GoogleEvent);
+    },
+    async deleteEvent(sourceId) {
+      const { path } = eventPath(sourceId);
+      hasAttendees(await calendar("GET", path));
+      await calendar("DELETE", `${path}?sendUpdates=none`);
+    },
+  };
+}

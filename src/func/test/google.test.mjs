@@ -9,7 +9,7 @@ function memoryFile(text) {
   return { text, async read() { return this.text; }, async write(value) { this.text = value; } };
 }
 
-test("signs in with PKCE and read-only scopes, then refreshes with the saved secret", async () => {
+test("signs in with PKCE and no send scope, then refreshes with the saved secret", async () => {
   const file = memoryFile();
   const forms = [];
   const fakeFetch = async (url, init) => {
@@ -27,7 +27,7 @@ test("signs in with PKCE and read-only scopes, then refreshes with the saved sec
 
   assert.equal(address, "me@gmail.com");
   assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
-  assert.ok(authorize.searchParams.get("scope").split(" ").every((scope) => scope.endsWith(".readonly")));
+  assert.ok(!/send|compose|mail\.google\.com\/$/.test(authorize.searchParams.get("scope")));
   assert.ok(forms[0].get("code_verifier"));
   assert.deepEqual(await getGoogleToken("client", file, "mail", { fetch: fakeFetch }),
     { token: "access-2", address: "me@gmail.com" });
@@ -46,13 +46,18 @@ test("maps Gmail messages and Google Calendar events to the shared snapshot shap
   const headers = (values) => Object.entries(values).map(([name, value]) => ({ name, value }));
   const snapshot = await pullGoogle("token", { now, fetch: async (input) => {
     const url = new URL(input);
+    if (url.pathname.endsWith("/labels")) {
+      return Response.json({ labels: [{ id: "INBOX", name: "INBOX", type: "system" },
+        { id: "Label_1", name: "Travel", type: "user" }] });
+    }
     if (url.pathname.endsWith("/messages")) {
       return url.searchParams.has("pageToken")
         ? Response.json({ messages: [{ id: "m2" }] })
         : Response.json({ messages: [{ id: "m1" }], nextPageToken: "2" });
     }
     if (url.pathname.endsWith("/messages/m1")) {
-      return Response.json({ id: "m1", internalDate: "1798192800000", labelIds: ["INBOX", "UNREAD"], payload: {
+      return Response.json({ id: "m1", internalDate: "1798192800000", labelIds: ["INBOX", "UNREAD", "STARRED", "Label_1"],
+        payload: {
         headers: headers({ Subject: "Hi", From: '"Lee, Ann" <ann@example.com>', To: "bob@example.com, Cat <c@x.com>" }),
         parts: [{ mimeType: "text/html", body: { data: encode("<p>Hello &amp; bye</p><style>p{}</style>") } },
           { mimeType: "application/pdf", filename: "a.pdf" }],
@@ -73,6 +78,7 @@ test("maps Gmail messages and Google Calendar events to the shared snapshot shap
   assert.deepEqual(first.from, { name: "Lee, Ann", address: "ann@example.com" });
   assert.deepEqual(first.to.map((entry) => entry.address), ["bob@example.com", "c@x.com"]);
   assert.deepEqual([first.body, first.isRead, first.hasAttachments], ["Hello & bye", false, true]);
+  assert.deepEqual([first.categories, first.isFlagged], [["Travel"], true]);
   assert.equal(second.body, "Plain");
   const [trip, meeting] = snapshot.calendars[0].events;
   assert.deepEqual([trip.id, trip.start, trip.isAllDay], ["c1/e1", "2026-12-28T00:00:00Z", true]);

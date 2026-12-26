@@ -2,9 +2,10 @@ import { app } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { findAccount, loadAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
+import { applyAction, parseAction } from "./actions.js";
 import { IntegrationError } from "./errors.js";
-import { pullAccount } from "./pull.js";
-import { snapshotFile } from "./storage.js";
+import { openMailbox, pullAccount } from "./pull.js";
+import { itemStore, snapshotFile } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -67,6 +68,31 @@ app.http("mailSnapshot", {
     const body = await snapshotFile(account.name).read();
     if (body === undefined) throw new IntegrationError("No snapshot yet; run a pull first.", 404);
     return { body, headers: { "Content-Type": "application/json" } };
+  }),
+});
+
+app.http("mailOptions", {
+  route: "options",
+  methods: ["GET"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const account = findAccount(await loadAccounts(), request.query.get("account") ?? undefined);
+    const { writer } = await openMailbox(account, false);
+    const [folders, calendars] = await Promise.all([writer.folders(), writer.calendars()]);
+    return { jsonBody: { folders, calendars } };
+  }),
+});
+
+app.http("mailActions", {
+  route: "actions",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const action = parseAction(await request.json().catch(() => undefined));
+    const store = itemStore();
+    if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
+    const open = async (name: string) => openMailbox(findAccount(await loadAccounts(), name), true);
+    return { jsonBody: await applyAction(action, { store, open }) };
   }),
 });
 

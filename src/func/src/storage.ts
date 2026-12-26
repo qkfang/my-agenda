@@ -72,6 +72,13 @@ export function itemStore(): ItemStore | undefined {
     async replace(item) {
       await items.item(item.id, item.type).replace(item);
     },
+    async remove(id, type) {
+      try {
+        await items.item(id, type).delete();
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
+      }
+    },
   };
 }
 

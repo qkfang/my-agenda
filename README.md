@@ -1,20 +1,22 @@
 # my-agenda
 
-Pulls emails and calendar events from several mailboxes into Azure Cosmos DB, with
-read-only access, and shows them in a private web app. Mailboxes can be personal
-Outlook / Hotmail, Microsoft 365 work or school, or Gmail.
+Pulls emails and calendar events from several mailboxes into Azure Cosmos DB and
+shows them in a private web app, where you can also organise mail and edit your
+calendar. Mailboxes can be personal Outlook / Hotmail, Microsoft 365 work or school,
+or Gmail.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  U[You, once per mailbox:<br/>register-app.ps1] -- sign-in --> A[(Private blobs<br/>sign-in tokens)]
+  U[You, once per mailbox:<br/>register-*.ps1] -- sign-in --> A[(Private blobs<br/>sign-in tokens)]
   T[Hourly timer / POST pull] --> F[Function App]
   A <--> F
-  F -- read only --> G[Microsoft Graph<br/>Gmail and Google Calendar]
+  F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
   F --> B[(Private blobs<br/>snapshots)]
   F --> C[(Cosmos DB<br/>events)]
   C -- read only --> W[Web app]
+  W -- changes --> F
   Y[You, signed in with Entra ID] --> W
 ```
 
@@ -68,21 +70,25 @@ account keys disabled) and a web app on the Free (F1) App Service plan.
 
 ## Mailboxes
 
-`register-app.ps1` adds a mailbox to `src/func/data/accounts.json`, registers its
-app and opens the browser to sign in:
+Each type has a script that adds a mailbox to `src/func/data/accounts.json`,
+registers the app if needed and opens the browser to sign in:
 
 ```powershell
-.\infra\register-app.ps1 -Name hotmail
-.\infra\register-app.ps1 -Name work -Provider microsoft365
-.\infra\register-app.ps1 -Name gmail -Provider gmail -ClientId <Google client ID>
+.\infra\register-outlook.ps1 -Name hotmail
+.\infra\register-m365.ps1 -Name work
+.\infra\register-gmail.ps1 -Name gmail -ClientId <Google client ID>
 .\deploy\publish-func.ps1   # the Function App reads the list it was published with
 ```
 
-| Provider | Account | App registration |
-| --- | --- | --- |
-| `outlook` (default) | Personal Outlook / Hotmail | `sp-my-agenda-<name>` in your tenant, no secret |
-| `microsoft365` | Work or school | `sp-my-agenda-<name>` in your tenant, multi-tenant, no secret |
-| `gmail` | Google | OAuth client you create in Google Cloud Console |
+| Script | Provider | Account | App registration, one per type |
+| --- | --- | --- | --- |
+| `register-outlook.ps1` | `outlook` | Personal Outlook / Hotmail | `sp-my-agenda-outlook` in your tenant, no secret |
+| `register-m365.ps1` | `microsoft365` | Work or school | `sp-my-agenda-microsoft365` in your tenant, multi-tenant, no secret |
+| `register-gmail.ps1` | `gmail` | Google | OAuth client you create in Google Cloud Console |
+
+Another mailbox of the same type reuses the client ID already in `accounts.json`,
+even if that app has an older name. Each mailbox still has its own sign-in, stored as
+`<name>.json` in the `mail-auth` blob container.
 
 Names use lowercase letters, digits and hyphens. To sign in again, run the same
 command again. To remove a mailbox, delete its entry from `accounts.json` and
@@ -94,12 +100,13 @@ administrator will usually need to grant consent before you can sign in.
 **Gmail:** in the [Google Cloud Console](https://console.cloud.google.com/):
 
 1. Create a project and enable the **Gmail API** and **Google Calendar API**.
-2. Configure the OAuth consent screen (external), with the scopes `gmail.readonly`
-   and `calendar.readonly`. **Publish it to production**: in testing mode, Google
-   expires the sign-in after 7 days. For your own use, you can continue past the
-   "unverified app" warning.
+2. Configure the OAuth consent screen (external), with the scopes `gmail.modify`,
+   `calendar.readonly` and `calendar.events`. **Publish it to production**: in testing
+   mode, Google expires the sign-in after 7 days. For your own use, you can continue
+   past the "unverified app" warning.
 3. Create an OAuth client of type **Desktop app**. Pass its ID to
-   `register-app.ps1`, and enter its secret when asked.
+   `register-gmail.ps1`, and enter its secret when asked. Later Gmail mailboxes reuse
+   the client, so leave out `-ClientId`.
 
 The secret is stored with the sign-in in private blob storage, not in this
 repository or the app settings.
@@ -113,7 +120,40 @@ dates, search, and open any record to see all its fields and JSON.
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
 
-To run it on your computer against the deployed database (uses your `az login`):
+### Changes you can make
+
+| On | Actions |
+| --- | --- |
+| Email | Mark read or unread, flag (Gmail star), add or remove categories, move to a folder |
+| Calendar | Create, edit and delete events |
+
+Changes are made in the mailbox itself and saved to Cosmos DB at once. Nothing sends
+mail or invitations:
+
+- You cannot send, reply to or delete mail. Deleted Items and Trash are not offered
+  as folders.
+- Events with attendees cannot be edited or deleted here, because that would notify
+  them.
+- Editing or deleting a repeating event changes only that occurrence.
+- Gmail has labels instead of categories and folders: both lists show your labels.
+  Moving swaps the Inbox label, or the folder you last moved to, for the new one.
+- A moved email stays listed with its new folder, but pulls read only the Inbox, so
+  later changes to it are not picked up.
+
+A mailbox must allow changes first. Sign-ins made before this feature, or a
+"Sign in to this mailbox again" message, are fixed by registering it again with the
+script for its type:
+
+```powershell
+.\infra\register-outlook.ps1 -Name hotmail
+```
+
+Pulls ask only for read access. Changes use `Mail.ReadWrite` and
+`Calendars.ReadWrite`, which cannot send mail. For Gmail, the narrowest scope that
+can label mail, `gmail.modify`, would also permit sending; this app never does.
+
+To run the web app on your computer against the deployed database (uses your
+`az login`):
 
 ```powershell
 Set-Location .\src\web
@@ -123,6 +163,9 @@ $env:COSMOS_DATABASE = "myag"
 $env:COSMOS_CONTAINER = "events"
 npm start   # http://localhost:8080, reachable only from this computer
 ```
+
+Run this way it is read-only. To allow changes, also set `$env:FUNCTION_URL` and
+`$env:FUNCTION_KEY` to the Function App's address and function key.
 
 ## Function App
 
@@ -138,6 +181,11 @@ Invoke-RestMethod "$base/snapshot?account=hotmail" -Headers @{ "x-functions-key"
 | `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every hour |
+| `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
+| `POST /api/actions` | Make one change; used by the web app (`src/func/src/actions.ts`) |
+
+Anyone with the function key can use these, including making changes. The web app
+keeps a copy of the key in its settings.
 
 A mailbox that fails does not stop the others: its entry in the response has an
 `error`. The request itself fails only if every mailbox fails.
@@ -189,9 +237,9 @@ snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 
 - **Signing in again:** if you change your password, revoke access or leave the app
   stopped for months, that mailbox returns HTTP 409. Register it again.
-- **Tokens:** the `mail-auth` blob container holds the sign-ins, which can read your
-  mailboxes. Only the Function App and the person who deployed get access to it.
-  Azurite stores it unencrypted on your computer.
+- **Tokens:** the `mail-auth` blob container holds the sign-ins, which can read and
+  change your mailboxes. Only the Function App and the person who deployed get access
+  to it. Azurite stores it unencrypted on your computer.
 - **Revoking access:** remove the app at
   <https://account.live.com/consent/Manage> (personal Microsoft),
   <https://myapps.microsoft.com> (work) or

@@ -6,7 +6,11 @@ const DAY = 86_400_000;
 const MAIL_DAYS = 7;
 const CALENDAR_DAYS = 30;
 const MAX_PAGES = 100;
-const GRAPH = "https://graph.microsoft.com/v1.0/";
+export const GRAPH = "https://graph.microsoft.com/v1.0/";
+// Immutable IDs stay the same when an item moves, so saved items are not duplicated.
+export const PREFER = 'outlook.timezone="UTC", outlook.body-content-type="text", IdType="ImmutableId"';
+export const EVENT_FIELDS = "id,iCalUId,seriesMasterId,subject,start,end,isAllDay,isCancelled,location,organizer," +
+  "showAs,responseStatus,webLink";
 
 interface Address { emailAddress?: { name?: string; address?: string } }
 interface GraphTime { dateTime: string }
@@ -24,8 +28,10 @@ interface Message {
   bodyPreview?: string;
   body?: { content?: string };
   webLink?: string;
+  categories?: string[];
+  flag?: { flagStatus?: string };
 }
-interface CalendarEvent {
+export interface CalendarEvent {
   id: string;
   iCalUId?: string;
   seriesMasterId?: string;
@@ -70,7 +76,7 @@ export async function pullSnapshot(token: string, options: RequestOptions = {}):
     $filter: `receivedDateTime ge ${mailStart}`,
     $orderby: "receivedDateTime desc",
     $select: "id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime," +
-      "isRead,hasAttachments,bodyPreview,body,webLink",
+      "isRead,hasAttachments,bodyPreview,body,webLink,categories,flag",
     $top: "50",
   });
   const calendars: Snapshot["calendars"] = [];
@@ -80,8 +86,7 @@ export async function pullSnapshot(token: string, options: RequestOptions = {}):
     const events = await list<CalendarEvent>(`me/calendars/${encodeURIComponent(id)}/calendarView`, {
       startDateTime: pulledAt,
       endDateTime: calendarEnd,
-      $select: "id,iCalUId,seriesMasterId,subject,start,end,isAllDay,isCancelled,location,organizer," +
-        "showAs,responseStatus,webLink",
+      $select: EVENT_FIELDS,
       $top: "100",
     });
     calendars.push({ id, name: name ?? "", events: events.map(toEvent) });
@@ -95,14 +100,10 @@ export async function pullSnapshot(token: string, options: RequestOptions = {}):
   };
 }
 
-async function getAll<T extends { id: string }>(
+export async function getAll<T extends { id: string }>(
   path: string, token: string, options: RequestOptions,
 ): Promise<T[]> {
-  const headers = {
-    Authorization: `Bearer ${token}`,
-    // Immutable IDs stay the same when an item moves, so saved items are not duplicated.
-    Prefer: 'outlook.timezone="UTC", outlook.body-content-type="text", IdType="ImmutableId"',
-  };
+  const headers = { Authorization: `Bearer ${token}`, Prefer: PREFER };
   const items: T[] = [];
   let next: string | undefined = GRAPH + path;
   for (let page = 0; next; page++) {
@@ -135,10 +136,13 @@ function toEmail(message: Message) {
     preview: message.bodyPreview,
     body: message.body?.content,
     webLink: message.webLink,
+    categories: message.categories ?? [],
+    isFlagged: message.flag?.flagStatus === "flagged",
+    folder: { id: "inbox", name: "Inbox" },
   };
 }
 
-function toEvent(event: CalendarEvent) {
+export function toEvent(event: CalendarEvent) {
   return {
     id: event.id,
     iCalUId: event.iCalUId,

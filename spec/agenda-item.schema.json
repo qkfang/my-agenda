@@ -72,8 +72,20 @@
         "hasAttachments": { "type": "boolean" },
         "preview": { "type": "string" },
         "body": { "type": "string", "maxLength": 400000, "description": "Plain text." },
-        "webLink": { "type": "string" }
+        "webLink": { "type": "string" },
+        "categories": { "type": "array", "items": { "type": "string" }, "description": "Outlook categories or Gmail labels." },
+        "isFlagged": { "type": "boolean", "description": "Flagged in Outlook or starred in Gmail." },
+        "folder": {
+          "$ref": "#/$defs/place",
+          "description": "Inbox for pulled mail; the destination after a move in the web app."
+        }
       }
+    },
+    "place": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
     },
     "calendarEvent": {
       "type": "object",
@@ -92,12 +104,7 @@
         "showAs": { "type": "string" },
         "response": { "type": "string" },
         "webLink": { "type": "string" },
-        "calendar": {
-          "type": "object",
-          "required": ["id", "name"],
-          "additionalProperties": false,
-          "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
-        }
+        "calendar": { "$ref": "#/$defs/place" }
       }
     }
   }

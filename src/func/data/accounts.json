@@ -1,7 +1,12 @@
 {
   "accounts": [
     {
-      "name": "hotmail",
+      "name": "hotmail-qkfang",
+      "provider": "outlook",
+      "clientId": "19fd09cb-658a-4970-9dc5-be437333d7d0"
+    },
+    {
+      "name": "hotmail-alibobo5",
       "provider": "outlook",
       "clientId": "19fd09cb-658a-4970-9dc5-be437333d7d0"
     }

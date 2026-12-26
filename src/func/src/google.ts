@@ -9,14 +9,19 @@ import { getJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
 import type { TextFile } from "./storage.js";
 
+/**
+ * Google has no narrower scope than gmail.modify for labels. It also permits sending,
+ * which this app never does.
+ */
 export const GOOGLE_SCOPES = [
-  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/calendar.readonly",
+  "https://www.googleapis.com/auth/calendar.events",
 ];
 const AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN = "https://oauth2.googleapis.com/token";
-const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
-const CALENDAR = "https://www.googleapis.com/calendar/v3/";
+export const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
+export const CALENDAR = "https://www.googleapis.com/calendar/v3/";
 const MAX_PAGES = 100;
 const PARALLEL = 5;
 
@@ -123,7 +128,7 @@ interface GmailMessage {
   payload?: Part;
 }
 interface GoogleTime { date?: string; dateTime?: string }
-interface GoogleEvent {
+export interface GoogleEvent {
   id: string;
   iCalUID?: string;
   recurringEventId?: string;
@@ -136,6 +141,16 @@ interface GoogleEvent {
   transparency?: string;
   attendees?: { self?: boolean; responseStatus?: string }[];
   htmlLink?: string;
+}
+export interface GmailLabel { id: string; name: string; type?: string }
+
+/** Labels the user made, which are what this app shows as categories and folders. */
+export function userLabels(labels: GmailLabel[] = []): Map<string, string> {
+  return new Map(labels.filter((label) => label.type === "user").map((label) => [label.id, label.name]));
+}
+
+export function labelNames(labelIds: string[] = [], labels: Map<string, string>): string[] {
+  return labelIds.flatMap((id) => labels.get(id) ?? []);
 }
 
 export async function pullGoogle(token: string, options: RequestOptions = {}): Promise<Snapshot> {
@@ -157,6 +172,8 @@ export async function pullGoogle(token: string, options: RequestOptions = {}): P
     return items;
   }
 
+  const labels = userLabels((await getJson("Gmail", `${GMAIL}labels`, headers, options) as
+    { labels?: GmailLabel[] }).labels);
   const ids = await list<{ id: string }>("Gmail", `${GMAIL}messages`, {
     q: `after:${Math.floor(Date.parse(mailStart) / 1000)}`, labelIds: "INBOX", maxResults: "100",
   }, "messages");
@@ -164,7 +181,7 @@ export async function pullGoogle(token: string, options: RequestOptions = {}): P
   for (let start = 0; start < ids.length; start += PARALLEL) {
     emails.push(...await Promise.all(ids.slice(start, start + PARALLEL).map(async ({ id }) =>
       toEmail(await getJson("Gmail", `${GMAIL}messages/${encodeURIComponent(id)}?format=full`,
-        headers, options) as GmailMessage))));
+        headers, options) as GmailMessage, labels))));
   }
 
   const calendars: Snapshot["calendars"] = [];
@@ -185,7 +202,7 @@ export async function pullGoogle(token: string, options: RequestOptions = {}): P
   };
 }
 
-function toEmail(message: GmailMessage): Email {
+function toEmail(message: GmailMessage, labels: Map<string, string>): Email {
   const header = (name: string) =>
     message.payload?.headers?.find((item) => item.name.toLowerCase() === name)?.value;
   const parts = flatten(message.payload);
@@ -208,10 +225,13 @@ function toEmail(message: GmailMessage): Email {
     preview: message.snippet,
     body: text("text/plain") ?? (html === undefined ? undefined : plainText(html)),
     webLink: `https://mail.google.com/mail/u/0/#all/${message.id}`,
+    categories: labelNames(message.labelIds, labels),
+    isFlagged: Boolean(message.labelIds?.includes("STARRED")),
+    folder: { id: "inbox", name: "Inbox" },
   };
 }
 
-function toEvent(calendarId: string, event: GoogleEvent): AgendaEvent {
+export function toEvent(calendarId: string, event: GoogleEvent): AgendaEvent {
   const response = event.attendees?.find((attendee) => attendee.self)?.responseStatus;
   return {
     // One event can appear in several calendars with the same ID.

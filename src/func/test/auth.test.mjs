@@ -62,7 +62,7 @@ async function signIn(file, expiresIn) {
   return { authorize, requests, username };
 }
 
-test("sign-in uses the consumers authority, PKCE and read-only scopes, without a secret", async () => {
+test("sign-in uses the consumers authority, PKCE and no send permission, without a secret", async () => {
   const file = memoryFile();
   const { authorize, requests, username } = await signIn(file, 3600);
   assert.equal(username, "me@hotmail.com");
@@ -70,8 +70,10 @@ test("sign-in uses the consumers authority, PKCE and read-only scopes, without a
   assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
   assert.equal(new URL(authorize.searchParams.get("redirect_uri")).hostname, "localhost");
   const scope = authorize.searchParams.get("scope");
-  for (const name of ["Mail.Read", "Calendars.Read", "offline_access"]) assert.ok(scope.includes(name), name);
-  assert.ok(!/Write|Send/.test(scope));
+  for (const name of ["Mail.Read", "Calendars.Read", "Mail.ReadWrite", "Calendars.ReadWrite", "offline_access"]) {
+    assert.ok(scope.split(" ").some((item) => item.endsWith(name)), name);
+  }
+  assert.ok(!/Send/.test(scope));
   assert.ok(requests[0].form.get("code_verifier"));
   assert.equal(requests[0].form.get("client_secret"), null);
   assert.ok(file.text.includes("refresh-1"));
