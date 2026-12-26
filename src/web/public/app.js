@@ -54,6 +54,8 @@ const chatLog = document.querySelector("#chat-log");
 const chatHint = document.querySelector("#chat-hint");
 const chatForm = document.querySelector("#chat-form");
 const newChat = document.querySelector("#new-chat");
+const chatList = document.querySelector("#chats");
+const chatsStatus = document.querySelector("#chats-status");
 const spamPage = document.querySelector("#spam-page");
 const spamFilters = document.querySelector("#spam-filters");
 const spamList = document.querySelector("#spam-items");
@@ -67,11 +69,13 @@ const spamNot = document.querySelector("#spam-not");
 const spamReport = document.querySelector("#spam-report");
 const spamDelete = document.querySelector("#spam-delete");
 
-const ASSISTANT = "assistant-agent";
-// The conversation, as the agent service knows it.
-let chat = {};
+// The saved chat open on the Assistant tab; null until a new one's first message is saved.
+let chatId = null;
+// Raised when another chat is opened, so late replies to the earlier one are not shown.
+let chatRequest = 0;
+let chatsRequest = 0;
 let chatBusy = false;
-// The changes proposed in the chat, by action ID.
+// The changes proposed in the open chat, by action ID.
 const chatCards = new Map();
 
 const HOME_LIST = 10;
@@ -1780,56 +1784,141 @@ function addMessage(who, text) {
   return line;
 }
 
-async function pendingProposals() {
-  const { pending } = await api("/api/approvals");
-  return pending.filter((entry) => entry.requestedBy === ASSISTANT);
-}
-
 function setChatBusy(busy) {
   chatBusy = busy;
   chatForm.querySelector("button").disabled = busy;
-  newChat.disabled = busy;
+}
+
+function markOpenChat() {
+  for (const entry of chatList.querySelectorAll("button")) {
+    if (entry.dataset.id === chatId) entry.setAttribute("aria-current", "true");
+    else entry.removeAttribute("aria-current");
+  }
+}
+
+async function loadChats() {
+  const request = ++chatsRequest;
+  try {
+    const chats = await api("/api/chat");
+    if (request !== chatsRequest) return;
+    chatList.replaceChildren(...chats.map(({ id, title, updatedAt }) => {
+      const entry = button(undefined, () => openChat(id));
+      entry.dataset.id = id;
+      entry.append(element("span", title), element("span", when(updatedAt), "about"));
+      const line = element("li");
+      line.append(entry);
+      return line;
+    }));
+    chatsStatus.textContent = chats.length ? "" : "No saved chats yet.";
+    markOpenChat();
+  } catch (error) {
+    if (request !== chatsRequest) return;
+    chatsStatus.textContent = `Could not load your chats: ${error.message}`;
+  }
+}
+
+function addWorking() {
+  addMessage("assistant", "Working…").classList.add("working");
+}
+
+function chatFailed(error) {
+  chatLog.querySelector(".working")?.remove();
+  addMessage("assistant", error.message).querySelector("p").className = "failed";
+  setChatBusy(false);
+}
+
+function renderChat({ messages, running }) {
+  chatCards.clear();
+  chatLog.replaceChildren();
+  chatHint.hidden = messages.length > 0;
+  for (const { role, text, failed, actions } of messages) {
+    const line = addMessage(role, text);
+    if (failed) line.querySelector("p").className = "failed";
+    for (const entry of actions) {
+      const card = element("div", undefined, "card");
+      chatCards.set(entry.id, card);
+      renderCard(entry);
+      line.append(card);
+    }
+  }
+  if (running) addWorking();
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  setChatBusy(running);
+}
+
+/** Shows a saved chat, and if a reply is on the way, waits for it. */
+async function followChat(id, request) {
+  const deadline = Date.now() + POLL_FOR;
+  let errors = 0;
+  let shown = false;
+  for (;;) {
+    try {
+      const chat = await api(`/api/chat?${new URLSearchParams({ id })}`);
+      if (request !== chatRequest) return;
+      errors = 0;
+      if (!shown || !chat.running) renderChat(chat);
+      shown = true;
+      if (!chat.running) break;
+    } catch (error) {
+      if (request !== chatRequest) return;
+      // One failed check must not lose sight of a reply that is still coming.
+      if (++errors >= 3) throw error;
+    }
+    if (Date.now() > deadline) throw new Error("The assistant is still working. Open this chat again later.");
+    await new Promise((resolve) => setTimeout(resolve, POLL_EVERY));
+    if (request !== chatRequest) return;
+  }
+  // The number waiting for approval may have changed, and the chat moves to the top.
+  loadApprovals();
+  loadChats();
+}
+
+/** Clears the conversation to show another chat, or with null a new one. */
+function showChat(id) {
+  chatId = id;
+  chatRequest++;
+  chatCards.clear();
+  chatLog.replaceChildren();
+  chatHint.hidden = id !== null;
+  setChatBusy(id !== null);
+  markOpenChat();
+  chatForm.elements.message.focus();
+}
+
+async function openChat(id) {
+  showChat(id);
+  addWorking();
+  try {
+    await followChat(id, chatRequest);
+  } catch (error) {
+    chatFailed(error);
+  }
 }
 
 async function sendChat() {
   const message = chatForm.elements.message.value.trim();
   if (!message || chatBusy) return;
+  const request = ++chatRequest;
   setChatBusy(true);
   chatForm.reset();
   chatHint.hidden = true;
   addMessage("user", message);
-  const answer = addMessage("assistant", "Working…");
-  const text = answer.querySelector("p");
-  // What the agent proposes is found by what is new in the queue afterwards.
-  const earlier = await pendingProposals().then((list) => new Set(list.map((entry) => entry.id))).catch(() => undefined);
+  addWorking();
+  let sent = false;
   try {
-    let run = await api("/api/chat",
-      { message, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...chat });
-    const { sessionId } = run;
-    run = await followRun(run, "/api/chat", "The assistant is still working. Check the Approvals tab later.");
-    if (run.status !== "completed") throw new Error(run.error ?? "The assistant did not reply.");
-    chat = { previousResponseId: run.id, sessionId: run.sessionId ?? sessionId };
-    text.textContent = run.reply || "(No reply.)";
+    const { id } = await api("/api/chat",
+      { message, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...(chatId && { chatId }) });
+    sent = true;
+    loadChats();
+    if (request !== chatRequest) return;
+    chatId = id;
+    await followChat(id, request);
   } catch (error) {
-    text.textContent = error.message;
-    text.className = "failed";
+    if (request !== chatRequest) return;
+    // Kept, so that it can be sent again.
+    if (!sent) chatForm.elements.message.value = message;
+    chatFailed(error);
   }
-  // Also after a failure, as a change may have been proposed before it.
-  try {
-    if (!earlier) throw new Error("The queue could not be read.");
-    const proposed = (await pendingProposals()).filter((entry) => !earlier.has(entry.id));
-    for (const entry of proposed) {
-      const card = element("div", undefined, "card");
-      chatCards.set(entry.id, card);
-      renderCard(entry);
-      answer.append(card);
-    }
-    if (proposed.length) loadApprovals();
-  } catch {
-    text.textContent += " Check the Approvals tab for any proposed changes.";
-  }
-  chatScroll.scrollTop = chatScroll.scrollHeight;
-  setChatBusy(false);
 }
 
 /** Local midnight, `days` from today. */
@@ -2046,6 +2135,7 @@ function navigate() {
   if (page === "#spam") loadSpam();
   if (page === "#assistant") {
     chatForm.elements.message.focus();
+    loadChats();
     // A proposal may have been decided on the Approvals tab.
     if (chatCards.size) loadApprovals();
   }
@@ -2327,13 +2417,7 @@ chatForm.elements.message.addEventListener("keydown", (event) => {
   event.preventDefault();
   sendChat();
 });
-newChat.addEventListener("click", () => {
-  chat = {};
-  chatCards.clear();
-  chatLog.replaceChildren();
-  chatHint.hidden = false;
-  chatForm.elements.message.focus();
-});
+newChat.addEventListener("click", () => showChat(null));
 spamFilters.addEventListener("input", () => {
   // Never act on emails chosen under a different filter.
   spamSelected.clear();

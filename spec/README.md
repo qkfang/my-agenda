@@ -16,6 +16,8 @@
   agenda items; see `src/func/src/mailboxes.ts`, `src/func/src/newMailbox.ts` and
   `src/func/src/colors.ts`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
+- The `chats` container (partition key `/type`) holds the assistant's saved conversations;
+  see `Chat` in `src/func/src/assistant.ts`.
 - The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
   in `src/func/src/queue.ts`.
 - A completed action updates the item. Saving a draft adds none, as pulls read only the

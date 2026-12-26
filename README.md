@@ -65,7 +65,7 @@ This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscripti
 creating the group if needed, and prints each resource's status while it runs.
 
 It includes a serverless Cosmos DB account (`myag` database, `events`, `spam`,
-`archive`, `config`, `actions` and `leases` containers, account keys disabled) and a web
+`archive`, `config`, `chats`, `actions` and `leases` containers, account keys disabled) and a web
 app on the Free (F1) App Service plan.
 
 It also creates a Microsoft Foundry resource (`foundry-myag`, project `proj-myag`,
@@ -349,7 +349,15 @@ Nothing happens until you approve. An approved draft is saved in the mailbox's D
 folder, for you to check and send from your mail app; nothing is ever sent.
 
 Times are read in your browser's time zone. Enter sends a message and Shift+Enter starts a
-new line. The agent remembers the conversation until **New chat** or a reload of the page.
+new line.
+
+Chats are saved. They are all listed beside the conversation, latest first, by their first
+message: open one to read it or continue it, or choose **New chat**. A reply is saved even
+if you leave before it arrives, and appears when you open the chat. A chat continues in its
+hosted agent session; if Foundry no longer has it, the last 20 messages are sent again to
+a new one, without what the agent had read from your mail or web pages. The app cannot
+delete chats: to remove one, delete its items in the Cosmos DB `chats` container (Data
+Explorer in the portal).
 
 - The agent only holds the key of the `mailProposals` function, so it cannot approve its
   own proposals, even if an email it reads tries to instruct it. Read a draft and its
@@ -617,8 +625,9 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"spam"` checks spam; returns its run ID at once |
 | `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=spam` for a spam agent run |
 | `POST /api/spam-labels` | Save the spam agent's `Spam` or `Normal` label |
-| `POST /api/chat` | Send the [assistant](#assistant) a message (`message`, `timeZone`, and to continue, `previousResponseId` and `sessionId`); returns its run ID at once |
-| `GET /api/chat/<id>` | The run's `status`, and its `reply` when completed |
+| `GET /api/chat` | The saved [assistant](#assistant) chats, latest first |
+| `POST /api/chat` | Send the assistant a message (`message`, `timeZone`, and to continue a chat, `chatId`); returns the chat's `id` at once |
+| `GET /api/chat/<id>` | The chat's messages with their proposed changes, and whether a reply is still `running`. Saves a finished reply |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
 | `mailActionSweep` | Every 5 minutes, carry out any approved changes left waiting |
 
@@ -818,6 +827,11 @@ The `config` container holds one item per mailbox (`id` is its name, partition k
 It also holds one item of type `account` for each mailbox
 added from the Control plane: `provider`, `clientId`, `address` and `addedAt`.
 The item `colors` of type `settings` holds the web app's [tag colors](#tag-colors).
+
+The `chats` container holds the [assistant](#assistant) chats (partition key `/type` is
+`chat`). Each has one item, with its `title` and the hosted session that continues it, and
+one for each message (`chatId`, `position`), with the IDs of the actions it proposed.
+Messages can quote your mail.
 
 ## Run the Function App locally
 

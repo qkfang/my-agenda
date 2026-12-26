@@ -130,6 +130,22 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       }
     }
 
+    // The assistant's saved conversations.
+    resource chats 'containers' = {
+      name: 'chats'
+      properties: {
+        resource: {
+          id: 'chats'
+          partitionKey: { paths: ['/type'], kind: 'Hash' }
+          indexingPolicy: {
+            includedPaths: [{ path: '/*' }]
+            // Message text is not searched.
+            excludedPaths: [{ path: '/text/?' }]
+          }
+        }
+      }
+    }
+
     // The action queue: every change to a mailbox, waiting for review or already carried out.
     resource actions 'containers' = {
       name: 'actions'
@@ -203,6 +219,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONFIG_CONTAINER', value: cosmos::database::config.name }
         { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmos::database::archive.name }
         { name: 'COSMOS_SPAM_CONTAINER', value: cosmos::database::spam.name }
+        { name: 'COSMOS_CHATS_CONTAINER', value: cosmos::database::chats.name }
         // The change feed trigger signs in with the Function App's identity.
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }

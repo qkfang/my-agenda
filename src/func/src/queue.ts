@@ -52,6 +52,8 @@ export interface ActionStore {
   replace(action: QueuedAction): Promise<QueuedAction | undefined>;
   /** Oldest first. */
   list(status: Status): Promise<QueuedAction[]>;
+  /** What an agent proposed between two times, oldest first. */
+  proposals(requestedBy: string, since: string, until: string): Promise<QueuedAction[]>;
 }
 
 export function parseRequester(value: unknown): Requester {

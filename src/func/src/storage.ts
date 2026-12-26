@@ -1,9 +1,10 @@
 import { CosmosClient } from "@azure/cosmos";
-import type { Container } from "@azure/cosmos";
+import type { Container, OperationInput } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AccountStore, AddedAccount } from "./accounts.js";
+import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
 import type { AgendaItem, ItemStore, SpamStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
@@ -233,7 +234,74 @@ export function actionStore(): ActionStore | undefined {
       };
       return (await actions.items.query<QueuedAction>(query).fetchAll()).resources;
     },
+    async proposals(requestedBy, since, until) {
+      const query = {
+        query: "SELECT * FROM c WHERE c.requestedBy = @by AND c.createdAt >= @since AND c.createdAt <= @until " +
+          "ORDER BY c.createdAt",
+        parameters: [{ name: "@by", value: requestedBy }, { name: "@since", value: since },
+          { name: "@until", value: until }],
+      };
+      return (await actions.items.query<QueuedAction>(query).fetchAll()).resources;
+    },
   };
+}
+
+/**
+ * The assistant's saved conversations. Each message is an item of its own, so a chat can grow without
+ * limit. They share a partition with their chat, so a turn is saved whole or not at all.
+ */
+export function chatStoreIn(chats: Container): ChatStore {
+  // Messages are only ever added, so those not yet saved are the ones after the first "saved".
+  const added = ({ id, messages, saved = 0 }: Chat) => messages.slice(saved).map((message, index) => ({
+    operationType: "Create" as const,
+    resourceBody: { ...message, id: `${id}:${saved + index}`, type: "chat", chatId: id, position: saved + index },
+  }));
+  const header = ({ messages, _etag, ...chat }: Chat) => ({ ...chat, saved: messages.length });
+
+  async function save(operations: OperationInput[]) {
+    const { result = [] } = await chats.items.batch(operations, "chat");
+    // The others report 424 when one of them stops the batch.
+    const failed = result.find(({ statusCode }) => statusCode >= 400 && statusCode !== 424);
+    if (!failed) return true;
+    if (failed.statusCode === 409 || failed.statusCode === 412) return false;
+    throw new Error(`The chat could not be saved (${failed.statusCode}).`);
+  }
+
+  return {
+    async list() {
+      const query = "SELECT c.id, c.title, c.updatedAt FROM c WHERE c.type = 'chat' AND IS_DEFINED(c.title) " +
+        "ORDER BY c.updatedAt DESC";
+      return (await chats.items.query<ChatSummary>(query, { partitionKey: "chat" }).fetchAll()).resources;
+    },
+    async read(id) {
+      const chat = (await chats.item(id, "chat").read<Chat>()).resource;
+      if (!chat) return undefined;
+      const query = {
+        query: "SELECT * FROM c WHERE c.type = 'chat' AND c.chatId = @id ORDER BY c.position",
+        parameters: [{ name: "@id", value: id }],
+      };
+      const { resources } = await chats.items.query<ChatMessage>(query, { partitionKey: "chat" }).fetchAll();
+      // One added since the chat was read is left for the next read.
+      const messages = resources.slice(0, chat.saved).map(({ role, text, at, failed, actionIds }) =>
+        ({ role, text, at, ...(failed && { failed }), ...(actionIds && { actionIds }) }));
+      return { ...chat, messages };
+    },
+    async create(chat) {
+      const created = await save([{ operationType: "Create", resourceBody: header(chat) }, ...added(chat)]);
+      if (!created) throw new Error("The chat already exists.");
+    },
+    replace: (chat) => save([
+      { operationType: "Replace", id: chat.id, ifMatch: chat._etag!, resourceBody: header(chat) },
+      ...added(chat),
+    ]),
+  };
+}
+
+/** Returns undefined when the chats container is not configured. */
+export function chatStore(): ChatStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CHATS_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  return chatStoreIn(cosmosContainer(endpoint, database, name));
 }
 
 /** A mailbox's sign-in: a Key Vault secret, or a blob where no vault is set, as with Azurite. */

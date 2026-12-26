@@ -6,7 +6,7 @@ import type { Account } from "./accounts.js";
 import { parseAction, text, withCalendar } from "./actions.js";
 import { parseTriage, readTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
-import { parseChat, readChat, startChat } from "./assistant.js";
+import { openChat, parseChat, sendChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { configuredColors, parseColors } from "./colors.js";
 import { IntegrationError } from "./errors.js";
@@ -19,7 +19,7 @@ import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
 import {
-  accountStore, actionStore, colorStore, itemStore, snapshotFile, spamStore, statusStore, tokenFile,
+  accountStore, actionStore, chatStore, colorStore, itemStore, snapshotFile, spamStore, statusStore, tokenFile,
 } from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
 
@@ -337,13 +337,27 @@ app.http("mailSpamLabels", {
   }),
 });
 
+function chatDependencies() {
+  const chats = chatStore();
+  const queue = actionStore();
+  if (!chats || !queue) throw new IntegrationError("Chats are not set up. Run deploy.ps1.", 500);
+  return { chats, queue, agent: () => agentService("ASSISTANT_AGENT_ENDPOINT") };
+}
+
+app.http("mailChats", {
+  route: "chat",
+  methods: ["GET"],
+  authLevel: "function",
+  handler: http(async () => ({ jsonBody: await chatDependencies().chats.list() })),
+});
+
 app.http("mailChat", {
   route: "chat",
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request) => {
     const chat = parseChat(await requestBody(request));
-    return { status: 202, jsonBody: await startChat(chat, agentService("ASSISTANT_AGENT_ENDPOINT")) };
+    return { status: 202, jsonBody: await sendChat(chat, chatDependencies()) };
   }),
 });
 
@@ -351,9 +365,7 @@ app.http("mailChatStatus", {
   route: "chat/{id}",
   methods: ["GET"],
   authLevel: "function",
-  handler: http(async (request) => ({
-    jsonBody: await readChat(request.params.id ?? "", agentService("ASSISTANT_AGENT_ENDPOINT")),
-  })),
+  handler: http(async (request) => ({ jsonBody: await openChat(request.params.id ?? "", chatDependencies()) })),
 });
 
 // The worker: Cosmos DB's change feed calls it when queued actions are added or changed.

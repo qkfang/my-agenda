@@ -7,7 +7,7 @@ from dotenv import load_dotenv
 
 load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
 
-from agent_framework import AgentContext, agent_middleware
+from agent_framework import AgentContext, Message, agent_middleware
 from agent_framework_github_copilot import GitHubCopilotAgent
 from copilot import CopilotClient, ToolSet
 from copilot.generated.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
@@ -62,10 +62,19 @@ async def _allow_user_links(context: AgentContext, call_next) -> None:
 
 @agent_middleware
 async def _send_new_messages_only(context: AgentContext, call_next) -> None:
-    # A resumed Copilot session already holds the earlier turns that the host sends again.
     if context.session and context.session.service_session_id:
+        # A resumed Copilot session already holds the earlier turns that the host sends again.
         last_reply = max((i for i, m in enumerate(context.messages) if m.role == "assistant"), default=-1)
         context.messages = context.messages[last_reply + 1 :]
+    elif len(context.messages) > 1:
+        # A saved chat whose session is gone arrives with its earlier turns, which the harness would run
+        # together without saying who said what.
+        *earlier, latest = context.messages
+        context.messages = [
+            *(Message(role=m.role, contents=[f"Earlier, {'the user' if m.role == 'user' else 'you'} said: {m.text}"])
+              for m in earlier),
+            latest,
+        ]
     await call_next()
 
 

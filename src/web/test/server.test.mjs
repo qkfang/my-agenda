@@ -165,9 +165,11 @@ test("forwards the assistant chat only for this site and well-formed run IDs", a
 
   assert.equal((await post(base)).status, 202);
   await fetch(`${base}/api/chat?id=caresp_1`);
+  await fetch(`${base}/api/chat`);
   assert.deepEqual(sent, [
     ["https://func.example/api/chat", "POST", '{"message":"Hi"}'],
     ["https://func.example/api/chat/caresp_1", "GET", undefined],
+    ["https://func.example/api/chat", "GET", undefined],
   ]);
 });
 

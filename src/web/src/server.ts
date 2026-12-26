@@ -198,6 +198,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     return forward(response, options, `options?${account}`);
   }
   if (url.pathname === "/api/control/mailboxes") return forward(response, options, "mailboxes");
+  if (url.pathname === "/api/chat" && !url.searchParams.has("id")) return forward(response, options, "chat");
   if (url.pathname === "/api/control/triage" || url.pathname === "/api/chat") {
     const id = url.searchParams.get("id") ?? "";
     // The ID becomes part of the Function App's path.
