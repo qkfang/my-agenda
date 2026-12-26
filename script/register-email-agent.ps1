@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Lets the deployed email agent read the saved emails.
+Lets a deployed agent read the saved emails and events.
 
 .DESCRIPTION
 Gives the agent's own identity the Cosmos DB Built-in Data Reader role on the

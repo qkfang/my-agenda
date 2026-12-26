@@ -207,8 +207,10 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
         { name: 'MAIL_KEY_VAULT_URL', value: vault.properties.vaultUri }
-        // The hosted email agent, which azd deploys (deploy/publish-agent.ps1).
+        // The hosted agents, which azd deploys (deploy/publish-agent.ps1).
         { name: 'AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/email-agent/endpoint/protocols/openai' }
+        { name: 'ASSISTANT_AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/assistant-agent/endpoint/protocols/openai' }
+        { name: 'JUNK_AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/junk-agent/endpoint/protocols/openai' }
       ]
     }
     functionAppConfig: {
@@ -296,6 +298,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmos::database::archive.name }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
+        { name: 'COSMOS_JUNK_CONTAINER', value: cosmos::database::junk.name }
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
         // The web app sends changes to the Function App, which holds the mailbox sign-ins.
         { name: 'FUNCTION_URL', value: 'https://${functionApp.properties.defaultHostName}' }
@@ -389,7 +392,7 @@ resource connectUserFoundryAccess 'Microsoft.Authorization/roleAssignments@2022-
   }
 }
 
-// The web app's "Process with agent" buttons reach the agent through the Function App.
+// The web app's Assistant tab and "Process with agent" buttons reach the agents through the Function App.
 resource appAgentAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: foundry::project
   name: guid(foundry::project.id, functionApp.id, foundryAgentConsumer)

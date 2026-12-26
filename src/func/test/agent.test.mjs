@@ -30,6 +30,9 @@ test("keeps a well-formed filter and rejects anything that would widen the searc
     assert.throws(() => parseTriage({ task: "triage", ...extra }), (error) => error.status === 400, JSON.stringify(extra));
   }
   assert.throws(() => parseTriage({ task: "delete" }), (error) => error.status === 400);
+  // The junk agent takes fewer conditions.
+  assert.deepEqual(parseTriage({ task: "junk", filter: { mailbox: "home" } }), { task: "junk", filter: { mailbox: "home" } });
+  assert.throws(() => parseTriage({ task: "junk", filter: { search: "x" } }), (error) => error.status === 400);
 });
 
 test("starts a background session with the request as the agent's input", async () => {

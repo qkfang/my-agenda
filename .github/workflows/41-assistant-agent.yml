@@ -1,25 +1,28 @@
-name: 40-agent
+name: 41-assistant-agent
 
 on:
   push:
     branches: [main]
     paths:
-      - src/email-agent/**
+      - src/assistant-agent/**
       - azure.yaml
       - deploy/publish-agent.ps1
       - script/register-email-agent.ps1
-      - .github/workflows/40-agent.yml
+      - .github/workflows/41-assistant-agent.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: 40-agent
+  group: 41-assistant-agent
   cancel-in-progress: true
 
 jobs:
   deploy:
+    # Both agent workflows write the same token connection, so one waits for the other.
+    concurrency:
+      group: agent-deploy
     runs-on: ubuntu-latest
     environment: dev
     steps:
@@ -30,7 +33,7 @@ jobs:
           python-version: '3.13'
 
       - name: Test
-        working-directory: src/email-agent
+        working-directory: src/assistant-agent
         run: |
           pip install -r requirements.txt
           python -m unittest discover -s test
@@ -59,4 +62,4 @@ jobs:
         shell: pwsh
         env:
           GITHUB_COPILOT_MODEL: ${{ vars.COPILOT_MODEL }}
-        run: ./deploy/publish-agent.ps1
+        run: ./deploy/publish-agent.ps1 -Agent assistant-agent

@@ -7,13 +7,18 @@ const MAX_EMAILS = 50;
 const TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$/;
 const TEXT_FIELDS = ["mailbox", "search", "since", "before", "category"] as const;
 const FLAG_FIELDS = ["unreadOnly", "flaggedOnly", "unlabelledOnly"] as const;
+/** The conditions each task's agent accepts: "triage" is the email agent, "junk" the junk agent. */
+const TASKS = {
+  triage: ["ids", ...TEXT_FIELDS, ...FLAG_FIELDS],
+  junk: ["ids", "mailbox", "unlabelledOnly"],
+} as const;
 
 export type EmailFilter =
   & { ids?: string[] }
   & { [field in typeof TEXT_FIELDS[number]]?: string }
   & { [field in typeof FLAG_FIELDS[number]]?: boolean };
 
-export type TriageRequest = { task: "triage"; filter: EmailFilter; limit?: number };
+export type TriageRequest = { task: keyof typeof TASKS; filter: EmailFilter; limit?: number };
 
 export type TriageRun = {
   id: string;
@@ -35,8 +40,9 @@ function object(value: unknown, field: string, allowed: readonly string[]): Reco
 
 export function parseTriage(value: unknown): TriageRequest {
   const body = object(value, "request", ["task", "filter", "limit"]);
-  if (body.task !== "triage") throw invalid("\"task\" must be triage");
-  const given = object(body.filter ?? {}, "filter", ["ids", ...TEXT_FIELDS, ...FLAG_FIELDS]);
+  if (body.task !== "triage" && body.task !== "junk") throw invalid("\"task\" must be triage or junk");
+  const { task } = body;
+  const given = object(body.filter ?? {}, "filter", TASKS[task]);
   const filter: EmailFilter = {};
 
   if (given.ids !== undefined) {
@@ -66,7 +72,7 @@ export function parseTriage(value: unknown): TriageRequest {
   if (limit !== undefined && !(typeof limit === "number" && Number.isInteger(limit) && limit >= 1 && limit <= MAX_EMAILS)) {
     throw invalid(`"limit" must be a number from 1 to ${MAX_EMAILS}`);
   }
-  return { task: "triage", filter, ...(limit !== undefined && { limit: limit as number }) };
+  return { task, filter, ...(limit !== undefined && { limit: limit as number }) };
 }
 
 export interface AgentService {

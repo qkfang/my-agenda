@@ -59,15 +59,19 @@ function eventInput(value: unknown): EventInput {
   return result;
 }
 
-function agentNote(value: unknown, category: string): AgentNote {
+export function agentNote(value: unknown): AgentNote {
   const { name, reasoning, model, sessionId } = (value ?? {}) as Record<string, unknown>;
-  if (!TRIAGE_LABELS.includes(category)) throw invalid(`an agent's "category" is one of ${TRIAGE_LABELS.join(", ")}`);
   return {
     name: text(name, "agent.name", 60),
     reasoning: text(reasoning, "agent.reasoning", 1000, 0),
     ...(model !== undefined && { model: text(model, "agent.model", 100) }),
     ...(sessionId !== undefined && { sessionId: text(sessionId, "agent.sessionId", 200) }),
   };
+}
+
+function triageNote(value: unknown, category: string): AgentNote {
+  if (!TRIAGE_LABELS.includes(category)) throw invalid(`an agent's "category" is one of ${TRIAGE_LABELS.join(", ")}`);
+  return agentNote(value);
 }
 
 // Plain addresses only, so nothing can add to an email's headers.
@@ -112,7 +116,7 @@ export function parseAction(value: unknown): Action {
       const category = text(body.category, "category", 100);
       return {
         type, action, id: id(), category,
-        ...(action === "addCategory" && body.agent !== undefined && { agent: agentNote(body.agent, category) }),
+        ...(action === "addCategory" && body.agent !== undefined && { agent: triageNote(body.agent, category) }),
       };
     }
     if (action === "move") return { type, action, id: id(), folderId: text(body.folderId, "folderId", 1024) };

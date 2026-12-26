@@ -1,12 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Email agent input",
-  "description": "Sent as the input of a request to the email agent, as a JSON string. Any other input is chat.",
+  "title": "Email and junk agent input",
+  "description": "Sent as the input of a request to an agent, as a JSON string. Any other input is chat. Task triage goes to the email agent, and task junk to the junk agent, which reads the junk container.",
   "type": "object",
   "required": ["task"],
   "additionalProperties": false,
+  "if": { "properties": { "task": { "const": "junk" } } },
+  "then": { "properties": { "filter": { "propertyNames": { "enum": ["ids", "mailbox", "unlabelledOnly"] } } } },
   "properties": {
-    "task": { "const": "triage" },
+    "task": { "enum": ["triage", "junk"] },
     "filter": {
       "description": "Which saved emails to review. Every condition given must match.",
       "type": "object",
@@ -27,7 +29,7 @@
         "unreadOnly": { "type": "boolean" },
         "flaggedOnly": { "type": "boolean" },
         "unlabelledOnly": {
-          "description": "Only emails without an Action, Info or Clean category. Defaults to false with ids, otherwise true.",
+          "description": "Only emails without an Action, Info or Clean category (for junk: without a junk agent label). Defaults to false with ids, otherwise true.",
           "type": "boolean"
         }
       }

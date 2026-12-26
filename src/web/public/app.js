@@ -45,6 +45,15 @@ const chatLog = document.querySelector("#chat-log");
 const chatHint = document.querySelector("#chat-hint");
 const chatForm = document.querySelector("#chat-form");
 const newChat = document.querySelector("#new-chat");
+const junkPage = document.querySelector("#junk-page");
+const junkFilters = document.querySelector("#junk-filters");
+const junkList = document.querySelector("#junk-items");
+const junkMore = document.querySelector("#junk-more");
+const junkStatus = document.querySelector("#junk-status");
+const junkAgentStatus = document.querySelector("#junk-agent-status");
+const junkDetail = document.querySelector("#junk-detail");
+const junkSelectAll = document.querySelector("#junk-select-all");
+const junkCheck = document.querySelector("#junk-check");
 
 const ASSISTANT = "assistant-agent";
 // The conversation, as the agent service knows it.
@@ -373,14 +382,14 @@ function renderBulk() {
 }
 
 /** Checks an agent run until it is no longer working. */
-async function followRun(run, path, late) {
+async function followRun(run, path, late, params = {}) {
   const deadline = Date.now() + POLL_FOR;
   let errors = 0;
   while (run.status === "queued" || run.status === "in_progress") {
     if (Date.now() > deadline) throw new Error(late);
     await new Promise((resolve) => setTimeout(resolve, POLL_EVERY));
     try {
-      run = await api(`${path}?${new URLSearchParams({ id: run.id })}`);
+      run = await api(`${path}?${new URLSearchParams({ ...params, id: run.id })}`);
       errors = 0;
     } catch (error) {
       // One failed check must not lose sight of a run that is still going.
@@ -390,12 +399,19 @@ async function followRun(run, path, late) {
   return run;
 }
 
-/** Starts a hosted agent session for the emails matching the filter, and waits for its report. */
-async function runTriage(filter) {
-  const run = await followRun(await api("/api/control/triage", { task: "triage", filter }), "/api/control/triage",
-    "The agent is still working. Reload later to see the labels.");
+/**
+ * Starts a hosted agent session for the emails matching the filter, and waits for its report. The
+ * task "triage" runs the email agent, and "junk" the junk agent.
+ */
+async function runAgent(task, filter) {
+  const run = await followRun(await api("/api/control/triage", { task, filter }), "/api/control/triage",
+    "The agent is still working. Reload later to see the labels.", { task });
   if (!run.report) throw new Error(run.error ?? "The agent run did not finish.");
   return run.report;
+}
+
+function runTriage(filter) {
+  return runAgent("triage", filter);
 }
 
 function triageSummary({ matched, counts, failed, remaining, stopped }) {
@@ -457,6 +473,165 @@ async function triageMailbox(name) {
   }
   renderMailboxes();
   load();
+}
+
+// Junk is pulled apart from the agenda, so it has its own list, and is only ever shown as text.
+const junkItems = new Map();
+const junkSelected = new Set();
+let junkNext = null;
+let junkRequest = 0;
+let junkDetailRequest = 0;
+let junkShown = null;
+let junkBusy = false;
+
+function verdictTag(label) {
+  return element("span", label ?? "Not checked", `tag verdict ${label?.toLowerCase() ?? ""}`);
+}
+
+function renderJunkControls() {
+  const chosen = junkSelected.size;
+  junkSelectAll.disabled = junkItems.size === 0;
+  junkSelectAll.checked = chosen > 0 && chosen === junkItems.size;
+  junkSelectAll.indeterminate = chosen > 0 && chosen < junkItems.size;
+  junkCheck.textContent = chosen ? `Check ${chosen} with junk agent` : "Check new with junk agent";
+  junkCheck.disabled = junkBusy;
+}
+
+function junkRow(item) {
+  junkItems.set(item.id, item);
+  const entry = button(undefined, () => openJunk(item.id), "item");
+  entry.dataset.id = item.id;
+  const tags = element("span", undefined, "tags");
+  tags.append(verdictTag(item.label), accountTag({ mailbox: item.mailbox, type: "email" }), senderName(item));
+  const meta = element("span", undefined, "meta");
+  meta.append(tags, element("time", when(item.dateTime)));
+  entry.append(meta, element("strong", item.subject || "(no subject)"),
+    ...(item.reason ? [element("span", item.reason, "about")] : []));
+  if (item.id === junkShown) entry.setAttribute("aria-current", "true");
+  const box = element("input");
+  box.type = "checkbox";
+  box.checked = junkSelected.has(item.id);
+  box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
+  box.addEventListener("change", () => {
+    if (box.checked) junkSelected.add(item.id);
+    else junkSelected.delete(item.id);
+    renderJunkControls();
+  });
+  const check = element("label", undefined, "check");
+  check.append(box);
+  const line = element("li");
+  line.append(check, entry);
+  return line;
+}
+
+function renderJunkMailboxes() {
+  const select = junkFilters.elements.mailbox;
+  const chosen = select.value;
+  select.replaceChildren(new Option("All mailboxes", ""),
+    ...mailboxes.map(({ name, address }) => new Option(`${name} (${address})`, name)));
+  select.value = chosen;
+  if (select.selectedIndex < 0) select.value = "";
+}
+
+async function loadJunk(offset = 0) {
+  const request = ++junkRequest;
+  const query = new URLSearchParams(new FormData(junkFilters));
+  query.set("offset", offset);
+  junkStatus.textContent = "Loading…";
+  junkMore.hidden = true;
+  if (offset === 0) {
+    junkItems.clear();
+    junkList.replaceChildren();
+  }
+  try {
+    const page = await api(`/api/junk?${query}`);
+    if (request !== junkRequest) return;
+    junkList.append(...page.items.map(junkRow));
+    if (offset === 0) {
+      for (const id of junkSelected) if (!junkItems.has(id)) junkSelected.delete(id);
+    }
+    junkNext = page.next;
+    junkMore.hidden = junkNext === null;
+    junkStatus.textContent = junkItems.size ? `${junkItems.size} shown`
+      : "No junk here. Use Pull junk on the Control plane to fetch some.";
+  } catch (error) {
+    if (request !== junkRequest) return;
+    junkStatus.textContent = `Could not load: ${error.message}`;
+  }
+  renderJunkControls();
+}
+
+function showJunk(record) {
+  const { data, agent } = record;
+  const close = closeButton(() => {
+    junkShown = null;
+    junkDetail.hidden = true;
+    junkList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  });
+  const verdict = element("p");
+  verdict.append(verdictTag(agent?.label), ...(agent ? [` ${agent.reasoning}`] : []));
+  const check = button("Check with junk agent", () => checkJunk([record.id]));
+  check.disabled = junkBusy;
+  const head = definitions([
+    ["Mailbox", `${record.mailbox.name} (${record.mailbox.address})`],
+    ["From", person(data.from)],
+    ["To", (data.to ?? []).map(person).join(", ")],
+    ["Received", when(data.receivedAt)],
+    ["Folder", data.folder?.name],
+    ["Checked by", agent && [agent.name, agent.model, when(agent.decidedAt)].filter(Boolean).join(" · ")],
+  ]);
+  const parts = [close, element("h2", data.subject || "(no subject)"), verdict, check, head];
+  if (data.webLink?.startsWith("https://")) {
+    const link = element("a", "Open in mailbox");
+    link.href = data.webLink;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    parts.push(link);
+  }
+  parts.push(element("pre", data.body || data.preview || "", "body"));
+  junkDetail.replaceChildren(...parts);
+}
+
+async function openJunk(id) {
+  const request = ++junkDetailRequest;
+  junkShown = id;
+  junkList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  junkList.querySelector(`[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
+  junkDetail.hidden = false;
+  junkDetail.replaceChildren(element("p", "Loading…"));
+  try {
+    const record = await api(`/api/junk/${id}`);
+    if (request !== junkDetailRequest || junkShown !== id) return;
+    showJunk(record);
+  } catch (error) {
+    if (request !== junkDetailRequest) return;
+    junkDetail.replaceChildren(element("p", `Could not load: ${error.message}`));
+  }
+}
+
+/** Has the junk agent label the given emails, or without any, the chosen mailbox's unchecked ones. */
+async function checkJunk(ids) {
+  if (junkBusy) return;
+  if (ids.length > AGENT_BATCH) {
+    junkAgentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
+    return;
+  }
+  const mailbox = junkFilters.elements.mailbox.value;
+  junkBusy = true;
+  renderJunkControls();
+  if (junkShown) junkDetail.querySelectorAll("button:not(.close)").forEach((node) => { node.disabled = true; });
+  junkAgentStatus.textContent = "Junk agent is checking…";
+  try {
+    const filter = ids.length ? { ids } : { ...(mailbox && { mailbox }), unlabelledOnly: true };
+    junkAgentStatus.textContent = triageSummary(await runAgent("junk", filter));
+  } catch (error) {
+    junkAgentStatus.textContent = `Agent: ${error.message}`;
+  }
+  junkBusy = false;
+  junkSelected.clear();
+  // Show the new labels, including any added before a failure.
+  await loadJunk();
+  if (junkShown) openJunk(junkShown);
 }
 
 function rowFor(id) {
@@ -1692,11 +1867,12 @@ function showType(type) {
 }
 
 function navigate() {
-  const pages = ["#email", "#calendar", "#assistant", "#approvals", "#control"];
+  const pages = ["#email", "#calendar", "#junk", "#assistant", "#approvals", "#control"];
   const page = pages.includes(location.hash) ? location.hash : "#home";
   const listing = page === "#email" || page === "#calendar";
   homePage.hidden = page !== "#home";
   agendaPage.hidden = !listing;
+  junkPage.hidden = page !== "#junk";
   assistantPage.hidden = page !== "#assistant";
   approvalsPage.hidden = page !== "#approvals";
   controlPage.hidden = page !== "#control";
@@ -1709,6 +1885,7 @@ function navigate() {
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
   if (page === "#home") loadSummary();
+  if (page === "#junk") loadJunk();
   if (page === "#assistant") {
     chatForm.elements.message.focus();
     // A proposal may have been decided on the Approvals tab.
@@ -1738,6 +1915,7 @@ async function loadMailboxes() {
   // The chosen mailbox may have been removed.
   if (!group.querySelector(":checked")) all.control.checked = true;
   renderMailboxFilter();
+  renderJunkMailboxes();
   newEvent.disabled = mailboxes.length === 0;
   // Rows listed before the mailboxes arrived have no color yet.
   document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
@@ -1884,6 +2062,23 @@ newChat.addEventListener("click", () => {
   chatHint.hidden = false;
   chatForm.elements.message.focus();
 });
+junkFilters.addEventListener("input", () => {
+  // Never act on emails chosen under a different filter.
+  junkSelected.clear();
+  junkAgentStatus.textContent = "";
+  loadJunk();
+});
+junkFilters.addEventListener("submit", (event) => event.preventDefault());
+junkSelectAll.addEventListener("change", () => {
+  for (const id of junkItems.keys()) {
+    if (junkSelectAll.checked) junkSelected.add(id);
+    else junkSelected.delete(id);
+  }
+  for (const box of junkList.querySelectorAll("input[type=checkbox]")) box.checked = junkSelectAll.checked;
+  renderJunkControls();
+});
+junkCheck.addEventListener("click", () => checkJunk([...junkSelected]));
+junkMore.addEventListener("click", () => loadJunk(junkNext));
 addMailbox.addEventListener("click", () => {
   addForm.hidden = !addForm.hidden;
   addMailbox.setAttribute("aria-expanded", String(!addForm.hidden));

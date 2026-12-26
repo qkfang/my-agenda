@@ -17,7 +17,8 @@ import { openMailbox, pullAccount, pullJunkAccount } from "./pull.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
-import { accountStore, actionStore, itemStore, snapshotFile, statusStore, tokenFile } from "./storage.js";
+import { accountStore, actionStore, itemStore, junkStore, snapshotFile, statusStore, tokenFile } from "./storage.js";
+import { labelJunk, parseJunkLabel } from "./junk.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -278,6 +279,8 @@ function agentService(setting = "AGENT_ENDPOINT"): AgentService {
   return { endpoint, token: async () => (await azure.getToken("https://ai.azure.com/.default")).token };
 }
 
+const agentSetting = (task: string | null) => task === "junk" ? "JUNK_AGENT_ENDPOINT" : "AGENT_ENDPOINT";
+
 app.http("mailTriage", {
   route: "triage",
   methods: ["POST"],
@@ -285,7 +288,7 @@ app.http("mailTriage", {
   handler: http(async (request) => {
     const triage = parseTriage(await requestBody(request));
     if (triage.filter.mailbox) findAccount(await allAccounts(), triage.filter.mailbox);
-    return { status: 202, jsonBody: await startTriage(triage, agentService()) };
+    return { status: 202, jsonBody: await startTriage(triage, agentService(agentSetting(triage.task))) };
   }),
 });
 
@@ -293,7 +296,24 @@ app.http("mailTriageStatus", {
   route: "triage/{id}",
   methods: ["GET"],
   authLevel: "function",
-  handler: http(async (request) => ({ jsonBody: await readTriage(request.params.id ?? "", agentService()) })),
+  // A run is only known to the agent that was asked for it.
+  handler: http(async (request) => ({
+    jsonBody: await readTriage(request.params.id ?? "", agentService(agentSetting(request.query.get("task")))),
+  })),
+});
+
+// Labels from the junk agent. It is given this function's own key, which can do nothing else.
+app.http("mailJunkLabels", {
+  route: "junk-labels",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const label = parseJunkLabel(await requestBody(request));
+    const store = junkStore();
+    if (!store) throw new IntegrationError("The junk container is not set up. Run deploy.ps1.", 500);
+    await labelJunk(label, store);
+    return { jsonBody: { id: label.id, label: label.label } };
+  }),
 });
 
 app.http("mailChat", {

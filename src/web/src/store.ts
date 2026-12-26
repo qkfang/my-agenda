@@ -38,7 +38,17 @@ export interface Summary {
   totals: Record<string, number>;
 }
 
+export interface JunkFilter {
+  mailbox?: string;
+  /** The junk agent's label, or "none" for those not checked yet. */
+  label?: "Junk" | "Normal" | "none";
+  offset: number;
+  limit: number;
+}
+
 export interface Store {
+  /** The junk pulled on request, kept apart from the agenda. Missing when there is no junk container. */
+  junk?: { list(filter: JunkFilter): Promise<object[]>; get(id: string): Promise<object | undefined> };
   summary(range: Range, labels: string[]): Promise<Summary>;
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
@@ -130,14 +140,42 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   return { query, parameters };
 }
 
+export function junkQuery(filter: JunkFilter): { query: string; parameters: SqlParameter[] } {
+  const where = ["c.type = 'email'"];
+  const parameters: SqlParameter[] = [
+    { name: "@offset", value: filter.offset },
+    { name: "@limit", value: filter.limit },
+  ];
+  if (filter.mailbox) {
+    where.push("c.mailbox.name = @mailbox");
+    parameters.push({ name: "@mailbox", value: filter.mailbox });
+  }
+  if (filter.label === "none") where.push("NOT IS_DEFINED(c.agent.label)");
+  else if (filter.label) {
+    where.push("c.agent.label = @label");
+    parameters.push({ name: "@label", value: filter.label });
+  }
+  const query = 'SELECT c.id, c.mailbox, c.dateTime, c.data.subject, c.data.preview, c.data["from"] AS sender, ' +
+    "c.agent.label AS label, c.agent.reasoning AS reason FROM c " +
+    `WHERE ${where.join(" AND ")} ORDER BY c.dateTime DESC OFFSET @offset LIMIT @limit`;
+  return { query, parameters };
+}
+
 export function cosmosStore(
-  endpoint: string, database: string, name: string, actionsName: string, archiveName?: string,
+  endpoint: string, database: string, name: string, actionsName: string, archiveName?: string, junkName?: string,
 ): Store {
   const db = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() }).database(database);
   const container = db.container(name);
   const all = async <T = object>(spec: string | ReturnType<typeof listQuery>, from = container): Promise<T[]> =>
     (await from.items.query<T>(spec).fetchAll()).resources;
+  const junk = junkName ? db.container(junkName) : undefined;
   return {
+    ...(junk && {
+      junk: {
+        list: (filter: JunkFilter) => all(junkQuery(filter), junk),
+        get: async (id: string) => (await junk.item(id, "email").read()).resource,
+      },
+    }),
     async summary(range, labels) {
       const queries = summaryQueries(range, labels);
       const counted = Object.entries(queries.totals);

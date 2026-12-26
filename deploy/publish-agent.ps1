@@ -1,11 +1,12 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Deploys src/email-agent to the Foundry project as a hosted agent.
+Deploys src/email-agent, src/assistant-agent and src/junk-agent to the Foundry
+project as hosted agents, or the ones named by -Agent.
 
 .DESCRIPTION
-Stores the GitHub Copilot token and the key that labels emails in project
-connections, deploys the agent in azure.yaml and lets it read Cosmos DB. Runs
+Stores the GitHub Copilot token and each agent's Function App key in project
+connections, deploys the agents in azure.yaml and lets them read Cosmos DB. Runs
 against the currently selected Azure CLI subscription. Create the Azure resources
 with deploy.ps1 and publish the Function App first.
 
@@ -19,6 +20,8 @@ model.
 #>
 [CmdletBinding()]
 param(
+  [ValidateSet('email-agent', 'assistant-agent', 'junk-agent')]
+  [string[]] $Agent = @('email-agent', 'assistant-agent', 'junk-agent'),
   [string] $ResourceGroupName = 'rg-my-agenda',
   [string] $FoundryAccountName = 'foundry-myag',
   [string] $ProjectName = 'proj-myag',
@@ -30,6 +33,15 @@ param(
 $ErrorActionPreference = 'Stop'
 $environment = 'dev'
 $secretName = 'copilot-github-token'
+# Each agent's connection, and the one function whose key it holds.
+$access = @{
+  # That function's own key cannot pull mail or approve queued changes.
+  'email-agent'     = @{ Connection = 'mail-service'; Function = 'mailActions'; Setting = 'FUNCTION_KEY' }
+  # The assistant's key can only propose changes, for the user to approve.
+  'assistant-agent' = @{ Connection = 'proposal-service'; Function = 'mailProposals'; Setting = 'PROPOSALS_KEY' }
+  # The junk agent's key can only label junk.
+  'junk-agent'      = @{ Connection = 'junk-service'; Function = 'mailJunkLabels'; Setting = 'JUNK_KEY' }
+}
 
 $token = $env:COPILOT_GITHUB_TOKEN
 if (-not $token) {
@@ -57,10 +69,6 @@ $endpoint = $project.properties.endpoints.'AI Foundry API'
 
 $functionHost = Invoke-Tool az functionapp show --resource-group $ResourceGroupName --name $FunctionAppName `
   --query properties.defaultHostName --output tsv --only-show-errors
-# This function's own key, which cannot pull mail or approve queued changes.
-$functionKey = Invoke-Tool az functionapp function keys list --resource-group $ResourceGroupName `
-  --name $FunctionAppName --function-name mailActions --query default --output tsv --only-show-errors
-if ($env:GITHUB_ACTIONS) { Write-Host "::add-mask::$functionKey" }
 $settings = [ordered]@{
   AZURE_SUBSCRIPTION_ID     = $account.id
   AZURE_TENANT_ID           = $account.tenantId
@@ -72,7 +80,12 @@ $settings = [ordered]@{
     --name $CosmosAccountName --query documentEndpoint --output tsv --only-show-errors
   COPILOT_GITHUB_TOKEN      = $token
   FUNCTION_URL              = "https://$functionHost"
-  FUNCTION_KEY              = $functionKey
+}
+foreach ($each in $Agent) {
+  $key = Invoke-Tool az functionapp function keys list --resource-group $ResourceGroupName `
+    --name $FunctionAppName --function-name $access[$each].Function --query default --output tsv --only-show-errors
+  if ($env:GITHUB_ACTIONS) { Write-Host "::add-mask::$key" }
+  $settings[$access[$each].Setting] = $key
 }
 if ($env:GITHUB_COPILOT_MODEL) { $settings.GITHUB_COPILOT_MODEL = $env:GITHUB_COPILOT_MODEL }
 
@@ -85,10 +98,14 @@ try {
 
   # The connections hold the secrets, so they go first.
   Invoke-Tool azd deploy github-copilot --environment $environment --no-prompt
-  Invoke-Tool azd deploy mail-service --environment $environment --no-prompt
-  Invoke-Tool azd deploy email-agent --environment $environment --no-prompt
+  foreach ($each in $Agent) {
+    Invoke-Tool azd deploy $access[$each].Connection --environment $environment --no-prompt
+    Invoke-Tool azd deploy $each --environment $environment --no-prompt
+  }
 }
 finally { Pop-Location }
 
-& (Join-Path $PSScriptRoot '..\script\register-email-agent.ps1') -ProjectEndpoint $endpoint `
-  -ResourceGroupName $ResourceGroupName -CosmosAccountName $CosmosAccountName
+foreach ($each in $Agent) {
+  & (Join-Path $PSScriptRoot '..\script\register-email-agent.ps1') -ProjectEndpoint $endpoint -AgentName $each `
+    -ResourceGroupName $ResourceGroupName -CosmosAccountName $CosmosAccountName
+}

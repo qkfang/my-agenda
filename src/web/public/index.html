@@ -12,6 +12,7 @@
     <a href="#home">Home</a>
     <a href="#email">Email</a>
     <a href="#calendar">Calendar</a>
+    <a href="#junk">Junk</a>
     <a href="#assistant">Assistant</a>
     <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
@@ -178,6 +179,35 @@
     <article id="detail" aria-label="Record" hidden></article>
   </main>
   </div>
+  <section id="junk-page" class="page" aria-label="Junk" hidden>
+  <div class="split">
+    <section id="junk-list" aria-labelledby="junk-title">
+      <div class="row">
+        <h2 id="junk-title">Junk</h2>
+        <form id="junk-filters">
+          <select name="mailbox" aria-label="Mailbox">
+            <option value="">All mailboxes</option>
+          </select>
+          <select name="label" aria-label="Label" autocomplete="off">
+            <option value="">Any label</option>
+            <option value="none">Not checked</option>
+            <option value="Normal">Normal</option>
+            <option value="Junk">Junk</option>
+          </select>
+        </form>
+      </div>
+      <div class="row">
+        <label><input id="junk-select-all" type="checkbox" aria-label="Select all shown junk" disabled> Select all</label>
+        <button id="junk-check" type="button">Check new with junk agent</button>
+      </div>
+      <p id="junk-agent-status" role="status"></p>
+      <p id="junk-status" role="status"></p>
+      <ul id="junk-items"></ul>
+      <button id="junk-more" type="button" hidden>Load more</button>
+    </section>
+    <article id="junk-detail" aria-label="Junk email" hidden></article>
+  </div>
+  </section>
   <section id="assistant-page" class="page" aria-labelledby="assistant-title" hidden>
     <div class="chat-head">
       <h2 id="assistant-title">Assistant</h2>

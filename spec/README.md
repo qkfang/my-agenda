@@ -3,20 +3,22 @@
 | File | Contents |
 | --- | --- |
 | [agenda-item.schema.json](agenda-item.schema.json) | JSON Schema for every item in the `events` container |
-| [agent-input.schema.json](agent-input.schema.json) | JSON Schema of the [email agent's](../src/email-agent) structured input, with its search filter |
+| [agent-input.schema.json](agent-input.schema.json) | JSON Schema of the [email agent's](../src/email-agent) and [junk agent's](../src/junk-agent) structured input, with their search filters |
 | [examples/email.json](examples/email.json) | An email item |
 | [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
 
 - Database `myag`, container `events`, partition key `/type`.
 - The `junk` container holds email items of the same shape, pulled from the junk or
-  spam folder on request. Nothing reads them into the agenda.
+  spam folder on request. Nothing reads them into the agenda. The
+  [junk agent](../src/junk-agent) adds `agent` with its `Junk` or `Normal` decision.
 - The separate `config` container holds mailbox pull status, and mailboxes added from
   the Control plane, not agenda items; see `src/func/src/mailboxes.ts` and
   `src/func/src/newMailbox.ts`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
 - The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
   in `src/func/src/queue.ts`.
-- A completed action updates the item. Deleting an email or event moves its item to the
+- A completed action updates the item. Saving a draft adds none, as pulls read only the
+  Inbox. Deleting an email or event moves its item to the
   `archive` container (partition key `/type`): the same fields, plus `itemId` and
   `deletedAt`, with `id` made unique for each deletion.
 - `agent` is added to an email when the [email agent](../src/email-agent) labels it,

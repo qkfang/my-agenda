@@ -59,13 +59,13 @@
       "properties": {
         "name": { "type": "string", "description": "The agent that decided, such as email-agent." },
         "decision": {
-          "enum": ["Action", "Info", "Clean"],
-          "description": "Suggested processing. Action: review and do something. Info: nothing to do. Clean: advertising or spam that could be deleted."
+          "enum": ["Action", "Info", "Clean", "Junk", "Normal"],
+          "description": "Suggested processing. Action: review and do something. Info: nothing to do. Clean: advertising or spam that could be deleted. In the junk container, the junk agent decides Junk or Normal (a genuine email)."
         },
         "reasoning": { "type": "string", "maxLength": 1000, "description": "Why the agent decided that." },
         "label": {
           "type": "string",
-          "description": "The category or Gmail label added to the email. An existing Gmail label keeps its capitalisation."
+          "description": "The category or Gmail label added to the email. An existing Gmail label keeps its capitalisation. The junk agent's label is only saved here, not added in the mailbox."
         },
         "model": { "type": "string", "description": "Copilot model that decided, when reported." },
         "sessionId": {

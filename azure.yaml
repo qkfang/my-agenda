@@ -35,6 +35,30 @@ services:
       keys:
         key: ${FUNCTION_KEY}
 
+  # Lets the assistant agent propose changes. This key cannot approve them.
+  proposal-service:
+    host: azure.ai.connection
+    uses:
+      - ai-project
+    category: CustomKeys
+    target: ${FUNCTION_URL}
+    authType: CustomKeys
+    credentials:
+      keys:
+        key: ${PROPOSALS_KEY}
+
+  # Lets the junk agent label junk, and nothing else.
+  junk-service:
+    host: azure.ai.connection
+    uses:
+      - ai-project
+    category: CustomKeys
+    target: ${FUNCTION_URL}
+    authType: CustomKeys
+    credentials:
+      keys:
+        key: ${JUNK_KEY}
+
   email-agent:
     host: azure.ai.agent
     project: src/email-agent
@@ -64,6 +88,68 @@ services:
       COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
       FUNCTION_URL: ${FUNCTION_URL}
       FUNCTION_KEY: $${{connections.mail-service.credentials.key}}
+      PYTHONNOUSERSITE: "1"
+
+  assistant-agent:
+    host: azure.ai.agent
+    project: src/assistant-agent
+    language: python
+    uses:
+      - ai-project
+      - github-copilot
+      - proposal-service
+    kind: hosted
+    name: assistant-agent
+    description: Chats about the saved emails and events, and proposes calendar events and email drafts.
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+      dependencyResolution: remote_build
+    container:
+      resources:
+        cpu: "1"
+        memory: 2Gi
+    protocols:
+      - protocol: responses
+        version: 2.0.0
+    env:
+      # "$$" stops azd expanding this; Foundry resolves it when the agent starts.
+      COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
+      GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=gpt-5.6-sol}
+      COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
+      FUNCTION_URL: ${FUNCTION_URL}
+      PROPOSALS_KEY: $${{connections.proposal-service.credentials.key}}
+      PYTHONNOUSERSITE: "1"
+
+  junk-agent:
+    host: azure.ai.agent
+    project: src/junk-agent
+    language: python
+    uses:
+      - ai-project
+      - github-copilot
+      - junk-service
+    kind: hosted
+    name: junk-agent
+    description: Labels the emails pulled from junk folders Junk or Normal.
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+      dependencyResolution: remote_build
+    container:
+      resources:
+        cpu: "1"
+        memory: 2Gi
+    protocols:
+      - protocol: responses
+        version: 2.0.0
+    env:
+      # "$$" stops azd expanding this; Foundry resolves it when the agent starts.
+      COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
+      GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=gpt-5.6-sol}
+      COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
+      FUNCTION_URL: ${FUNCTION_URL}
+      JUNK_KEY: $${{connections.junk-service.credentials.key}}
       PYTHONNOUSERSITE: "1"
 
 # Stops azd from provisioning infra/main.bicep, which deploy/deploy.ps1 owns.

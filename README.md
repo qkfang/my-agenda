@@ -31,6 +31,8 @@ pull.
 | `src/func` | The Function App. `data/accounts.json` lists the mailboxes |
 | `src/web` | The web app that shows the saved records |
 | `src/email-agent` | A [Foundry hosted agent](#email-agent) that labels emails `Action`, `Info` or `Clean`. `azure.yaml` deploys it |
+| `src/assistant-agent` | A Foundry hosted agent behind the [Assistant](#assistant) tab. `azure.yaml` deploys it |
+| `src/junk-agent` | A Foundry hosted agent that labels pulled junk `Junk` or `Normal`, behind the [Junk](#junk) tab. `azure.yaml` deploys it |
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
 | `infra` | Bicep template and parameter file |
 | `deploy` | Scripts that create the Azure resources and publish the apps and the agent |
@@ -127,12 +129,15 @@ linked guide describes.
 | `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
 | `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func`, including `accounts.json` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
-| `40-agent` | Tests, then `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `script/register-email-agent.ps1` |
+| `40-email-agent` | Tests, then `deploy/publish-agent.ps1 -Agent email-agent` | `src/email-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
+| `41-assistant-agent` | Tests, then `deploy/publish-agent.ps1 -Agent assistant-agent` | `src/assistant-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
+| `42-junk-agent` | Tests, then `deploy/publish-agent.ps1 -Agent junk-agent` | `src/junk-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
 the **Actions** tab. A new run cancels any earlier run of the same workflow that has
 not finished. Cancelling does not stop work Azure has already accepted, such as a
-Bicep deployment.
+Bicep deployment. The agent workflows share a connection in Foundry, so when several
+run, one deploys after another.
 
 Set up once:
 
@@ -146,12 +151,13 @@ This creates the `sp-github-01` service principal but assigns it no roles. Give 
 (**Access control (IAM) > Add role assignment** in the portal).
 
 When `10-infra` deploys the template, it gives the service principal the **Foundry
-Project Manager** role on the Foundry project, which `40-agent` needs. Do not assign
-that role by hand as well: the deployment would fail because it already exists.
+Project Manager** role on the Foundry project, which the agent workflows need. Do
+not assign that role by hand as well: the deployment would fail because it already
+exists.
 
 The workflows run in the `dev` GitHub environment. Add the two values the script
 prints as secrets of that environment (**Settings > Environments > dev**) or as
-repository secrets. The email agent's token is not a GitHub secret: it goes in
+repository secrets. The agents' token is not a GitHub secret: it goes in
 [Key Vault](#store-the-token).
 
 | Secret | Value |
@@ -160,12 +166,12 @@ repository secrets. The email agent's token is not a GitHub secret: it goes in
 | `CONNECT_USER_OBJECT_ID` | Optional: your own object ID. Without it, `10-infra` keeps the user the web app already allows, so set it only to change that user or before the web app exists |
 
 The client secret expires after one year. Run the script again to replace it, then
-update `AZURE_CREDENTIALS`. The email agent uses the Copilot model `gpt-5.6-sol`; to
+update `AZURE_CREDENTIALS`. The agents use the Copilot model `gpt-5.6-sol`; to
 use another, add an environment variable named `COPILOT_MODEL`.
 
 The workflows run independently. When one push changes more than the infrastructure,
 or on a first deployment, check that `10-infra` succeeded, then re-run `20-func`,
-`30-web` or `40-agent` if it failed.
+`30-web`, `40-email-agent`, `41-assistant-agent` or `42-junk-agent` if it failed.
 
 ## Mailboxes
 
@@ -244,7 +250,7 @@ login screen; a local server has no sign-in, so it shows neither. After updating
 version without the login screen, run `deploy.ps1` and publish the web app.
 
 The bar at the top switches between [**Home**](#home), **Email**,
-**Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
+**Calendar**, [**Assistant**](#assistant), [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
 Email and Calendar you can filter by mailbox (the tray icon), search, and open any record. An email
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
 an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
@@ -299,6 +305,55 @@ Each range includes today, except custom dates, which run from the first date to
 last; leave one empty to leave that end open. Days follow your browser's time zone.
 Choosing an email or event opens it on its own tab.
 
+### Assistant
+
+A chat with the `assistant-agent`, a [Foundry hosted agent](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agents).
+Ask it about your saved emails and events, or for a change:
+
+- `Add lunch with Sam on Friday at noon`
+- `Draft an email to Alex saying I will be late`
+
+It can propose two changes: a **calendar event** without attendees, in a mailbox's default
+calendar unless you name another, and an **email draft**. Each appears under its reply with
+**Approve** and **Reject**, and also on the [Approvals](#action-queue-and-approvals) tab.
+Nothing happens until you approve. An approved draft is saved in the mailbox's Drafts
+folder, for you to check and send from your mail app; nothing is ever sent.
+
+Times are read in your browser's time zone. Enter sends a message and Shift+Enter starts a
+new line. The agent remembers the conversation until **New chat** or a reload of the page.
+
+- The agent only holds the key of the `mailProposals` function, so it cannot approve its
+  own proposals, even if an email it reads tries to instruct it. Read a draft and its
+  recipients before you approve it.
+- Email content that the agent reads is sent to GitHub Copilot, and anyone who may call
+  agents in the Foundry project can ask it about your mail.
+
+It is deployed with the email agent and uses the same [GitHub token](#store-the-token).
+After updating from a version without it, run `deploy.ps1`, publish both apps, then
+[deploy the agents](#deploy-it). The mailbox must [allow changes](#changes-you-can-make).
+
+To run it on your computer, follow the email agent's
+[steps](#run-it-on-your-computer) in `src/assistant-agent`; its `.env.template` says which
+key it needs.
+
+### Junk
+
+Lists the emails saved by **Pull junk** on the Control plane, newest first. You can
+filter by mailbox and label, and open one to read it. Junk is shown only as plain text,
+so nothing in it loads or runs.
+
+The [junk agent](src/junk-agent) labels each email `Junk` (spam, scams,
+phishing or advertising) or `Normal` (a genuine email that landed there), with a short
+reason. **Check new with junk agent** checks up to 20 of the newest unchecked emails;
+tick some, or open one, to check exactly those, which also replaces an earlier label.
+The label is saved in the `junk` container only: your mailbox is not changed, and
+nothing is moved or deleted. Each email is one model request from your Copilot plan, and
+the content the agent reads is sent to GitHub Copilot.
+
+The agent holds only the key of `mailJunkLabels`, which can set `Junk` or `Normal` on
+saved junk and nothing else. Publish the Function App, then deploy it with
+`.\deploy\publish-agent.ps1 -Agent junk-agent`.
+
 ### Control plane
 
 Lists every mailbox, from `accounts.json` or added here, with when it was last fetched
@@ -315,8 +370,8 @@ it in pieces.
 
 **Pull junk** reads a mailbox's Junk Email folder (Gmail: Spam) for the same dates and
 saves it to the `junk` container in Cosmos DB. It is kept apart, so junk never appears
-in Email or Home and the email agent does not read it. The app does not list it yet; use
-Data Explorer in the portal. The hourly pull and **Pull all** leave junk alone. Outlook
+in Email or Home and the email agent does not read it; see it on the [Junk](#junk) tab.
+The hourly pull and **Pull all** leave junk alone. Outlook
 and Gmail delete old junk themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
@@ -383,6 +438,7 @@ Nothing sends mail or invitations:
 - You cannot send or reply to mail. **Delete** moves an email to Deleted Items or
   Trash, where you can recover it, and removes it from the lists. Nothing is erased for
   good: the saved record of a deleted email or event moves to the `archive` container.
+- The [Assistant](#assistant) can save an email to Drafts, but not send it.
 - Events with attendees cannot be edited or deleted here, because that would notify
   them.
 - Editing or deleting a repeating event changes only that occurrence.
@@ -428,8 +484,8 @@ the approved ones.
 The Approvals tab also has a **Failed** section, with the latest 50 failed actions and
 why each failed, and lists the 20 latest other actions. **Retry** runs a failed action
 again at once; tick several, or **Select all**, then **Retry selected**. A failed
-change may already have reached the mailbox, so a retry that creates an event asks you
-to check your calendar first.
+change may already have reached the mailbox, so a retry that creates an event or a draft
+asks you to check your calendar or Drafts first.
 
 Select a row to open it beside the list: the request, its status and any error, with
 the whole email or event it changes, and the same buttons.
@@ -477,7 +533,8 @@ Invoke-RestMethod -Method Post "https://func-myag.azurewebsites.net/api/proposal
 ```
 
 `requestedBy` is required and `reason` is optional. The other fields are those of
-`POST /api/actions`; `parseAction` in `src/func/src/actions.ts` lists them.
+`POST /api/actions`; `parseAction` in `src/func/src/actions.ts` lists them. A new event may
+leave out `calendarId`, to use the mailbox's default calendar, or name one in `calendar`.
 
 That key can only propose. **Never give an agent the app's function key**, which can
 also make and approve changes, or write access to Cosmos DB, which can mark its own
@@ -507,8 +564,11 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `POST /api/proposals` | Queue one change for review; used by agents |
 | `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |
 | `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
-| `POST /api/triage` | Start an [agent session](#agent-input) that triages emails; returns its run ID at once |
-| `GET /api/triage/<id>` | The run's `status`, and its `report` when completed |
+| `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"junk"` checks junk; returns its run ID at once |
+| `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=junk` for a junk agent run |
+| `POST /api/junk-labels` | Save the junk agent's `Junk` or `Normal` label |
+| `POST /api/chat` | Send the [assistant](#assistant) a message (`message`, `timeZone`, and to continue, `previousResponseId` and `sessionId`); returns its run ID at once |
+| `GET /api/chat/<id>` | The run's `status`, and its `reply` when completed |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
 | `mailActionSweep` | Every 5 minutes, carry out any approved changes left waiting |
 
@@ -619,9 +679,9 @@ $token = Read-Host "GitHub token" -MaskInput
 az keyvault secret set --vault-name kv-myag --name copilot-github-token --value $token --output none
 ```
 
-`40-agent` reads it as the service principal, which gets **Key Vault Secrets User**
-when `10-infra` deploys the template. When the token expires, set the secret again
-and run `40-agent`.
+Every agent workflow reads it as the service principal, which gets **Key Vault Secrets
+User** when `10-infra` deploys the template. When the token expires, set the secret
+again and run `40-email-agent`, `41-assistant-agent` and `42-junk-agent`.
 
 ### Run it on your computer
 
@@ -651,8 +711,8 @@ before `python main.py`.
 
 ### Deploy it
 
-The [`40-agent` workflow](#deploy-with-github-actions) does this. To deploy from your
-computer instead, install the
+The [`40-email-agent`, `41-assistant-agent` and `42-junk-agent` workflows](#deploy-with-github-actions)
+do this, one for each agent. To deploy from your computer instead, install the
 [Azure Developer CLI](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
 1.37+, then run from the repository root:
 
@@ -663,13 +723,16 @@ azd auth login
 azd ai agent invoke email-agent "Triage my emails"
 ```
 
-Publish the Function App first. The script reads the token from Key Vault (or
-`$env:COPILOT_GITHUB_TOKEN`, if set) and the key of the `mailActions` function,
-stores both in connections of the `proj-myag` Foundry project, deploys the agent and
-lets it read Cosmos DB. `azd` also keeps them in `.azure/`, which Git ignores. That
-function key allows any change the web app can make, although the agent only adds
-labels. To replace an expired token or use another model
-(`$env:GITHUB_COPILOT_MODEL`), run the script again.
+Publish the Function App first. The script deploys all the agents, or one with
+`-Agent email-agent`, `-Agent assistant-agent` or `-Agent junk-agent`. It reads the token
+from Key Vault (or `$env:COPILOT_GITHUB_TOKEN`, if set) and each agent's function key
+(`mailActions` for email, `mailProposals` for the assistant, `mailJunkLabels` for junk),
+stores them in connections of the `proj-myag` Foundry project, deploys the agents and
+lets them read Cosmos DB. `azd`
+also keeps them in `.azure/`, which Git ignores. The `mailActions` key allows any
+change the web app can make, although the email agent only adds labels; the
+[assistant](#assistant) gets only the `mailProposals` key. To replace an expired token
+or use another model (`$env:GITHUB_COPILOT_MODEL`), run the script again.
 
 ## Cosmos DB items
 
