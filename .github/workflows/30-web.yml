@@ -31,16 +31,10 @@ jobs:
           npm ci
           npm test
 
-      - uses: azure/login@v1
+      - name: Azure CLI Login
+        uses: azure/login@v2
         with:
-          # v1 has no client-secret input, so the separate secrets are combined here.
-          creds: |
-            {
-              "clientId": "${{ secrets.clientId }}",
-              "clientSecret": "${{ secrets.clientSecret }}",
-              "tenantId": "${{ secrets.tenantId }}",
-              "subscriptionId": "${{ secrets.subscriptionId }}"
-            }
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
 
       - name: Publish web app
         shell: pwsh

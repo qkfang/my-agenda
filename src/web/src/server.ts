@@ -97,11 +97,13 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
 async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const url = new URL(request.url ?? "/", "http://localhost");
-  if (request.method === "POST" && (url.pathname === "/api/actions" || url.pathname === "/api/control/pull")) {
+  const posts = ["/api/actions", "/api/decisions", "/api/control/pull"];
+  if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request);
     if (body === undefined) return json(response, 413, { error: "The request is too large." });
     if (url.pathname === "/api/actions") return forward(response, options, "actions", body);
+    if (url.pathname === "/api/decisions") return forward(response, options, "decisions", body);
     const mailbox = url.searchParams.get("mailbox");
     // Without a name, the Function App would pull every mailbox in one long request.
     if (!mailbox) return json(response, 400, { error: "Choose a mailbox." });
@@ -119,6 +121,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     return send(response, 200, await readFile(new URL(`../public/${file[0]}`, import.meta.url)), file[1]);
   }
   if (url.pathname === "/api/mailboxes") return json(response, 200, await store.mailboxes());
+  if (url.pathname === "/api/approvals") return json(response, 200, await store.approvals());
   if (url.pathname === "/api/items") {
     const filter = parseFilter(url.searchParams);
     const items = await store.list(filter);
@@ -141,13 +144,14 @@ export function createWebServer(store: Store, options: Options): Server {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
-  const { FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
-  if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER) {
-    throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE and COSMOS_CONTAINER.");
+  const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER } = process.env;
+  const { ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT, FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
+  if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER || !COSMOS_ACTIONS_CONTAINER) {
+    throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER and COSMOS_ACTIONS_CONTAINER.");
   }
   const hosted = Boolean(WEBSITE_SITE_NAME);
-  const server = createWebServer(cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER),
+  const store = cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER);
+  const server = createWebServer(store,
     { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: url && key ? { url, key } : undefined });
   server.listen(Number(PORT ?? 8080), hosted ? "0.0.0.0" : "127.0.0.1", () => {
     console.log(`Listening on port ${PORT ?? 8080}.`);

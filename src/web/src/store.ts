@@ -17,6 +17,8 @@ export interface Store {
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
   get(id: string, type: string): Promise<object | undefined>;
+  /** Queued changes waiting for review, and the latest of the others. */
+  approvals(): Promise<{ pending: object[]; recent: object[] }>;
 }
 
 export function listQuery(filter: Filter): { query: string; parameters: SqlParameter[] } {
@@ -46,16 +48,24 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   return { query, parameters };
 }
 
-export function cosmosStore(endpoint: string, database: string, name: string): Store {
-  const container = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() })
-    .database(database).container(name);
-  const all = async (spec: string | ReturnType<typeof listQuery>): Promise<object[]> =>
-    (await container.items.query<object>(spec).fetchAll()).resources;
+export function cosmosStore(endpoint: string, database: string, name: string, actionsName: string): Store {
+  const db = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() }).database(database);
+  const container = db.container(name);
+  const all = async (spec: string | ReturnType<typeof listQuery>, from = container): Promise<object[]> =>
+    (await from.items.query<object>(spec).fetchAll()).resources;
   return {
     mailboxes: () => all("SELECT DISTINCT VALUE c.mailbox FROM c"),
     list: (filter) => all(listQuery(filter)),
     async get(id, type) {
       return (await container.item(id, type).read()).resource;
+    },
+    async approvals() {
+      const actions = db.container(actionsName);
+      const [pending, recent] = await Promise.all([
+        all("SELECT * FROM c WHERE c.status = 'pending' ORDER BY c.createdAt", actions),
+        all("SELECT TOP 20 * FROM c WHERE c.status != 'pending' ORDER BY c.updatedAt DESC", actions),
+      ]);
+      return { pending, recent };
     },
   };
 }

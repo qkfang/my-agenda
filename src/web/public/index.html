@@ -10,6 +10,7 @@
   <nav aria-label="Sections">
     <h1>My Agenda</h1>
     <a href="#agenda">Agenda</a>
+    <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
   </nav>
   <div id="agenda-page" class="page">
@@ -31,6 +32,26 @@
       <label><input name="upcoming" type="checkbox" value="true"> From now on</label>
       <button id="new-event" type="button" disabled>New event</button>
     </form>
+    <div id="bulk" role="group" aria-label="Actions for selected items">
+      <label><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled>
+        <span id="selected-count">Select all</span></label>
+      <button type="button" data-action="read" data-value="true" disabled>Mark read</button>
+      <button type="button" data-action="read" data-value="false" disabled>Mark unread</button>
+      <button type="button" data-action="flag" data-value="true" disabled>Flag</button>
+      <button type="button" data-action="flag" data-value="false" disabled>Remove flag</button>
+      <form id="bulk-category">
+        <input name="category" placeholder="Category" aria-label="Category to add to selected emails" maxlength="100" required disabled>
+        <button disabled>Add category</button>
+      </form>
+      <form id="bulk-move">
+        <select name="folder" aria-label="Folder for selected emails" required disabled>
+          <option value="">Move to…</option>
+        </select>
+        <button disabled>Move</button>
+      </form>
+      <button id="bulk-delete" type="button" class="danger" disabled>Delete events</button>
+      <span id="bulk-status" role="status"></span>
+    </div>
   </header>
   <main>
     <section id="list" aria-label="Items">
@@ -41,6 +62,13 @@
     <article id="detail" aria-label="Record" hidden></article>
   </main>
   </div>
+  <section id="approvals-page" class="page" aria-labelledby="approvals-title" hidden>
+    <h2 id="approvals-title">Waiting for approval</h2>
+    <p id="approvals-status" role="status"></p>
+    <ul id="pending-actions" class="queue"></ul>
+    <h2>Recent actions</h2>
+    <ul id="recent-actions" class="queue"></ul>
+  </section>
   <section id="control-page" class="page" aria-labelledby="control-title" hidden>
     <div class="row">
       <h2 id="control-title">Mailboxes</h2>

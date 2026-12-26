@@ -10,8 +10,29 @@ const controlPage = document.querySelector("#control-page");
 const controlStatus = document.querySelector("#control-status");
 const mailboxRows = document.querySelector("#mailbox-rows");
 const pullAll = document.querySelector("#pull-all");
+const bulk = document.querySelector("#bulk");
+const selectAll = document.querySelector("#select-all");
+const selectedCount = document.querySelector("#selected-count");
+const bulkCategory = document.querySelector("#bulk-category");
+const bulkMove = document.querySelector("#bulk-move");
+const bulkDelete = document.querySelector("#bulk-delete");
+const bulkStatus = document.querySelector("#bulk-status");
+
+// The items in the list, and the IDs ticked among them.
+const items = new Map();
+const selected = new Set();
+let bulkBusy = false;
+let folderChoices = "";
+// The record open in the detail panel, unless it is being loaded or edited.
+let shownId = null;
+const approvalsPage = document.querySelector("#approvals-page");
+const approvalsStatus = document.querySelector("#approvals-status");
+const pendingActions = document.querySelector("#pending-actions");
+const recentActions = document.querySelector("#recent-actions");
+const pendingCount = document.querySelector("#pending-count");
 
 let next = null;
+let approvalsRequest = 0;
 let statuses = [];
 let statusRequest = 0;
 const pulling = new Set();
@@ -79,6 +100,7 @@ function person(value) {
 }
 
 function row(item) {
+  items.set(item.id, item);
   const entry = button(undefined, () => open(item), item.isRead === false ? "item unread" : "item");
   entry.dataset.id = item.id;
   const meta = element("span", undefined, "meta");
@@ -94,9 +116,115 @@ function row(item) {
     : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""];
   entry.append(meta, element("strong", item.subject || "(no subject)"),
     element("span", about.filter(Boolean).join(" · "), "about"));
+  const box = element("input");
+  box.type = "checkbox";
+  box.checked = selected.has(item.id);
+  box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
+  box.addEventListener("change", () => {
+    if (box.checked) selected.add(item.id);
+    else selected.delete(item.id);
+    renderBulk();
+  });
+  const check = element("label", undefined, "check");
+  check.append(box);
   const line = element("li");
-  line.append(entry);
+  line.append(check, entry);
   return line;
+}
+
+function selection(type) {
+  return [...selected].map((id) => items.get(id)).filter((item) => item && (!type || item.type === type));
+}
+
+// Folders belong to a mailbox, so emails can only be moved together when they share one.
+function renderFolders(emails) {
+  const names = new Set(emails.map((item) => item.mailbox.name));
+  const name = names.size === 1 ? [...names][0] : "";
+  // Mailbox names never contain "*".
+  const wanted = name || (names.size ? "*" : "");
+  for (const control of bulkMove.elements) control.disabled = bulkBusy || !name;
+  if (wanted === folderChoices) return;
+  folderChoices = wanted;
+  const folder = bulkMove.elements.folder;
+  const placeholder = name ? "Loading folders…" : wanted ? "Move: one mailbox only" : "Move to…";
+  folder.replaceChildren(new Option(placeholder, ""));
+  if (!name) return;
+  mailboxChoices(name).then(({ folders }) => {
+    if (folderChoices !== name) return;
+    folder.replaceChildren(new Option("Move to…", ""), ...folders.map((item) => new Option(item.name, item.id)));
+  }).catch((error) => {
+    if (folderChoices !== name) return;
+    folder.replaceChildren(new Option(`No folders: ${error.message}`, ""));
+    folderChoices = undefined;
+  });
+}
+
+function renderBulk() {
+  const chosen = selection().length;
+  const emails = selection("email");
+  selectAll.disabled = items.size === 0;
+  selectAll.checked = chosen > 0 && chosen === items.size;
+  selectAll.indeterminate = chosen > 0 && chosen < items.size;
+  selectedCount.textContent = chosen ? `${chosen} selected` : "Select all";
+  for (const control of [...bulk.querySelectorAll("[data-action]"), ...bulkCategory.elements]) {
+    control.disabled = bulkBusy || emails.length === 0;
+  }
+  bulkDelete.disabled = bulkBusy || selection("calendar").length === 0;
+  renderFolders(emails);
+}
+
+function rowFor(id) {
+  return list.querySelector(`[data-id="${CSS.escape(id)}"]`)?.parentElement;
+}
+
+// The list holds a flattened copy of each record.
+function replaceRow(record) {
+  const old = rowFor(record.id);
+  if (old) {
+    const current = old.querySelector("[aria-current]");
+    const { data, ...rest } = record;
+    old.replaceWith(row({ ...rest, ...data, sender: data.from, endTime: data.end }));
+    if (current) highlight(record.id);
+  }
+  if (shownId === record.id && !detail.hidden) show(record);
+}
+
+function removeRow(id) {
+  if (shownId === id) detail.hidden = true;
+  selected.delete(id);
+  if (!items.delete(id)) return;
+  rowFor(id)?.remove();
+  // The following page starts one item earlier now.
+  if (next !== null) next--;
+  status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
+}
+
+/** Sends one change for each target in turn, so one failure does not stop the others. */
+async function bulkAct(targets, change) {
+  if (bulkBusy || targets.length === 0) return;
+  bulkBusy = true;
+  renderBulk();
+  const failures = [];
+  let queued = 0;
+  for (const [index, { id, type }] of targets.entries()) {
+    bulkStatus.textContent = `Saving ${index + 1} of ${targets.length}…`;
+    try {
+      const result = await api("/api/actions", { type, id, ...change });
+      if (result.item) replaceRow(result.item);
+      else if (result.deleted) removeRow(id);
+      else queued++;
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  bulkBusy = false;
+  const done = targets.length - failures.length - queued;
+  bulkStatus.textContent = [
+    done && `${done} done.`,
+    queued && `${queued} queued; will be applied shortly.`,
+    failures.length && `${failures.length} failed: ${failures[0]}`,
+  ].filter(Boolean).join(" ");
+  renderBulk();
 }
 
 function highlight(id) {
@@ -110,11 +238,19 @@ async function load(offset = 0) {
   query.set("offset", offset);
   status.textContent = "Loading…";
   more.hidden = true;
-  if (offset === 0) list.replaceChildren();
+  if (offset === 0) {
+    items.clear();
+    list.replaceChildren();
+    renderBulk();
+  }
   try {
     const page = await api(`/api/items?${query}`);
     if (request !== listRequest) return;
     list.append(...page.items.map(row));
+    if (offset === 0) {
+      for (const id of selected) if (!items.has(id)) selected.delete(id);
+    }
+    renderBulk();
     next = page.next;
     more.hidden = next === null;
     status.textContent = list.childElementCount ? `${list.childElementCount} shown` : "Nothing found.";
@@ -136,7 +272,9 @@ async function act(body, done) {
     await load();
     // Another record may have been opened meanwhile.
     if (request !== detailRequest) return;
-    done(result);
+    // Without a result, the change is still in the queue.
+    if (result.item || result.deleted) done(result);
+    else message.textContent = "Queued; it will be applied shortly.";
   } catch (error) {
     message.textContent = error.message;
     controls.forEach((node) => { node.disabled = false; });
@@ -216,6 +354,7 @@ function labelled(text, control) {
 /** Edits the given event, or creates one. */
 function eventForm(record) {
   detailRequest++;
+  shownId = null;
   detail.hidden = false;
   const data = record?.data;
   const form = element("form");
@@ -339,6 +478,7 @@ function fields(record) {
 
 function show(record, message = "") {
   detailRequest++;
+  shownId = record.id;
   detail.hidden = false;
   highlight(record.id);
   const parts = [
@@ -365,6 +505,7 @@ function show(record, message = "") {
 
 async function open(item) {
   const request = ++detailRequest;
+  shownId = null;
   highlight(item.id);
   detail.hidden = false;
   detail.replaceChildren(element("p", "Loading…"));
@@ -441,15 +582,113 @@ async function pull(name) {
   loadMailboxes();
 }
 
+const ACTION_TITLES = {
+  read: ({ value }) => (value ? "Mark as read" : "Mark as unread"),
+  flag: ({ value }) => (value ? "Flag" : "Remove flag"),
+  addCategory: ({ category }) => `Add category “${category}”`,
+  removeCategory: ({ category }) => `Remove category “${category}”`,
+  move: () => "Move email",
+  create: () => "Create event",
+  update: () => "Change event",
+  delete: () => "Delete event",
+};
+const STATUS_TITLES = { approved: "Queued", running: "Running", done: "Done", failed: "Failed", rejected: "Rejected" };
+
+function eventSummary({ subject, start, end, isAllDay, location }) {
+  const times = isAllDay
+    ? `${when(start, true)} – ${when(addDays(end, -1), true)}`
+    : `${when(start)} – ${when(end)}`;
+  return [subject, times, location].filter(Boolean).join(" · ");
+}
+
+// Folder and calendar IDs mean nothing to a reviewer, so their names are looked up.
+function placeLine(label, mailbox, kind, id) {
+  const line = element("span", `${label}: loading…`);
+  mailboxChoices(mailbox).then((found) => {
+    line.textContent = `${label}: ${found[kind].find((place) => place.id === id)?.name ?? "not found in this mailbox"}`;
+  }).catch((error) => {
+    line.textContent = `${label}: could not load its name (${error.message})`;
+  });
+  return line;
+}
+
+function actionEntry(entry) {
+  const { action, target, status } = entry;
+  const line = element("li");
+  const title = ACTION_TITLES[action.action](action);
+  line.append(element("strong", title));
+
+  const current = action.type === "calendar" && target.end
+    ? eventSummary({ ...target, start: target.dateTime })
+    : [target.subject, target.sender, target.dateTime && when(target.dateTime)].filter(Boolean).join(" · ");
+  if (current) line.append(element("span", current));
+  if (status === "pending" && target.preview) line.append(element("span", target.preview, "about"));
+  if (action.event) line.append(element("span", `New: ${eventSummary(action.event)}`));
+  if (status === "pending" && action.action === "move") {
+    line.append(placeLine("To folder", target.mailbox, "folders", action.folderId));
+  }
+  if (status === "pending" && action.action === "create") {
+    line.append(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
+  }
+
+  const by = entry.source === "web" ? "you" : entry.requestedBy;
+  line.append(element("span", `${target.mailbox} · requested by ${by} · ${when(entry.createdAt)}`, "about"));
+  if (entry.reason) line.append(element("span", `Reason: ${entry.reason}`, "about"));
+
+  if (status === "pending") {
+    const buttons = element("div", undefined, "row");
+    const decide = async (decision) => {
+      buttons.querySelectorAll("button").forEach((node) => { node.disabled = true; });
+      approvalsStatus.textContent = "Saving…";
+      let message = "";
+      try {
+        await api("/api/decisions", { id: entry.id, decision });
+      } catch (error) {
+        message = `${title}: ${error.message}`;
+      }
+      await loadApprovals(message);
+      if (decision === "approve") load();
+    };
+    const approve = button("Approve", () => decide("approve"));
+    const reject = button("Reject", () => decide("reject"), "danger");
+    approve.setAttribute("aria-label", `Approve: ${title} ${target.subject ?? ""}`);
+    reject.setAttribute("aria-label", `Reject: ${title} ${target.subject ?? ""}`);
+    buttons.append(approve, reject);
+    line.append(buttons);
+  } else {
+    const outcome = [STATUS_TITLES[status] ?? status, entry.error].filter(Boolean).join(": ");
+    line.append(element("span", outcome, status === "failed" ? "failed" : "about"));
+  }
+  return line;
+}
+
+async function loadApprovals(message = "") {
+  const request = ++approvalsRequest;
+  try {
+    const { pending, recent } = await api("/api/approvals");
+    if (request !== approvalsRequest) return;
+    pendingCount.textContent = pending.length;
+    pendingCount.hidden = pending.length === 0;
+    pendingActions.replaceChildren(...pending.map(actionEntry));
+    recentActions.replaceChildren(...recent.map(actionEntry));
+    approvalsStatus.textContent = message || (pending.length ? "" : "Nothing is waiting for approval.");
+  } catch (error) {
+    if (request !== approvalsRequest) return;
+    approvalsStatus.textContent = message || `Could not load approvals: ${error.message}`;
+  }
+}
+
 function navigate() {
-  const control = location.hash === "#control";
-  agendaPage.hidden = control;
-  controlPage.hidden = !control;
+  const page = ["#approvals", "#control"].includes(location.hash) ? location.hash : "#agenda";
+  agendaPage.hidden = page !== "#agenda";
+  approvalsPage.hidden = page !== "#approvals";
+  controlPage.hidden = page !== "#control";
   for (const link of document.querySelectorAll("nav a")) {
-    if (link.hash === (control ? "#control" : "#agenda")) link.setAttribute("aria-current", "page");
+    if (link.hash === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  if (control) loadStatuses();
+  if (page === "#approvals") loadApprovals();
+  if (page === "#control") loadStatuses();
 }
 
 async function loadMailboxes() {
@@ -469,10 +708,42 @@ async function loadMailboxes() {
 
 let typing;
 filters.addEventListener("input", () => {
+  // Never act on items chosen under a different filter.
+  selected.clear();
+  for (const box of list.querySelectorAll("input:checked")) box.checked = false;
+  bulkStatus.textContent = "";
+  renderBulk();
   clearTimeout(typing);
   typing = setTimeout(load, 250);
 });
 filters.addEventListener("submit", (event) => event.preventDefault());
+selectAll.addEventListener("change", () => {
+  for (const id of items.keys()) {
+    if (selectAll.checked) selected.add(id);
+    else selected.delete(id);
+  }
+  for (const box of list.querySelectorAll("input[type=checkbox]")) box.checked = selectAll.checked;
+  renderBulk();
+});
+for (const control of bulk.querySelectorAll("[data-action]")) {
+  control.addEventListener("click", () => bulkAct(selection("email"),
+    { action: control.dataset.action, value: control.dataset.value === "true" }));
+}
+bulkCategory.addEventListener("submit", (event) => {
+  event.preventDefault();
+  bulkAct(selection("email"), { action: "addCategory", category: bulkCategory.elements.category.value });
+});
+bulkMove.addEventListener("submit", (event) => {
+  event.preventDefault();
+  bulkAct(selection("email"), { action: "move", folderId: bulkMove.elements.folder.value });
+});
+bulkDelete.addEventListener("click", () => {
+  const events = selection("calendar");
+  if (confirm(`Delete ${events.length} selected event(s) from your calendar? ` +
+    "Only the selected occurrence of a repeating event is deleted.")) {
+    bulkAct(events, { action: "delete" });
+  }
+});
 more.addEventListener("click", () => load(next));
 newEvent.addEventListener("click", () => eventForm());
 pullAll.addEventListener("click", async () => {
@@ -484,3 +755,5 @@ addEventListener("hashchange", navigate);
 navigate();
 load();
 loadMailboxes();
+// For the number waiting in the navigation; the Approvals page has already asked for it.
+if (location.hash !== "#approvals") loadApprovals();

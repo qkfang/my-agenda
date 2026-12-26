@@ -9,6 +9,19 @@ param location string = resourceGroup().location
 @description('Entra object ID of the person who runs "npm run connect" and may use the web app. Defaults to whoever deploys.')
 param connectUserObjectId string = deployer().objectId
 
+@description('Deploy the gpt-5.6-sol model to Foundry. Needs GlobalStandard quota for it in the region.')
+param deployGptModel bool = true
+
+var foundryName = 'foundry-myag'
+var foundryUser = '53ca6127-db72-4b80-b1b0-d745d6d5456d'
+var foundryProjectManager = 'eadc314b-1a2d-4efa-be10-5d325db5065e'
+var acrPull = '7f951dda-4ed3-4680-a7ca-43fe172d538d'
+var developerRegistryRoles = {
+  // Push a locally built image.
+  acrPush: '8311e382-0749-4cb8-b61a-304f252e45ec'
+  // Build in the registry with "az acr build".
+  tasksContributor: 'fb382eab-e894-4461-af04-94435c366c3f'
+}
 var deploymentContainer = 'app-package'
 var blobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var appStorageRoles = {
@@ -82,6 +95,17 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
         }
       }
     }
+
+    // The action queue: every change to a mailbox, waiting for review or already carried out.
+    resource actions 'containers' = {
+      name: 'actions'
+      properties: {
+        resource: {
+          id: 'actions'
+          partitionKey: { paths: ['/id'], kind: 'Hash' }
+        }
+      }
+    }
   }
 }
 
@@ -131,6 +155,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'COSMOS_CONFIG_CONTAINER', value: cosmos::database::config.name }
+        { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
       ]
     }
     functionAppConfig: {
@@ -216,6 +241,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
+        { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
         // The web app sends changes to the Function App, which holds the mailbox sign-ins.
         { name: 'FUNCTION_URL', value: 'https://${functionApp.properties.defaultHostName}' }
@@ -264,7 +290,123 @@ resource webCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignmen
   }
 }
 
+resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
+  name: foundryName
+  location: location
+  kind: 'AIServices'
+  sku: { name: 'S0' }
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    allowProjectManagement: true
+    customSubDomainName: foundryName
+    disableLocalAuth: true
+    publicNetworkAccess: 'Enabled'
+  }
+
+  resource project 'projects' = {
+    name: 'proj-myag'
+    location: location
+    identity: { type: 'SystemAssigned' }
+    properties: {}
+  }
+
+  resource gpt 'deployments' = if (deployGptModel) {
+    name: 'gpt-5.6-sol'
+    // Capacity is in thousands of tokens per minute.
+    sku: { name: 'GlobalStandard', capacity: 10 }
+    properties: {
+      model: { format: 'OpenAI', name: 'gpt-5.6-sol', version: '2026-07-09' }
+    }
+    // The account rejects changes to two child resources at once.
+    dependsOn: [project]
+  }
+}
+
+resource connectUserFoundryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: foundry
+  name: guid(foundry.id, connectUserObjectId, foundryUser)
+  properties: {
+    principalId: connectUserObjectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryUser)
+  }
+}
+
+// Holds the container images that Foundry runs as hosted agents.
+resource registry 'Microsoft.ContainerRegistry/registries@2025-11-01' = {
+  name: 'acrmyag'
+  location: location
+  sku: { name: 'Basic' }
+  properties: {
+    adminUserEnabled: false
+    // AcrPull and AcrPush do not work with repository (ABAC) permissions.
+    roleAssignmentMode: 'LegacyRegistryPermissions'
+    policies: { azureADAuthenticationAsArmPolicy: { status: 'enabled' } }
+  }
+}
+
+resource registryConnection 'Microsoft.CognitiveServices/accounts/projects/connections@2025-06-01' = {
+  parent: foundry::project
+  name: registry.name
+  properties: {
+    category: 'ContainerRegistry'
+    target: registry.properties.loginServer
+    authType: 'ManagedIdentity'
+    isSharedToAll: true
+    credentials: {
+      clientId: foundry::project.identity.principalId
+      resourceId: registry.id
+    }
+    metadata: { ResourceId: registry.id }
+  }
+  dependsOn: [foundry::gpt]
+}
+
+// Foundry pulls agent images as the project's identity.
+resource projectRegistryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: registry
+  name: guid(registry.id, foundry::project.id, acrPull)
+  properties: {
+    principalId: foundry::project.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', acrPull)
+  }
+}
+
+resource projectFoundryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: foundry
+  name: guid(foundry.id, foundry::project.id, foundryUser)
+  properties: {
+    principalId: foundry::project.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryUser)
+  }
+}
+
+resource connectUserRegistryAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for role in items(developerRegistryRoles): {
+  scope: registry
+  name: guid(registry.id, connectUserObjectId, role.value)
+  properties: {
+    principalId: connectUserObjectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', role.value)
+  }
+}]
+
+// Needed to create hosted agents in the project.
+resource connectUserProjectAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: foundry::project
+  name: guid(foundry::project.id, connectUserObjectId, foundryProjectManager)
+  properties: {
+    principalId: connectUserObjectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', foundryProjectManager)
+  }
+}
+
 output webAppName string = webApp.name
 output functionAppName string = functionApp.name
 output storageAccountName string = storage.name
 output cosmosAccountName string = cosmos.name
+output foundryAccountName string = foundry.name
+output foundryProjectEndpoint string = foundry::project.properties.endpoints['AI Foundry API']
+output containerRegistryName string = registry.name
+output containerRegistryLoginServer string = registry.properties.loginServer
+output foundryOpenAIEndpoint string = 'https://${foundryName}.openai.azure.com/openai/v1/'

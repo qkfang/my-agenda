@@ -1,0 +1,32 @@
+"""Email agent entry point, hosted on Microsoft Foundry with the Responses protocol.
+
+Required environment variables:
+    COPILOT_GITHUB_TOKEN:  GitHub token with Copilot access
+    COSMOS_ENDPOINT:       Cosmos DB account that holds the saved emails
+
+Optional environment variables:
+    GITHUB_COPILOT_MODEL:     Copilot model, for example "auto"
+    COPILOT_TIMEOUT_SECONDS:  Time limit for one reply, 600 by default
+    COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_CONFIG_CONTAINER
+"""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+load_dotenv(dotenv_path=Path(__file__).with_name(".env"))
+
+os.environ.setdefault("AZURE_AI_AGENTSERVER_DISABLE_EXPERIMENTAL_WARNING", "true")
+
+from agent_framework_foundry_hosting import ResponsesHostServer
+
+from agent import agent
+
+
+def main():
+    ResponsesHostServer(agent).run()
+
+
+if __name__ == "__main__":
+    main()

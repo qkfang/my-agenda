@@ -2,12 +2,14 @@ import { app } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { findAccount, loadAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
-import { applyAction, parseAction } from "./actions.js";
+import { parseAction } from "./actions.js";
 import { IntegrationError } from "./errors.js";
 import { listMailboxes, recordPull } from "./mailboxes.js";
 import type { PullOutcome } from "./mailboxes.js";
 import { openMailbox, pullAccount } from "./pull.js";
-import { itemStore, snapshotFile, statusStore } from "./storage.js";
+import { decide, enqueue, parseDecision, parseRequester, runAction, runWaiting } from "./queue.js";
+import type { Worker } from "./queue.js";
+import { actionStore, itemStore, snapshotFile, statusStore } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -61,6 +63,31 @@ function http(handler: (request: HttpRequest, context: InvocationContext) => Pro
   };
 }
 
+function stores() {
+  const queue = actionStore();
+  const items = itemStore();
+  if (!queue || !items) throw new IntegrationError("Cosmos DB is not configured.", 500);
+  return { queue, items };
+}
+
+function worker(context: InvocationContext): Worker {
+  const { queue, items } = stores();
+  const open = async (name: string) => openMailbox(findAccount(await loadAccounts(), name), true);
+  return { queue, store: items, open, report: (error) => report(error, context) };
+}
+
+/** Runs an approved change straight away, so the web app can show the result. */
+async function carryOut(id: string, context: InvocationContext): Promise<HttpResponseInit> {
+  const dependencies = worker(context);
+  const outcome = await runAction(id, dependencies);
+  if (!outcome) return { status: 202, jsonBody: { action: await dependencies.queue.read(id) } };
+  const { failure, ...body } = outcome;
+  if (failure) return { status: failure.status, jsonBody: { ...body, error: failure.message } };
+  return { jsonBody: body };
+}
+
+const requestBody = (request: HttpRequest) => request.json().catch(() => undefined);
+
 app.http("mailPull", {
   route: "pull",
   methods: ["POST"],
@@ -108,17 +135,48 @@ app.http("mailOptions", {
   }),
 });
 
+// Changes from the web app, which has already signed the user in.
 app.http("mailActions", {
   route: "actions",
   methods: ["POST"],
   authLevel: "function",
-  handler: http(async (request) => {
-    const action = parseAction(await request.json().catch(() => undefined));
-    const store = itemStore();
-    if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
-    const open = async (name: string) => openMailbox(findAccount(await loadAccounts(), name), true);
-    return { jsonBody: await applyAction(action, { store, open }) };
+  handler: http(async (request, context) => {
+    const action = parseAction(await requestBody(request));
+    const { id } = await enqueue(action, { source: "web" }, stores());
+    return carryOut(id, context);
   }),
+});
+
+// Changes suggested by agents. Give an agent this function's own key, so it cannot approve them.
+app.http("mailProposals", {
+  route: "proposals",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const body = await requestBody(request);
+    const action = parseAction(body);
+    const requester = parseRequester(body);
+    if (action.action === "create") findAccount(await loadAccounts(), action.mailbox);
+    return { status: 202, jsonBody: { action: await enqueue(action, requester, stores()) } };
+  }),
+});
+
+app.http("mailDecisions", {
+  route: "decisions",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request, context) => {
+    const { id, approve } = parseDecision(await requestBody(request));
+    const action = await decide(id, approve, stores().queue);
+    return approve ? carryOut(id, context) : { jsonBody: { action } };
+  }),
+});
+
+app.timer("mailActionWorker", {
+  schedule: "0 */5 * * * *",
+  handler: async (_timer, context) => {
+    if (actionStore() && itemStore()) await runWaiting(worker(context));
+  },
 });
 
 app.timer("mailScheduledPull", {

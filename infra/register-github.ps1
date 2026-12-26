@@ -10,7 +10,7 @@ client secret valid for one year. It assigns no roles: give the service principa
 Contributor and Role Based Access Control Administrator on the resource group
 yourself. The second role is needed because main.bicep creates role assignments.
 
-Running it again replaces the client secret, so update the clientSecret secret afterwards.
+Running it again replaces the client secret, so update AZURE_CREDENTIALS afterwards.
 #>
 [CmdletBinding()]
 param(
@@ -39,15 +39,15 @@ $principalId = Invoke-Az ad sp list --filter "appId eq '$clientId'" --query '[].
 if (-not $principalId) { $principalId = Invoke-Az ad sp create --id $clientId --query id --output tsv }
 
 $userId = Invoke-Az ad signed-in-user show --query id --output tsv
-$secrets = [ordered]@{
-  clientId               = $clientId
-  clientSecret           = Invoke-Az ad app credential reset --id $clientId --display-name github-actions `
+$credentials = [ordered]@{
+  clientId       = $clientId
+  clientSecret   = Invoke-Az ad app credential reset --id $clientId --display-name github-actions `
     --query password --output tsv
-  tenantId               = $account.tenantId
-  subscriptionId         = $account.id
-  CONNECT_USER_OBJECT_ID = $userId
+  tenantId       = $account.tenantId
+  subscriptionId = $account.id
 }
 
 Write-Host "Add these to the dev environment under https://github.com/$Repository/settings/environments"
-foreach ($name in $secrets.Keys) { Write-Host "`n$name`n$($secrets[$name])" }
+Write-Host "`nAZURE_CREDENTIALS`n$($credentials | ConvertTo-Json -Compress)"
+Write-Host "`nCONNECT_USER_OBJECT_ID`n$userId"
 Write-Host "`nNo roles were assigned. Give $displayName (object ID $principalId) Contributor and Role Based Access Control Administrator on $ResourceGroupName."

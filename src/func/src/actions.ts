@@ -13,11 +13,11 @@ export type Action =
 
 const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
 
-function invalid(reason: string): IntegrationError {
+export function invalid(reason: string): IntegrationError {
   return new IntegrationError(`Invalid request: ${reason}.`, 400);
 }
 
-function text(value: unknown, field: string, maximum: number, minimum = 1): string {
+export function text(value: unknown, field: string, maximum: number, minimum = 1): string {
   const result = typeof value === "string" ? value.trim() : undefined;
   // Control characters are never valid in these values.
   if (result === undefined || result.length < minimum || result.length > maximum || /[\u0000-\u001f]/.test(result)) {

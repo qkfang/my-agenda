@@ -14,9 +14,10 @@ flowchart LR
   A <--> F
   F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
   F --> B[(Private blobs<br/>snapshots)]
-  F --> C[(Cosmos DB<br/>events, config)]
+  F --> C[(Cosmos DB<br/>events, config, actions)]
   C -- read only --> W[Web app]
-  W -- changes and pulls --> F
+  W -- changes, decisions and pulls --> F
+  N[Other agents] -- proposed changes --> F
   Y[You, signed in with Entra ID] --> W
 ```
 
@@ -27,6 +28,7 @@ refreshes the sign-in by itself on every pull.
 | --- | --- |
 | `src/func` | The Function App. `data/accounts.json` lists the mailboxes |
 | `src/web` | The web app that shows the saved records |
+| `src/email-agent` | A [Foundry hosted agent](#email-agent) that answers questions about the saved emails. `azure.yaml` deploys it |
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
 | `infra` | Bicep template, parameter file and registration scripts |
 | `deploy` | Scripts that create the Azure resources and publish both apps |
@@ -58,8 +60,46 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events` and `config`
-containers, account keys disabled) and a web app on the Free (F1) App Service plan.
+It includes a serverless Cosmos DB account (`myag` database, `events`, `config` and
+`actions` containers, account keys disabled) and a web app on the Free (F1) App
+Service plan.
+
+It also creates a Microsoft Foundry resource (`foundry-myag`, project `proj-myag`,
+keys disabled) and gives the person in `connectUserObjectId` the **Foundry User**
+role on it. The subscription needs these resource providers registered once:
+
+```powershell
+az provider register -n Microsoft.CognitiveServices --wait
+az provider register -n Microsoft.ContainerRegistry --wait
+```
+
+The `gpt-5.6-sol` model (version `2026-07-09`, Global Standard) is off by default
+in `infra/main.bicepparam`, because a subscription without quota for it fails to
+deploy it. Check the limit, request quota in the
+[Foundry portal](https://ai.azure.com) if it is 0, then set
+`deployGptModel = true` and deploy again:
+
+```powershell
+az cognitiveservices usage list -l australiaeast -o table --query "[?name.value=='OpenAI.GlobalStandard.gpt-5.6-sol'].{used:currentValue, limit:limit}"
+```
+
+The app does not call the model yet.
+
+For [hosted agents](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/deploy-hosted-agent),
+it creates a container registry (`acrmyag`, Basic tier, billed daily) connected to
+the project. The project's identity can pull images from it. The person in
+`connectUserObjectId` can build and push images, and gets **Foundry Project
+Manager** on the project to create agents.
+
+This repository has no agent code yet. From a folder with an agent and its
+`Dockerfile`, build the image in the registry:
+
+```powershell
+az acr build --registry acrmyag --image my-agent:v1 --platform linux/amd64 .
+```
+
+Then create an agent version that uses `acrmyag.azurecr.io/my-agent:v1`, as the
+linked guide describes.
 
 **3. Add mailboxes** (see below)
 
@@ -164,9 +204,10 @@ repository or the app settings.
 ## Web app
 
 Open <https://web-myag.azurewebsites.net> and sign in with the account you deployed
-with. Only that account is allowed. The bar at the top switches between **Agenda**
-and **Control plane**. In Agenda you can filter by type, mailbox and upcoming
-dates, search, and open any record to see all its fields and JSON.
+with. Only that account is allowed. The bar at the top switches between **Agenda**,
+[**Approvals**](#action-queue-and-approvals) and **Control plane**. In Agenda you can
+filter by type, mailbox and upcoming dates, search, and open any record to see all
+its fields and JSON.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
@@ -187,8 +228,14 @@ updating from a version without it, run `deploy.ps1` and publish both apps.
 | Email | Mark read or unread, flag (Gmail star), add or remove categories, move to a folder |
 | Calendar | Create, edit and delete events |
 
-Changes are made in the mailbox itself and saved to Cosmos DB at once. Nothing sends
-mail or invitations:
+To change several items at once, tick their checkboxes in the list, or **Select all**
+for those shown, then use the actions below the search bar. Email actions skip any
+selected events, and **Delete events** skips emails. **Move** needs all selected
+emails to be in one mailbox. Changing a filter clears the selection.
+
+Every change goes through the [action queue](#action-queue-and-approvals). Yours are
+approved automatically, made in the mailbox itself and saved to Cosmos DB at once.
+Nothing sends mail or invitations:
 
 - You cannot send, reply to or delete mail. Deleted Items and Trash are not offered
   as folders.
@@ -222,6 +269,62 @@ To run the web app on your computer against the deployed database (uses your
 Changes made this way are made in your real mailboxes. Add `-ReadOnly` to prevent
 them, and use `-Port` to listen on another port.
 
+## Action queue and approvals
+
+No change goes straight to a mailbox. It is first saved as an item in the `actions`
+container, and a worker in the Function App (`src/func/src/queue.ts`) carries out
+the approved ones.
+
+| From | Approval |
+| --- | --- |
+| Web app | Automatic; the worker runs it straight away |
+| Another agent | Waits on the **Approvals** tab until you approve or reject it |
+
+The Approvals tab also lists the 20 latest other actions with how they ended,
+including why one failed.
+
+| Status | Meaning |
+| --- | --- |
+| `pending` | Waiting for your review |
+| `approved` | Waiting for the worker |
+| `running` | The worker is making the change |
+| `done` | The change was made |
+| `failed` | The change failed; `error` says why |
+| `rejected` | You rejected it; it never runs |
+
+An action is claimed before it runs, so two workers cannot both make it, and it is
+never retried. A timer runs every 5 minutes to pick up any approved action left
+waiting. It marks one still `running` after 15 minutes as failed, so check the
+mailbox before asking for that change again.
+
+### Propose a change from an agent
+
+Create a key for the `mailProposals` function, one per agent:
+
+```powershell
+$key = az functionapp function keys set -g rg-my-agenda -n func-myag `
+  --function-name mailProposals --key-name my-agent --query value -o tsv
+$body = @{
+  requestedBy = "my-agent"
+  reason      = "Looks like a household bill."
+  type        = "email"
+  action      = "addCategory"
+  id          = "<item ID from the events container>"
+  category    = "Bills"
+} | ConvertTo-Json
+Invoke-RestMethod -Method Post "https://func-myag.azurewebsites.net/api/proposals" `
+  -Headers @{ "x-functions-key" = $key } -ContentType application/json -Body $body
+```
+
+`requestedBy` is required and `reason` is optional. The other fields are those of
+`POST /api/actions`; `parseAction` in `src/func/src/actions.ts` lists them.
+
+That key can only propose. **Never give an agent the app's function key**, which can
+also make and approve changes, or write access to Cosmos DB, which can mark its own
+actions approved.
+
+Deploy the new container before publishing: run `deploy.ps1`, then publish both apps.
+
 ## Function App
 
 ```powershell
@@ -238,10 +341,14 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `mailScheduledPull` | Pull all mailboxes every hour |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
-| `POST /api/actions` | Make one change; used by the web app (`src/func/src/actions.ts`) |
+| `POST /api/actions` | Queue one change as approved and carry it out; used by the web app |
+| `POST /api/proposals` | Queue one change for review; used by agents |
+| `POST /api/decisions` | Approve or reject a proposed change (`id`, `decision`) |
+| `mailActionWorker` | Every 5 minutes, carry out approved changes left waiting |
 
-Anyone with the function key can use these, including making changes. The web app
-keeps a copy of the key in its settings.
+Anyone with the function key can use these, including making and approving changes.
+The web app keeps a copy of the key in its settings. A key made for `mailProposals`
+alone can only propose changes.
 
 A mailbox that fails does not stop the others: its entry in the response has an
 `error`. The request itself fails only if every mailbox fails.
@@ -252,6 +359,78 @@ Each pull reads:
   Attachments are not downloaded.
 - **Calendars:** events in every calendar for the next 30 days, with recurring
   events expanded. Times are in UTC.
+
+## Email agent
+
+`src/email-agent` finds, summarises and prioritises your saved emails, and drafts
+reply text. It is a Microsoft Agent Framework agent on the GitHub Copilot harness,
+[hosted in Foundry](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agents)
+with the Responses protocol. Models come from your GitHub Copilot plan, so it needs
+no Foundry model deployment.
+
+It only reads Cosmos DB: it cannot send, change or delete mail, and the Copilot
+shell, file and web tools are turned off. Two things to know before you deploy it:
+
+- Email content that the agent reads is sent to GitHub Copilot.
+- Anyone who may call agents in the Foundry project can ask it about your mail.
+
+It needs a
+[fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
+owned by your own account, with the **Copilot Requests** account permission.
+Classic (`ghp_`) tokens do not work.
+
+### Run it on your computer
+
+Needs Python 3.13 and `az login` as the person who deployed. In `src/email-agent`:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.template .env   # then add your token
+python main.py
+```
+
+In another terminal:
+
+```powershell
+(Invoke-RestMethod -Method Post http://localhost:8088/responses -ContentType application/json `
+  -Body '{"input":"What needs my attention this week?"}').output.content.text
+```
+
+With Python from the Microsoft Store, the Copilot runtime fails to load with
+`LoadLibraryExW failed`. Set `$env:COPILOT_CLI_EXTRACT_DIR = "$env:TEMP\copilot-cli"`
+before `python main.py`.
+
+### Deploy it
+
+Needs the [Azure Developer CLI](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
+1.37+ and a Foundry project, such as `proj-myag` from `deploy.ps1`. From the
+repository root:
+
+```powershell
+azd extension install azure.ai.agents
+azd auth login
+azd env new my-agenda
+
+$subscription = az account show --query id -o tsv
+$project = "https://foundry-myag.services.ai.azure.com/api/projects/proj-myag"
+azd env set AZURE_SUBSCRIPTION_ID $subscription
+azd env set AZURE_LOCATION australiaeast
+azd env set AZURE_AI_PROJECT_ENDPOINT $project
+azd env set AZURE_AI_PROJECT_ID "/subscriptions/$subscription/resourceGroups/rg-my-agenda/providers/Microsoft.CognitiveServices/accounts/foundry-myag/projects/proj-myag"
+azd env set COSMOS_ENDPOINT https://cosmos-myag.documents.azure.com:443/
+azd env set COPILOT_GITHUB_TOKEN (Read-Host "GitHub token" -MaskInput)
+
+azd provision              # stores the token in a project connection
+azd deploy email-agent
+.\infra\register-email-agent.ps1 -ProjectEndpoint $project   # lets the agent read Cosmos DB
+azd ai agent invoke email-agent "What needs my attention this week?"
+```
+
+`azd` keeps the token in `.azure/`, which Git ignores. To replace an expired token,
+set it again and run `azd provision`. To use a particular Copilot model, run
+`azd env set GITHUB_COPILOT_MODEL <model>` and deploy again; the default is `auto`.
 
 ## Cosmos DB items
 

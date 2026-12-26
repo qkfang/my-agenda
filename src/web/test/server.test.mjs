@@ -8,6 +8,7 @@ const store = {
   mailboxes: async () => [{ name: "home" }],
   list: async () => [{ id }],
   get: async (itemId, type) => (itemId === id && type === "email" ? { id, data: {} } : undefined),
+  approvals: async () => ({ pending: [{ id: "p1" }], recent: [] }),
 };
 const servers = [];
 after(() => servers.forEach((server) => server.close()));
@@ -21,7 +22,7 @@ async function start(options) {
 
 test("when hosted, only the allowed signed-in user gets the page or data", async () => {
   const base = await start({ hosted: true, allowedUserId: "me" });
-  for (const path of ["/", "/api/items", `/api/items/email/${id}`, "/api/mailboxes"]) {
+  for (const path of ["/", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals"]) {
     for (const headers of [{}, { "x-ms-client-principal-id": "someone" }]) {
       assert.equal((await fetch(base + path, { headers })).status, 403, path);
     }
@@ -61,9 +62,13 @@ test("forwards changes to the Function App only for requests made by this site",
 
   const reply = await post(own, '{"action":"read"}');
   assert.deepEqual([reply.status, await reply.json()], [409, { error: "Sign in again." }]);
+  const decide = (headers) => fetch(`${base}/api/decisions`, { method: "POST", headers, body: "{}" });
+  assert.equal((await decide({ ...own, Origin: "https://evil.example" })).status, 403);
+  await decide(own);
   await fetch(`${base}/api/options?mailbox=a%26b`);
   assert.deepEqual(sent.map(({ url, init }) => [url, init.method, init.headers["x-functions-key"]]), [
     ["https://func.example/api/actions", "POST", "secret"],
+    ["https://func.example/api/decisions", "POST", "secret"],
     ["https://func.example/api/options?account=a%26b", "GET", "secret"],
   ]);
 

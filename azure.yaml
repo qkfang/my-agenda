@@ -1,0 +1,54 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/Azure/azure-dev/main/schemas/v1.0/azure.yaml.json
+name: my-agenda
+
+requiredVersions:
+  azd: ">=1.37.0"
+  extensions:
+    azure.ai.agents: ">=1.0.0-beta.22"
+
+services:
+  ai-project:
+    host: azure.ai.project
+    endpoint: ${AZURE_AI_PROJECT_ENDPOINT}
+
+  # Keeps the GitHub Copilot token out of the agent definition.
+  github-copilot:
+    host: azure.ai.connection
+    uses:
+      - ai-project
+    category: CustomKeys
+    target: https://api.githubcopilot.com
+    authType: CustomKeys
+    credentials:
+      token: ${COPILOT_GITHUB_TOKEN}
+
+  email-agent:
+    host: azure.ai.agent
+    project: src/email-agent
+    language: python
+    uses:
+      - ai-project
+      - github-copilot
+    kind: hosted
+    name: email-agent
+    description: Finds, summarises and prioritises the saved emails, running on the GitHub Copilot harness.
+    codeConfiguration:
+      runtime: python_3_13
+      entryPoint: main.py
+      dependencyResolution: remote_build
+    container:
+      resources:
+        cpu: "1"
+        memory: 2Gi
+    protocols:
+      - protocol: responses
+        version: 2.0.0
+    env:
+      COPILOT_GITHUB_TOKEN: ${{connections.github-copilot.credentials.token}}
+      GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=auto}
+      COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
+      PYTHONNOUSERSITE: "1"
+
+# Stops azd from provisioning infra/main.bicep, which deploy/deploy.ps1 owns.
+infra:
+  provider: microsoft.foundry

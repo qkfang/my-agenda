@@ -4,6 +4,7 @@ import { DefaultAzureCredential } from "@azure/identity";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AgendaItem, ItemStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
+import type { ActionStore, QueuedAction } from "./queue.js";
 
 export interface TextFile {
   read(): Promise<string | undefined>;
@@ -101,6 +102,37 @@ export function itemStore(): ItemStore | undefined {
       } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
       }
+    },
+  };
+}
+
+/** Returns undefined when the actions container is not configured. */
+export function actionStore(): ActionStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_ACTIONS_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  const actions = cosmosContainer(endpoint, database, name);
+  return {
+    async create(action) {
+      return (await actions.items.create(action)).resource as QueuedAction;
+    },
+    async read(id) {
+      return (await actions.item(id, id).read<QueuedAction>()).resource;
+    },
+    async replace(action) {
+      try {
+        const accessCondition = { type: "IfMatch", condition: action._etag! };
+        return (await actions.item(action.id, action.id).replace(action, { accessCondition })).resource as QueuedAction;
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === 412) return undefined;
+        throw error;
+      }
+    },
+    async list(status) {
+      const query = {
+        query: "SELECT * FROM c WHERE c.status = @status ORDER BY c.createdAt",
+        parameters: [{ name: "@status", value: status }],
+      };
+      return (await actions.items.query<QueuedAction>(query).fetchAll()).resources;
     },
   };
 }

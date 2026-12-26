@@ -10,7 +10,9 @@
 - The separate `config` container holds mailbox pull status, not agenda items; see
   `src/func/src/mailboxes.ts`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
-- Actions in the web app update the item at once. Deleting an event there removes its item.
+- The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
+  in `src/func/src/queue.ts`.
+- A completed action updates the item. Deleting an event removes its item.
 - Optional fields are left out when the mail service does not return them.
 - An item's identity is its mailbox name, type and `sourceId`. Renaming a mailbox
   in `data/accounts.json` therefore creates new items.
