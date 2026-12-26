@@ -6,13 +6,9 @@ param hotmailClientId string
 @description('Region for all resources.')
 param location string = resourceGroup().location
 
-@description('Function App name; must be globally unique.')
-param functionAppName string = 'func-agenda-${uniqueString(resourceGroup().id)}'
-
 @description('Entra object ID of the person who runs "npm run connect". Defaults to whoever deploys.')
 param connectUserObjectId string = deployer().objectId
 
-var suffix = uniqueString(resourceGroup().id)
 var deploymentContainer = 'app-package'
 var blobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var appStorageRoles = {
@@ -22,7 +18,7 @@ var appStorageRoles = {
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: 'stagenda${suffix}'
+  name: 'stagenda'
   location: location
   sku: { name: 'Standard_LRS' }
   kind: 'StorageV2'
@@ -43,7 +39,7 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
 }
 
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
-  name: 'log-agenda-${suffix}'
+  name: 'log-agenda'
   location: location
   properties: {
     sku: { name: 'PerGB2018' }
@@ -52,7 +48,7 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
 }
 
 resource insights 'Microsoft.Insights/components@2020-02-02' = {
-  name: 'appi-agenda-${suffix}'
+  name: 'appi-agenda'
   location: location
   kind: 'web'
   properties: {
@@ -62,7 +58,7 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
 }
 
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
-  name: 'plan-agenda-${suffix}'
+  name: 'plan-agenda'
   location: location
   kind: 'functionapp'
   sku: { tier: 'FlexConsumption', name: 'FC1' }
@@ -70,7 +66,7 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
 }
 
 resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
-  name: functionAppName
+  name: 'func-agenda'
   location: location
   kind: 'functionapp,linux'
   identity: { type: 'SystemAssigned' }

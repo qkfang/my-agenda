@@ -39,10 +39,12 @@ The app registration belongs to your Azure tenant. Nothing is registered in Hotm
 | --- | --- |
 | `src/func` | The Function App: code, tests and its Node.js and host configuration |
 | `infra` | Deployment script, Bicep template and parameter file |
+| `deploy` | Script that publishes the Function App |
 
 ## Set up
 
-Needs PowerShell 7, the Azure CLI, Node.js 24+ and Azure Functions Core Tools v4.
+Needs PowerShell 7, the Azure CLI and Node.js 24+. Running locally also needs
+Azure Functions Core Tools v4.
 Your Azure account needs permission to create role assignments in the resource
 group (for example, Owner). Use one PowerShell window, starting in the repository
 root.
@@ -80,9 +82,13 @@ permission to take effect and try again.
 **3. Publish**
 
 ```powershell
-$env:FUNCTIONS_WORKER_RUNTIME = "node"
-func azure functionapp publish $app
+Set-Location ..\..
+.\deploy\publish-func.ps1 -FunctionAppName $app
 ```
+
+The script builds a copy of `src/func` with production dependencies only and zip
+deploys it. Without `-FunctionAppName`, it uses the only Function App in
+`rg-my-agenda`.
 
 ## Use
 
