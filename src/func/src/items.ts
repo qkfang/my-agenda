@@ -53,7 +53,11 @@ export interface ItemStore {
   /** Returns false when an item with this ID already exists. */
   create(item: AgendaItem): Promise<boolean>;
   replace(item: AgendaItem): Promise<void>;
-  remove(id: string, type: ItemType): Promise<void>;
+  /**
+   * Moves a deleted item to the archive container, marked as deleted, so nothing is lost.
+   * Missing when there is no archive to move it to.
+   */
+  archive?(item: AgendaItem, deletedAt: string): Promise<void>;
 }
 
 export function toItem(

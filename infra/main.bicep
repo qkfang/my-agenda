@@ -100,6 +100,21 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       }
     }
 
+    // Deleted emails and events, moved here from events so nothing is lost.
+    resource archive 'containers' = {
+      name: 'archive'
+      properties: {
+        resource: {
+          id: 'archive'
+          partitionKey: { paths: ['/type'], kind: 'Hash' }
+          indexingPolicy: {
+            includedPaths: [{ path: '/*' }]
+            excludedPaths: [{ path: '/data/body/?' }]
+          }
+        }
+      }
+    }
+
     // The action queue: every change to a mailbox, waiting for review or already carried out.
     resource actions 'containers' = {
       name: 'actions'
@@ -262,6 +277,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
+        { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmos::database::archive.name }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
         // The web app sends changes to the Function App, which holds the mailbox sign-ins.

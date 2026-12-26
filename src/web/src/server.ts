@@ -172,12 +172,14 @@ export function createWebServer(store: Store, options: Options): Server {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER } = process.env;
-  const { ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT, FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
+  const { COSMOS_ARCHIVE_CONTAINER, ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
+  const { FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
   if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER || !COSMOS_ACTIONS_CONTAINER) {
     throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER and COSMOS_ACTIONS_CONTAINER.");
   }
   const hosted = Boolean(WEBSITE_SITE_NAME);
-  const store = cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER);
+  const store = cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER,
+    COSMOS_ARCHIVE_CONTAINER);
   const server = createWebServer(store,
     { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: url && key ? { url, key } : undefined });
   server.listen(Number(PORT ?? 8080), hosted ? "0.0.0.0" : "127.0.0.1", () => {

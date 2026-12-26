@@ -57,7 +57,9 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   return { query, parameters };
 }
 
-export function cosmosStore(endpoint: string, database: string, name: string, actionsName: string): Store {
+export function cosmosStore(
+  endpoint: string, database: string, name: string, actionsName: string, archiveName?: string,
+): Store {
   const db = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() }).database(database);
   const container = db.container(name);
   const all = async (spec: string | ReturnType<typeof listQuery>, from = container): Promise<object[]> =>
@@ -66,7 +68,15 @@ export function cosmosStore(endpoint: string, database: string, name: string, ac
     mailboxes: () => all("SELECT DISTINCT VALUE c.mailbox FROM c"),
     list: (filter) => all(listQuery(filter)),
     async get(id, type) {
-      return (await container.item(id, type).read()).resource;
+      const saved = (await container.item(id, type).read()).resource;
+      if (saved || !archiveName) return saved;
+      // A deleted item is in the archive, once for each time it was deleted.
+      const query = {
+        query: "SELECT TOP 1 * FROM c WHERE c.itemId = @id ORDER BY c.deletedAt DESC",
+        parameters: [{ name: "@id", value: id }],
+      };
+      return (await db.container(archiveName).items.query<object>(query, { partitionKey: type }).fetchAll())
+        .resources[0];
     },
     async approvals() {
       const actions = db.container(actionsName);

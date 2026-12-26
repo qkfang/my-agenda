@@ -163,9 +163,13 @@ export async function applyAction(action: Action, { store, open, now = new Date(
       return save({ ...updated, id: item.id, sourceId: item.sourceId, fetchedAt: item.fetchedAt });
     }
     case "delete":
+      // Checked first, so nothing is deleted that cannot be kept.
+      if (!store.archive) {
+        throw new IntegrationError("The archive is not set up, so nothing was deleted. Run deploy.ps1.", 500);
+      }
       if (action.type === "email") await writer.deleteMessage(item.sourceId);
       else await writer.deleteEvent(item.sourceId);
-      await store.remove(item.id, type);
+      await store.archive(item, changedAt);
       return { deleted: true };
   }
 }

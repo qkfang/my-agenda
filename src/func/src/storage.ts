@@ -102,6 +102,8 @@ export function itemStore(): ItemStore | undefined {
   if (!endpoint) return undefined;
   if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
   const items = cosmosContainer(endpoint, database, name);
+  const archiveName = process.env.COSMOS_ARCHIVE_CONTAINER;
+  const archive = archiveName ? cosmosContainer(endpoint, database, archiveName) : undefined;
   return {
     async read(id, type) {
       return (await items.item(id, type).read<AgendaItem>()).resource;
@@ -118,13 +120,18 @@ export function itemStore(): ItemStore | undefined {
     async replace(item) {
       await items.item(item.id, item.type).replace(item);
     },
-    async remove(id, type) {
-      try {
-        await items.item(id, type).delete();
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
-      }
-    },
+    ...(archive && {
+      async archive(item: AgendaItem, deletedAt: string) {
+        // Each deletion has its own record, so restoring an item and deleting it again overwrites nothing.
+        await archive.items.upsert({ ...item, id: `${item.id}-${deletedAt}`, itemId: item.id, deletedAt });
+        // Removed only once the copy is saved.
+        try {
+          await items.item(item.id, item.type).delete();
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
+        }
+      },
+    }),
   };
 }
 
