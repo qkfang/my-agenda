@@ -7,14 +7,13 @@ Runs against the currently selected Azure CLI subscription and lists each
 resource's status while the deployment runs.
 
 .PARAMETER ConnectUserObjectId
-Entra object ID of the person who may use the web app. Defaults to whoever
-deploys, so pass it when a pipeline deploys.
+Entra object ID of the person who may use the web app. When omitted, it is whoever
+deploys. A service principal, such as the GitHub Actions one, instead keeps the user
+the web app already allows.
 #>
 [CmdletBinding()]
 param(
   [string] $ResourceGroupName = 'rg-my-agenda',
-  # An empty value is rejected, so a pipeline cannot fall back to its own identity.
-  [ValidateNotNullOrEmpty()]
   [string] $ConnectUserObjectId
 )
 
@@ -30,6 +29,14 @@ function Invoke-Az {
 
 function Write-Log([string] $Message) {
   Write-Host "$(Get-Date -Format 'HH:mm:ss')  $Message"
+}
+
+# A pipeline must not make itself the web app's user.
+if (-not $ConnectUserObjectId -and (Invoke-Az account show --query user.type --output tsv) -eq 'servicePrincipal') {
+  Write-Log "Keeping the web app's current user"
+  $ConnectUserObjectId = Invoke-Az webapp config appsettings list --resource-group $ResourceGroupName `
+    --name web-myag --query "[?name=='ALLOWED_USER_ID'].value" --output tsv
+  if (-not $ConnectUserObjectId) { throw 'web-myag allows no user yet. Pass -ConnectUserObjectId.' }
 }
 
 Write-Log 'Compiling Bicep'
