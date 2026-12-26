@@ -310,7 +310,8 @@ browser remembers which. **Today**, the arrows and the small month move between 
 the boxes under **My calendars** show or hide each mailbox, in its
 [tag color](#tag-colors). Click an event to open it, or an empty slot to make a new one
 there. Cancelled and orphaned events are struck through. **List** is the list of events,
-with the filters and multiple selection described above; the filters do not change the view.
+one line each, with the filters and multiple selection described above; the filters do not
+change the view.
 
 The view shows what has been saved. A pull reads events only for the next 30 days, so
 earlier dates have what earlier pulls saved, and later ones mostly only what you added here.
@@ -434,7 +435,8 @@ the [other lists](#changes-you-can-make).
 The [spam agent](src/spam-agent) labels each email `Spam` (scams, phishing or
 advertising) or `Normal` (a genuine email that landed there), with a short
 reason. **Check new with spam agent** checks all unchecked emails, newest first;
-tick some, or open one, to check exactly those, which also replaces an earlier label.
+tick some, or open one, to check exactly those, which also replaces an earlier label. Close
+the open one with **×** to check the new ones again.
 The label is saved in the `spam` container only: your mailbox is not changed, and
 nothing is moved or deleted. Each email is one model request from your Copilot plan, and
 the content the agent reads is sent to GitHub Copilot.
@@ -535,6 +537,10 @@ open the read, flag, category and move choices. Choosing a category replaces any
 Mac) an item to add or remove just that one without opening it. Shift-click a checkbox
 or an item to select everything from the last one you clicked to it; Shift-clicking a
 ticked checkbox unticks the range instead. Changing a filter or tab clears the selection.
+
+With nothing ticked, the toolbar acts on the highlighted row, the one you clicked to open.
+Ticked items take priority over it. This works the same on the [Spam](#spam) tab and in the
+Approvals tab's **Failed** section.
 
 The move menu starts with **Drawer**, the folder or label for emails you have reviewed and
 want to keep. It has the focus when the menu opens, so Enter moves there. A mailbox needs

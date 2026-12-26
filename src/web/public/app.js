@@ -305,13 +305,13 @@ function row(item) {
       anchor = item.id;
       open(item);
     }
-  }, item.isRead === false ? "item unread" : "item");
+  }, item.type === "calendar" ? "item event" : item.isRead === false ? "item unread" : "item");
   entry.dataset.id = item.id;
   const account = accountTag(item);
   const meta = element("span", undefined, "meta");
   const tags = element("span", undefined, "tags");
   tags.append(
-    item.type === "email" ? folderTag(item.folder?.name ?? "Inbox") : element("span", "Event", "tag calendar"),
+    ...(item.type === "email" ? [folderTag(item.folder?.name ?? "Inbox")] : []),
     account,
     ...(item.type === "email" ? [senderName(item)] : []),
     ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
@@ -319,9 +319,11 @@ function row(item) {
   );
   meta.append(tags, element("time", when(item.dateTime, item.isAllDay)));
   const details = item.type === "email" ? ""
-    : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""].filter(Boolean).join(" · ");
+    : [item.calendar?.name, item.isCancelled ? "Cancelled" : ""].filter(Boolean).join(" · ");
   entry.append(meta, element("strong", item.subject || "(no subject)"),
     ...(details ? [element("span", details, "about")] : []));
+  // An event's line cuts off what does not fit, so pointing at it shows the whole.
+  if (item.type === "calendar") entry.title = [item.subject, details].filter(Boolean).join(" · ");
   const box = element("input");
   box.type = "checkbox";
   box.checked = selected.has(item.id);
@@ -355,8 +357,19 @@ function choose(id, checked, range) {
   renderBulk();
 }
 
+/** What a list's toolbar acts on: the ticked rows, or with none ticked the highlighted one. */
+function targetIds(ticked, highlighted) {
+  if (ticked.size) return [...ticked];
+  return highlighted ? [highlighted] : [];
+}
+
+function highlightedRow(container) {
+  return container.querySelector("[data-id][aria-current]")?.dataset.id;
+}
+
 function selection(type) {
-  return [...selected].map((id) => items.get(id)).filter((item) => item && (!type || item.type === type));
+  return targetIds(selected, highlightedRow(list))
+    .map((id) => items.get(id)).filter((item) => item && (!type || item.type === type));
 }
 
 /**
@@ -420,16 +433,16 @@ function renderFolders(emails) {
 }
 
 function renderBulk() {
-  const chosen = selection().length;
+  const ticked = [...selected].filter((id) => items.has(id)).length;
   const emails = selection("email");
   selectAll.disabled = items.size === 0;
-  selectAll.checked = chosen > 0 && chosen === items.size;
-  selectAll.indeterminate = chosen > 0 && chosen < items.size;
-  selectedCount.textContent = chosen ? `${chosen} selected` : "";
+  selectAll.checked = ticked > 0 && ticked === items.size;
+  selectAll.indeterminate = ticked > 0 && ticked < items.size;
+  selectedCount.textContent = ticked ? `${ticked} selected` : "";
   for (const control of bulk.querySelectorAll("[data-action], .menu-button")) {
     control.disabled = bulkBusy || emails.length === 0;
   }
-  bulkDelete.disabled = bulkBusy || chosen === 0;
+  bulkDelete.disabled = bulkBusy || selection().length === 0;
   // One agent run at a time, whether started from the toolbar or the open email.
   if (agentBusy) bulk.querySelector('[popovertarget="menu-agent"]').disabled = true;
   const recordAgent = detail.querySelector('[popovertarget="record-menu-agent"]');
@@ -581,11 +594,16 @@ const SPAM_CHANGES = {
   },
 };
 
+function spamTargets() {
+  return targetIds(spamSelected, highlightedRow(spamList));
+}
+
 function renderSpamControls() {
-  const chosen = spamSelected.size;
+  const ticked = spamSelected.size;
   spamSelectAll.disabled = spamItems.size === 0;
-  spamSelectAll.checked = chosen > 0 && chosen === spamItems.size;
-  spamSelectAll.indeterminate = chosen > 0 && chosen < spamItems.size;
+  spamSelectAll.checked = ticked > 0 && ticked === spamItems.size;
+  spamSelectAll.indeterminate = ticked > 0 && ticked < spamItems.size;
+  const chosen = spamTargets().length;
   spamCheck.textContent = chosen ? `Check ${chosen} with spam agent` : "Check new with spam agent";
   spamCheck.disabled = spamBusy;
   for (const { button: control, label } of Object.values(SPAM_CHANGES)) {
@@ -650,6 +668,7 @@ async function loadSpam(offset = 0) {
   if (offset === 0) {
     spamItems.clear();
     spamList.replaceChildren();
+    renderSpamControls();
   }
   try {
     const page = await api(`/api/spam?${query}`);
@@ -673,6 +692,7 @@ function closeSpam() {
   spamShown = null;
   spamDetail.hidden = true;
   spamList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  renderSpamControls();
 }
 
 function showSpam(record) {
@@ -716,6 +736,7 @@ async function openSpam(id) {
   spamShown = id;
   spamList.querySelector("[aria-current]")?.removeAttribute("aria-current");
   spamList.querySelector(`[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
+  renderSpamControls();
   spamDetail.hidden = false;
   spamDetail.replaceChildren(element("p", "Loading…"));
   try {
@@ -902,6 +923,7 @@ function highlight(id) {
   list.querySelector("[aria-current]")?.removeAttribute("aria-current");
   list.querySelector(`[data-id="${CSS.escape(id ?? "")}"]`)?.setAttribute("aria-current", "true");
   calendarView.highlight(id);
+  renderBulk();
 }
 
 /**
@@ -979,6 +1001,8 @@ async function load(offset = 0) {
     } else if (!wasUnderRow) {
       scrollToDetail();
     }
+    // The rows are new, so the open record's is highlighted again.
+    if (!detail.hidden) highlight(openId);
     if (offset === 0) {
       for (const id of selected) if (!items.has(id)) selected.delete(id);
     }
@@ -1822,6 +1846,7 @@ function closeAction() {
   shownAction = null;
   actionDetail.hidden = true;
   approvalsPage.querySelector(".info[aria-current]")?.removeAttribute("aria-current");
+  renderRetryControls();
 }
 
 /** Shows an action beside the list, with the whole email or event it changes. */
@@ -1833,6 +1858,7 @@ async function openAction(entry) {
   actionDetail.hidden = false;
   approvalsPage.querySelector(".info[aria-current]")?.removeAttribute("aria-current");
   approvalsPage.querySelector(`.info[data-id="${CSS.escape(entry.id)}"]`)?.setAttribute("aria-current", "true");
+  renderRetryControls();
 
   const controls = element("div", undefined, "actions row");
   controls.append(entryControls(entry));
@@ -1879,11 +1905,17 @@ async function openAction(entry) {
   }
 }
 
+function retryTargets() {
+  const ids = targetIds(selectedFailed, shownAction);
+  return failedEntries.filter(({ id }) => ids.includes(id));
+}
+
 function renderRetryControls() {
-  const count = selectedFailed.size;
-  selectFailed.checked = count > 0 && count === failedEntries.length;
-  selectFailed.indeterminate = count > 0 && count < failedEntries.length;
+  const ticked = selectedFailed.size;
+  selectFailed.checked = ticked > 0 && ticked === failedEntries.length;
+  selectFailed.indeterminate = ticked > 0 && ticked < failedEntries.length;
   selectFailed.disabled = retrying;
+  const count = retryTargets().length;
   retrySelected.disabled = retrying || count === 0;
   retrySelected.textContent = count ? `Retry selected (${count})` : "Retry selected";
 }
@@ -2600,9 +2632,12 @@ for (const option of bulk.querySelectorAll("#menu-agent button")) {
 bulkDelete.addEventListener("click", async () => {
   // The Email and Calendar tabs each select one type.
   const targets = selection();
+  // One is named, as a highlighted row may not be ticked.
+  const what = (kind) => targets.length === 1 ? `"${targets[0].subject || "(no subject)"}"`
+    : `${targets.length} selected ${kind}(s)`;
   const question = targets[0]?.type === "email"
-    ? `Delete ${targets.length} selected email(s)? They move to Deleted Items or Trash.`
-    : `Delete ${targets.length} selected event(s) from your calendar? ` +
+    ? `Delete ${what("email")}? ${targets.length === 1 ? "It moves" : "They move"} to Deleted Items or Trash.`
+    : `Delete ${what("event")} from your calendar? ` +
       "Only the selected occurrence of a repeating event is deleted.";
   if (await ask(question)) bulkAct(targets, { action: "delete" });
 });
@@ -2669,9 +2704,9 @@ spamSelectAll.addEventListener("change", () => {
   for (const box of spamList.querySelectorAll("input[type=checkbox]")) box.checked = spamSelectAll.checked;
   renderSpamControls();
 });
-spamCheck.addEventListener("click", () => checkSpam([...spamSelected]));
+spamCheck.addEventListener("click", () => checkSpam(spamTargets()));
 for (const [action, { button: control }] of Object.entries(SPAM_CHANGES)) {
-  control.addEventListener("click", () => changeSpam(action, [...spamSelected]));
+  control.addEventListener("click", () => changeSpam(action, spamTargets()));
 }
 spamMore.addEventListener("click", () => loadSpam(spamNext));
 addColor.addEventListener("submit", (event) => {
@@ -2713,7 +2748,7 @@ selectFailed.addEventListener("change", () => {
   if (selectFailed.checked) for (const { id } of failedEntries) selectedFailed.add(id);
   renderFailed();
 });
-retrySelected.addEventListener("click", () => retry(failedEntries.filter(({ id }) => selectedFailed.has(id))));
+retrySelected.addEventListener("click", () => retry(retryTargets()));
 
 /** Gives the list this percentage of the width beside an open record, or with 0 the usual share. */
 function sizeList(share) {

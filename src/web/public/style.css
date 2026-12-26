@@ -108,7 +108,13 @@ ul { list-style: none; margin: 0; padding: 0; }
 /* These two share what room is left, and wrap only when that is very little. */
 .tags .account, .tags .from { flex: 1 1 10ch; max-width: max-content; }
 .tag { padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; }
-.tag.calendar { border-color: var(--accent); }
+/* An event's title is short, so its row is one line, with the time still at the right. */
+.item.event { flex-direction: row; align-items: baseline; gap: 8px; }
+.event .meta { display: contents; }
+.event .tags { flex: none; flex-wrap: nowrap; }
+.event time { order: 1; }
+.event strong, .event > .about { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.event > .about { flex: 1; }
 /* One per folder name, with squarer corners than a mailbox's tag. */
 .tag.folder { border-color: transparent; border-radius: 4px; }
 /* The background colors are configuration, set by app.js. */
@@ -303,6 +309,8 @@ dialog .row { justify-content: flex-end; margin: 0; }
   #splitter { display: none; }
   /* The open record goes under its row, on a line of its own. */
   #items li { flex-wrap: wrap; }
+  /* A phone is too narrow for one line, so an event's fields wrap when they must. */
+  .item.event { flex-wrap: wrap; }
   #items #detail { flex: 1 0 100%; border: 0; border-top: 1px solid var(--line); padding: 12px 4px; }
   #control-page thead { display: none; }
   #control-page tr { display: flex; flex-direction: column; border-bottom: 1px solid var(--line); padding: 8px 0; }
