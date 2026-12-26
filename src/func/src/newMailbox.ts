@@ -1,0 +1,65 @@
+// Adds a Microsoft mailbox from the Control plane: what it needs before the sign-in, and saving it after.
+import type { Account, AccountStore, AddedAccount } from "./accounts.js";
+import { IntegrationError } from "./errors.js";
+import type { MailboxStatus } from "./mailboxes.js";
+import type { TextFile } from "./storage.js";
+
+export type NewMailbox = { provider: "outlook" | "microsoft365"; clientId: string; name?: string };
+
+/** Checks the request before the user is sent to sign in. */
+export function newMailbox({ provider, name }: Record<string, unknown>, accounts: Account[]): NewMailbox {
+  if (provider !== "outlook" && provider !== "microsoft365") {
+    throw new IntegrationError("Only Outlook and Microsoft 365 mailboxes can be added here.", 400);
+  }
+  // All mailboxes of one type share an app registration, which only the register script can create.
+  const clientId = accounts.find((account) => account.provider === provider)?.clientId;
+  if (!clientId) {
+    const script = provider === "outlook" ? "register-outlook.ps1" : "register-m365.ps1";
+    throw new IntegrationError(`Add the first mailbox of this type with .\\script\\${script}.`, 400);
+  }
+  if (name === undefined || name === "") return { provider, clientId };
+  if (typeof name !== "string" || !/^[a-z0-9-]{1,40}$/.test(name)) {
+    throw new IntegrationError("A name needs 1-40 lowercase letters, digits or hyphens.", 400);
+  }
+  if (accounts.some((account) => account.name === name)) {
+    throw new IntegrationError(`There is already a mailbox named "${name}".`, 409);
+  }
+  return { provider, clientId, name };
+}
+
+/** For example "hotmail-jo" for jo@hotmail.com, numbered if that is taken. */
+export function mailboxName(address: string, accounts: Account[]): string {
+  const [local = "", domain = ""] = address.toLowerCase().split("@");
+  const base = `${domain.split(".")[0]}-${local}`.replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "mailbox";
+  for (let number = 1; ; number++) {
+    const suffix = number === 1 ? "" : `-${number}`;
+    const name = base.slice(0, 40 - suffix.length).replace(/-$/, "") + suffix;
+    if (!accounts.some((account) => account.name === name)) return name;
+  }
+}
+
+/** Saves a mailbox that has just signed in, and returns its name. */
+export async function addMailbox(
+  { provider, clientId, name }: NewMailbox,
+  { address, signIn }: { address: string; signIn: string },
+  { accounts, statuses, store, tokenFile }: {
+    accounts: (Account & Partial<AddedAccount>)[];
+    statuses: MailboxStatus[];
+    store: AccountStore;
+    tokenFile(name: string): TextFile;
+  },
+): Promise<string> {
+  // The same address under two names would save every email and event twice.
+  const same = (other?: string) => other?.toLowerCase() === address.toLowerCase();
+  const existing = accounts.find((account) =>
+    same(account.address) || same(statuses.find((status) => status.id === account.name)?.address));
+  if (existing) throw new IntegrationError(`${address} is already connected as "${existing.name}".`, 409);
+
+  const account = { name: name ?? mailboxName(address, accounts), provider, clientId, address };
+  // The record claims the name first, so another mailbox's sign-in is never overwritten.
+  if (!await store.create(account)) {
+    throw new IntegrationError(`There is already a mailbox named "${account.name}".`, 409);
+  }
+  await tokenFile(account.name).write(signIn);
+  return account.name;
+}

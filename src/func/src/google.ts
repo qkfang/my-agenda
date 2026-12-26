@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { reconnect } from "./auth.js";
 import { IntegrationError } from "./errors.js";
 import { pullWindow } from "./graph.js";
-import type { AgendaEvent, Email, Snapshot } from "./graph.js";
+import type { AgendaEvent, Email, MailRange, Snapshot } from "./graph.js";
 import { getJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
 import type { TextFile } from "./storage.js";
@@ -157,9 +157,10 @@ export function labelNames(labelIds: string[] = [], labels: Map<string, string>)
   return labelIds.flatMap((id) => labels.get(id) ?? []);
 }
 
-export async function pullGoogle(token: string, options: RequestOptions = {}): Promise<Snapshot> {
-  const { pulledAt, mailStart, calendarEnd } = pullWindow(options.now);
+export async function pullGoogle(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
+  const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
   const headers = { Authorization: `Bearer ${token}` };
+  const seconds = (value: string) => Math.floor(Date.parse(value) / 1000);
 
   async function list<T>(service: string, url: string, query: Record<string, string>, key: string): Promise<T[]> {
     const items: T[] = [];
@@ -179,7 +180,7 @@ export async function pullGoogle(token: string, options: RequestOptions = {}): P
   const labels = userLabels((await getJson("Gmail", `${GMAIL}labels`, headers, options) as
     { labels?: GmailLabel[] }).labels);
   const ids = await list<{ id: string }>("Gmail", `${GMAIL}messages`, {
-    q: `after:${Math.floor(Date.parse(mailStart) / 1000)}`, labelIds: "INBOX", maxResults: "100",
+    q: `after:${seconds(mailStart)}${mailEnd ? ` before:${seconds(mailEnd)}` : ""}`, labelIds: "INBOX", maxResults: "100",
   }, "messages");
   const emails: Email[] = [];
   for (let start = 0; start < ids.length; start += PARALLEL) {
@@ -200,7 +201,7 @@ export async function pullGoogle(token: string, options: RequestOptions = {}): P
   return {
     schemaVersion: 1,
     pulledAt,
-    window: { mailStart, calendarStart: pulledAt, calendarEnd },
+    window: { mailStart, ...(mailEnd && { mailEnd }), calendarStart: pulledAt, calendarEnd },
     emails,
     calendars,
   };

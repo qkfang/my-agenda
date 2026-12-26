@@ -35,7 +35,7 @@ function flag(value: unknown, field: string): boolean {
   return value;
 }
 
-function time(value: unknown, field: string): string {
+export function time(value: unknown, field: string): string {
   const real = typeof value === "string" && TIME.test(value) && !Number.isNaN(Date.parse(value)) &&
     new Date(value).toISOString().startsWith(value.slice(0, 19));
   if (!real) throw invalid(`"${field}" must be a UTC time such as 2026-12-27T01:00:00Z`);

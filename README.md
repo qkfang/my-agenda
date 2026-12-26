@@ -187,7 +187,13 @@ Another mailbox of the same type reuses the client ID already in `accounts.json`
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
 JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`.
 
-Names use lowercase letters, digits and hyphens. To remove a mailbox, delete its
+Once a type has a mailbox, you can add more Outlook or Microsoft 365 ones with
+**Connect new mailbox** on the [Control plane](#control-plane), without publishing.
+These are kept in the Cosmos DB `config` container, not in `accounts.json`. To remove
+one, delete its item of type `account` there (Data Explorer in the portal).
+
+Names use lowercase letters, digits and hyphens. To remove a mailbox listed in
+`accounts.json`, delete its
 entry from `accounts.json` and publish. Its saved items and sign-in stay until you
 delete them. A deleted secret keeps its name for 90 days: to sign in under that name
 again sooner, first run
@@ -230,14 +236,16 @@ that account is allowed. **Sign out**, at the right of the top bar, returns you 
 login screen; a local server has no sign-in, so it shows neither. After updating from a
 version without the login screen, run `deploy.ps1` and publish the web app.
 
-The bar at the top switches between **Email**,
+The bar at the top switches between [**Home**](#home), **Email**,
 **Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
-Email and Calendar you can filter by mailbox, search, and open any record. An email
+Email and Calendar you can filter by mailbox (the tray icon), search, and open any record. An email
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
-an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click
-**Category** and tick any of **Action**, **Info** and **Clean** to show only emails with
-those [triage labels](#triage). **Reset filters** puts the filters back to all mailboxes,
-no search, no categories and latest first. In Email, each mailbox's tag has its own
+an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
+icon at the start of the second row and tick any of **Action**, **Info** and **Clean** to show only emails with
+those [triage labels](#triage). The date range shows **Today**, **3 days**, **7 days** or
+**Custom dates**: Email looks at the last days and Calendar at the next ones, both
+including today. **Reset filters** (the circular arrow) puts the filters back to all mailboxes,
+no search, no categories, any date and latest first. In Email, each mailbox's tag has its own
 background color.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
@@ -256,11 +264,42 @@ extra is saved, so this also works for emails pulled earlier.
 - Attached inline images are shown up to 10 MB per email.
 - Without the Function App, or if the mailbox cannot be read, the text stays.
 
+### Home
+
+The page the app opens on; the **Home** tab and the **My Agenda** title both lead to
+it. It sums up the saved emails and events of all mailboxes for the chosen date range:
+**Today**, **3 days**, **7 days** (the default) or **Custom dates**.
+
+- **Emails**: how many were received in the range and in total, with a count for each
+  [triage label](#triage) and for none. The `Action` row is highlighted.
+- **Needs action**: the 10 newest emails labelled `Action` in the range.
+- **Events**: how many are in the range. For 3 and 7 days, the last days and the next
+  days are counted separately. Cancelled events are left out.
+- **Coming up**: the next 10 events of today or the next 3 or 7 days. With custom dates,
+  the first 10 events in them.
+
+Each range includes today, except custom dates, which run from the first date to the
+last; leave one empty to leave that end open. Days follow your browser's time zone.
+Choosing an email or event opens it on its own tab.
+
 ### Control plane
 
-Lists every mailbox in `accounts.json` with when it was last fetched and whether the
-latest pull worked. **Pull now** fetches one mailbox straight away, and **Pull all**
-does each in turn. A mailbox shows **Never** until it is pulled successfully.
+Lists every mailbox, from `accounts.json` or added here, with when it was last fetched
+and whether the latest pull worked. **Pull now** fetches one mailbox straight away, and
+**Pull all** does each in turn. A mailbox shows **Never** until it is pulled
+successfully.
+
+**Pull emails from** sets how far back **Pull now** and **Pull all** read: the last 7,
+30 or 90 days, or custom dates, by when each email was received. It does not change the
+hourly pull, which reads the last 7 days, or which events are read. A row shows the
+counts of its latest pull, and nothing already saved is removed by a shorter range. A
+very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
+it in pieces.
+
+**Connect new mailbox** adds an Outlook or Microsoft 365 account: choose the type, sign
+in, and it is saved and pulled. Without a name, one is made from the address, such as
+`hotmail-jo`. An address that is already connected is refused. The first mailbox of a
+type needs its [register script](#mailboxes), which creates the app registration.
 
 **Sign in** connects an Outlook or Microsoft 365 mailbox, or renews its sign-in: it
 opens Microsoft's sign-in page, returns to the Control plane and pulls the mailbox.
@@ -274,7 +313,7 @@ from the one the mailbox was pulled from changes nothing.
 - On your computer, open the app as `http://localhost`, not `127.0.0.1`.
 - Gmail mailboxes are still signed in with `register-gmail.ps1`, as Google's desktop
   sign-in cannot return to a hosted page.
-- A new mailbox is still added with its [register script](#mailboxes).
+
 **Triage with agent** starts a session of the [email agent](#email-agent) for that
 mailbox. It labels up to 20 of the newest emails that have no `Action`, `Info` or
 `Clean` label, and the row shows how many got each.
@@ -429,7 +468,7 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 
 | Function | Purpose |
 | --- | --- |
-| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts |
+| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before"}` (UTC times) sets which emails to read |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every hour |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
@@ -453,8 +492,8 @@ A mailbox that fails does not stop the others: its entry in the response has an
 
 Each pull reads:
 
-- **Emails:** all Inbox mail from the last 7 days, with bodies as plain text.
-  Attachments are not downloaded.
+- **Emails:** all Inbox mail from the last 7 days, or the dates a request asks for,
+  with bodies as plain text. Attachments are not downloaded.
 - **Calendars:** events in every calendar for the next 30 days, with recurring
   events expanded. Times are in UTC.
 
@@ -632,7 +671,8 @@ A failed pull can leave some items saved; the next pull completes them.
 The `config` container holds one item per mailbox (`id` is its name, partition key
 `/type` is `mailbox`), updated by every pull: `provider`, `address`,
 `lastFetchedAt` (last successful pull), `lastAttemptAt`, `lastError`, and the
-`emails` and `events` counts.
+`emails` and `events` counts. It also holds one item of type `account` for each mailbox
+added from the Control plane: `provider`, `clientId`, `address` and `addedAt`.
 
 ## Run the Function App locally
 

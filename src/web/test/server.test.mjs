@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createWebServer, parseFilter } from "../dist/server.js";
-import { listQuery } from "../dist/store.js";
+import { listQuery, summaryQueries } from "../dist/store.js";
 
 const id = "a".repeat(64);
 const store = {
+  summary: async (range, labels) => ({ emails: [], events: [], totals: {}, asked: { range, labels } }),
   mailboxes: async () => [{ name: "home" }],
   list: async () => [{ id }],
   get: async (itemId, type) => (itemId === id && type === "email" ? { id, data: {} } : undefined),
@@ -22,7 +23,8 @@ async function start(options) {
 
 test("when hosted, only the allowed signed-in user gets the page or data", async () => {
   const base = await start({ hosted: true, allowedUserId: "me" });
-  for (const path of ["/", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals"]) {
+  for (const path of ["/", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals",
+    "/api/summary?from=2026-12-25T13:00:00Z&to=2026-12-26T13:00:00Z&fromDay=2026-12-26&toDay=2026-12-27"]) {
     const other = { "x-ms-client-principal-id": "someone" };
     assert.equal((await fetch(base + path, { headers: other })).status, 403, path);
     assert.equal((await fetch(base + path, { headers: { "x-ms-client-principal-id": "me" } })).status, 200, path);
@@ -184,6 +186,39 @@ test("serves an email's HTML as a locked-down page, or an empty one without it",
     assert.deepEqual([empty.status, await empty.text()], [200, ""]);
   }
   assert.equal((await fetch(path.replace("/email/", "/calendar/"))).status, 404);
+});
+
+const days = { from: "2026-12-25T13:00:00Z", to: "2026-12-26T13:00:00Z", fromDay: "2026-12-26", toDay: "2026-12-27" };
+
+test("the summary needs a date range and counts emails per label and without one", async () => {
+  const base = await start({ hosted: false });
+  for (const bad of [{}, { ...days, to: "tomorrow" }, { ...days, toDay: "" }]) {
+    assert.equal((await fetch(`${base}/api/summary?${new URLSearchParams(bad)}`)).status, 400);
+  }
+  const { asked } = await (await fetch(`${base}/api/summary?${new URLSearchParams(days)}`)).json();
+
+  const { totals } = summaryQueries(asked.range, asked.labels);
+  assert.deepEqual(Object.keys(totals), ["All", "Action", "Info", "Clean", "None"]);
+  assert.doesNotMatch(totals.All.query, /EXISTS/);
+  assert.match(totals.Action.query, /AND EXISTS\(/);
+  assert.match(totals.None.query, /AND NOT EXISTS\(/);
+  assert.deepEqual(totals.None.parameters.map(({ value }) => value), ["Action", "Info", "Clean"]);
+});
+
+test("a date range takes emails by time, and all-day events by date", () => {
+  const list = (type) => listQuery(parseFilter(new URLSearchParams({ type, ...days })));
+  const values = ({ parameters }) => Object.fromEntries(parameters.slice(3).map(({ name, value }) => [name, value]));
+
+  const emails = list("email");
+  assert.match(emails.query, /c\.dateTime >= @start AND c\.dateTime < @end/);
+  assert.deepEqual(values(emails), { "@start": days.from, "@end": days.to });
+
+  const events = list("calendar");
+  assert.match(events.query, /c\.data\.isAllDay = true AND c\.dateTime < @endDay AND \(c\.data\["end"\] > @startDay/);
+  assert.match(events.query, /!= true AND c\.dateTime < @end AND \(c\.data\["end"\] > @start /);
+  assert.deepEqual(values(events), {
+    "@start": days.from, "@end": days.to, "@startDay": "2026-12-26T00:00:00Z", "@endDay": "2026-12-27T00:00:00Z",
+  });
 });
 
 test("filters are passed to Cosmos DB as parameters", () => {

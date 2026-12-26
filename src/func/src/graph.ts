@@ -1,3 +1,4 @@
+import { invalid, time } from "./actions.js";
 import { IntegrationError } from "./errors.js";
 import { getJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
@@ -53,27 +54,43 @@ export type AgendaEvent = ReturnType<typeof toEvent>;
 export interface Snapshot {
   schemaVersion: 1;
   pulledAt: string;
-  window: { mailStart: string; calendarStart: string; calendarEnd: string };
+  window: { mailStart: string; mailEnd?: string; calendarStart: string; calendarEnd: string };
   emails: Email[];
   calendars: { id: string; name: string; events: AgendaEvent[] }[];
 }
 
+/** Which emails a pull reads, by when they were received. Without "since", the MAIL_DAYS before "before" or now. */
+export type MailRange = { since?: string; before?: string };
+
+export function parseMailRange(value: unknown): MailRange {
+  const { since, before } = (value ?? {}) as Record<string, unknown>;
+  const range = {
+    ...(since !== undefined && { since: time(since, "since") }),
+    ...(before !== undefined && { before: time(before, "before") }),
+  };
+  if (range.since && range.before && range.since >= range.before) throw invalid("the dates must be in order");
+  return range;
+}
+
 /** The mail and calendar period every provider reads. */
-export function pullWindow(now = new Date()) {
+export function pullWindow(now = new Date(), { since, before }: MailRange = {}) {
+  const end = before ? new Date(before) : now;
   return {
     pulledAt: now.toISOString(),
-    mailStart: new Date(now.getTime() - MAIL_DAYS * DAY).toISOString(),
+    mailStart: (since ? new Date(since) : new Date(end.getTime() - MAIL_DAYS * DAY)).toISOString(),
+    // Left out to read up to now.
+    ...(before && { mailEnd: end.toISOString() }),
     calendarEnd: new Date(now.getTime() + CALENDAR_DAYS * DAY).toISOString(),
   };
 }
 
-export async function pullSnapshot(token: string, options: RequestOptions = {}): Promise<Snapshot> {
-  const { pulledAt, mailStart, calendarEnd } = pullWindow(options.now);
+export async function pullSnapshot(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
+  const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
   const list = <T extends { id: string }>(path: string, query: Record<string, string>) =>
     getAll<T>(`${path}?${new URLSearchParams(query)}`, token, options);
 
   const messages = await list<Message>("me/mailFolders/inbox/messages", {
-    $filter: `receivedDateTime ge ${mailStart}`,
+    $filter: `receivedDateTime ge ${mailStart}${mailEnd ? ` and receivedDateTime lt ${mailEnd}` : ""}`,
     $orderby: "receivedDateTime desc",
     $select: "id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime," +
       "isRead,hasAttachments,bodyPreview,body,webLink,categories,flag",
@@ -94,7 +111,7 @@ export async function pullSnapshot(token: string, options: RequestOptions = {}):
   return {
     schemaVersion: 1,
     pulledAt,
-    window: { mailStart, calendarStart: pulledAt, calendarEnd },
+    window: { mailStart, ...(mailEnd && { mailEnd }), calendarStart: pulledAt, calendarEnd },
     emails: messages.map(toEmail),
     calendars,
   };

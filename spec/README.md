@@ -8,8 +8,9 @@
 | [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
 
 - Database `myag`, container `events`, partition key `/type`.
-- The separate `config` container holds mailbox pull status, not agenda items; see
-  `src/func/src/mailboxes.ts`.
+- The separate `config` container holds mailbox pull status, and mailboxes added from
+  the Control plane, not agenda items; see `src/func/src/mailboxes.ts` and
+  `src/func/src/newMailbox.ts`.
 - The writer is `src/func/src/items.ts`; the reader is `src/web`.
 - The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
   in `src/func/src/queue.ts`.

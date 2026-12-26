@@ -3,6 +3,7 @@ import { createClient, getAccessToken, WRITE_SCOPES } from "./auth.js";
 import { getGoogleToken, pullGoogle } from "./google.js";
 import { googleWriter } from "./googleWriter.js";
 import { pullSnapshot } from "./graph.js";
+import type { MailRange } from "./graph.js";
 import { graphWriter } from "./graphWriter.js";
 import { saveItems, toItems } from "./items.js";
 import { itemStore, snapshotFile, tokenFile } from "./storage.js";
@@ -22,9 +23,11 @@ export async function openMailbox(account: Account, write: boolean) {
   return { writer, mailbox: { name: account.name, provider: account.provider, address } };
 }
 
-export async function pullAccount(account: Account) {
+export async function pullAccount(account: Account, range?: MailRange) {
   const { token, address } = await signIn(account);
-  const snapshot = await (account.provider === "gmail" ? pullGoogle(token) : pullSnapshot(token));
+  const snapshot = await (account.provider === "gmail"
+    ? pullGoogle(token, {}, range)
+    : pullSnapshot(token, {}, range));
   const store = itemStore();
   const mailbox = { name: account.name, provider: account.provider, address };
   const items = store && await saveItems(toItems(snapshot, mailbox), store);

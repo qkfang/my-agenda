@@ -3,6 +3,7 @@ import type { Container } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
+import type { AccountStore, AddedAccount } from "./accounts.js";
 import type { AgendaItem, ItemStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
@@ -75,6 +76,28 @@ let cosmos: CosmosClient | undefined;
 function cosmosContainer(endpoint: string, database: string, name: string): Container {
   cosmos ??= new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() });
   return cosmos.database(database).container(name);
+}
+
+/** Returns undefined when the config container is not configured. */
+export function accountStore(): AccountStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONFIG_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  const config = cosmosContainer(endpoint, database, name);
+  return {
+    async list() {
+      const query = "SELECT c.id AS name, c.provider, c.clientId, c.address FROM c WHERE c.type = 'account'";
+      return (await config.items.query<AddedAccount>(query).fetchAll()).resources;
+    },
+    async create({ name: id, ...account }) {
+      try {
+        await config.items.create({ id, type: "account", ...account, addedAt: new Date().toISOString() });
+        return true;
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === 409) return false;
+        throw error;
+      }
+    },
+  };
 }
 
 /** Returns undefined when the config container is not configured. */

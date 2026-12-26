@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
 import { cosmosStore } from "./store.js";
-import type { Filter, Store } from "./store.js";
+import type { Filter, Range, Store } from "./store.js";
 
 const PAGE_SIZE = 50;
 // The labels that email triage adds.
@@ -120,7 +120,18 @@ async function sendFile(response: ServerResponse, [file, type]: [string, string]
   send(response, 200, await readFile(new URL(`../public/${file}`, import.meta.url)), type);
 }
 
+/** The days asked for, which the browser works out in its own time zone. */
+export function parseRange(query: URLSearchParams): Range | undefined {
+  const [from = "", to = "", fromDay = "", toDay = ""] =
+    ["from", "to", "fromDay", "toDay"].map((name) => query.get(name) ?? "");
+  const time = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
+  const day = /^\d{4}-\d\d-\d\d$/;
+  if (!time.test(from) || !time.test(to) || !day.test(fromDay) || !day.test(toDay)) return undefined;
+  return { from, to, fromDay: `${fromDay}T00:00:00Z`, toDay: `${toDay}T00:00:00Z` };
+}
+
 export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
+  const range = parseRange(query);
   const type = query.get("type");
   const mailbox = query.get("mailbox");
   const search = query.get("q")?.trim().slice(0, 100);
@@ -132,6 +143,7 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
     ...(search && { search }),
     ...(categories.length > 0 && { categories }),
     ...(upcoming && { from: `${now.toISOString().slice(0, 19)}Z` }),
+    ...(range && { range }),
     order: query.get("order") === "oldest" ? "oldest" : "newest",
     offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
     limit: PAGE_SIZE,
@@ -179,6 +191,11 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
   if (file) return sendFile(response, file);
   if (url.pathname === "/api/mailboxes") return json(response, 200, await store.mailboxes());
+  if (url.pathname === "/api/summary") {
+    const range = parseRange(url.searchParams);
+    if (!range) return json(response, 400, { error: "Choose a date range." });
+    return json(response, 200, await store.summary(range, CATEGORIES));
+  }
   if (url.pathname === "/api/approvals") return json(response, 200, await store.approvals());
   if (url.pathname === "/api/items") {
     const filter = parseFilter(url.searchParams);

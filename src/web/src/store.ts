@@ -2,7 +2,19 @@ import { CosmosClient } from "@azure/cosmos";
 import type { SqlParameter } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
 
+/** A run of days in the user's time zone, ending before `to` and `toDay`. */
+export interface Range {
+  /** The times at which the days start and end. */
+  from: string;
+  to: string;
+  /** The same days at midnight UTC, which is how all-day events are saved. */
+  fromDay: string;
+  toDay: string;
+}
+
 export interface Filter {
+  /** Only emails received, or events running, on these days. */
+  range?: Range;
   type?: "email" | "calendar";
   mailbox?: string;
   search?: string;
@@ -15,12 +27,71 @@ export interface Filter {
   limit: number;
 }
 
+export interface Summary {
+  /** The date and categories of each email received in the range. */
+  emails: object[];
+  /** Events running in the range, earliest first. */
+  events: object[];
+  /** All saved emails: `All`, those with each label, and `None` with none of them. */
+  totals: Record<string, number>;
+}
+
 export interface Store {
+  summary(range: Range, labels: string[]): Promise<Summary>;
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
   get(id: string, type: string): Promise<object | undefined>;
   /** Queued changes waiting for review, those that failed, and the latest of the others. */
   approvals(): Promise<{ pending: object[]; failed: object[]; recent: object[] }>;
+}
+
+// Matches emails with at least one of these categories, ignoring case.
+function hasCategory(values: string[], parameters: SqlParameter[]): string {
+  const any = values.map((value, index) => {
+    parameters.push({ name: `@category${index}`, value });
+    return `STRINGEQUALS(label, @category${index}, true)`;
+  });
+  return `EXISTS(SELECT VALUE label FROM label IN c.data.categories WHERE ${any.join(" OR ")})`;
+}
+
+// Matches emails received, or events running, in the range.
+function inRange({ from, to, fromDay, toDay }: Range, type: Filter["type"], parameters: SqlParameter[]): string {
+  parameters.push({ name: "@start", value: from }, { name: "@end", value: to });
+  if (type !== "calendar") return "c.dateTime >= @start AND c.dateTime < @end";
+  parameters.push({ name: "@startDay", value: fromDay }, { name: "@endDay", value: toDay });
+  // All-day events are dates, so they are compared with the days rather than the times.
+  const overlaps = (start: string, end: string) =>
+    `c.dateTime < ${end} AND (c.data["end"] > ${start} OR c.dateTime >= ${start})`;
+  return `((c.data.isAllDay = true AND ${overlaps("@startDay", "@endDay")}) OR ` +
+    `((c.data.isAllDay ?? false) != true AND ${overlaps("@start", "@end")}))`;
+}
+
+export function summaryQueries(range: Range, labels: string[]) {
+  const emails: SqlParameter[] = [];
+  const events: SqlParameter[] = [];
+  const count = (names?: string[], without = false) => {
+    const parameters: SqlParameter[] = [];
+    const clause = names ? ` AND ${without ? "NOT " : ""}${hasCategory(names, parameters)}` : "";
+    return { query: `SELECT VALUE COUNT(1) FROM c WHERE c.type = 'email'${clause}`, parameters };
+  };
+  return {
+    emails: {
+      query: "SELECT c.dateTime, c.data.categories FROM c WHERE c.type = 'email' AND " +
+        inRange(range, "email", emails),
+      parameters: emails,
+    },
+    events: {
+      query: 'SELECT c.id, c.type, c.mailbox, c.dateTime, c.data.subject, c.data.location, c.data["end"] AS endTime, ' +
+        "c.data.isAllDay, c.data.isCancelled FROM c " +
+        `WHERE c.type = 'calendar' AND ${inRange(range, "calendar", events)} ORDER BY c.dateTime ASC`,
+      parameters: events,
+    },
+    totals: {
+      All: count(),
+      ...Object.fromEntries(labels.map((label) => [label, count([label])])),
+      None: count(labels, true),
+    },
+  };
 }
 
 export function listQuery(filter: Filter): { query: string; parameters: SqlParameter[] } {
@@ -36,13 +107,8 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   if (filter.type) add("c.type = @type", "@type", filter.type);
   if (filter.mailbox) add("c.mailbox.name = @mailbox", "@mailbox", filter.mailbox);
   if (filter.from) add("c.dateTime >= @from", "@from", filter.from);
-  if (filter.categories) {
-    const any = filter.categories.map((value, index) => {
-      parameters.push({ name: `@category${index}`, value });
-      return `STRINGEQUALS(label, @category${index}, true)`;
-    });
-    where.push(`EXISTS(SELECT VALUE label FROM label IN c.data.categories WHERE ${any.join(" OR ")})`);
-  }
+  if (filter.categories) where.push(hasCategory(filter.categories, parameters));
+  if (filter.range) where.push(inRange(filter.range, filter.type, parameters));
   if (filter.search) {
     const fields = ['c.data.subject', 'c.data.preview', 'c.data.location', 'c.data["from"].name',
       'c.data["from"].address'];
@@ -62,9 +128,19 @@ export function cosmosStore(
 ): Store {
   const db = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() }).database(database);
   const container = db.container(name);
-  const all = async (spec: string | ReturnType<typeof listQuery>, from = container): Promise<object[]> =>
-    (await from.items.query<object>(spec).fetchAll()).resources;
+  const all = async <T = object>(spec: string | ReturnType<typeof listQuery>, from = container): Promise<T[]> =>
+    (await from.items.query<T>(spec).fetchAll()).resources;
   return {
+    async summary(range, labels) {
+      const queries = summaryQueries(range, labels);
+      const counted = Object.entries(queries.totals);
+      const [emails, events, totals] = await Promise.all([
+        all(queries.emails),
+        all(queries.events),
+        Promise.all(counted.map(async ([name, spec]) => [name, (await all<number>(spec))[0] ?? 0] as const)),
+      ]);
+      return { emails, events, totals: Object.fromEntries(totals) };
+    },
     mailboxes: () => all("SELECT DISTINCT VALUE c.mailbox FROM c"),
     list: (filter) => all(listQuery(filter)),
     async get(id, type) {

@@ -11,6 +11,9 @@ const controlStatus = document.querySelector("#control-status");
 const signInStatus = document.querySelector("#signin-status");
 const mailboxRows = document.querySelector("#mailbox-rows");
 const pullAll = document.querySelector("#pull-all");
+const pullRange = document.querySelector("#pull-range");
+const addMailbox = document.querySelector("#add-mailbox");
+const addForm = document.querySelector("#add-form");
 const bulk = document.querySelector("#bulk");
 const selectAll = document.querySelector("#select-all");
 const selectedCount = document.querySelector("#selected-count");
@@ -19,7 +22,25 @@ const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
 const agentStatus = document.querySelector("#agent-status");
 const categoryButton = document.querySelector("#category-filter");
+const categoryList = document.querySelector("#menu-category-filter");
+const mailboxButton = document.querySelector("#mailbox-filter");
+const mailboxList = document.querySelector("#menu-mailbox-filter");
+const homePage = document.querySelector("#home-page");
+const homeStatus = document.querySelector("#home-status");
+const homeReport = document.querySelector("#home-report");
+const emailCounts = document.querySelector("#email-counts");
+const eventCounts = document.querySelector("#event-counts");
+const actionEmails = document.querySelector("#action-emails");
+const allAction = document.querySelector("#all-action");
+const comingEvents = document.querySelector("#coming-events");
+const comingTitle = document.querySelector("#coming-title");
+const homeFilters = document.querySelector("#home-filters");
+const emailHeadings = document.querySelector("#email-headings");
+const eventHeadings = document.querySelector("#event-headings");
 
+const HOME_LIST = 10;
+let summaryRequest = 0;
+let summaryTyping;
 const AGENT_BATCH = 50;
 const POLL_EVERY = 3_000;
 const POLL_FOR = 20 * 60_000;
@@ -176,15 +197,17 @@ function row(item) {
   meta.append(
     element("span", item.type === "email" ? "Email" : "Event", `tag ${item.type}`),
     account,
+    ...(item.type === "email" ? [element("span", person(item.sender))] : []),
     ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
     ...(item.isFlagged ? [element("span", "⚑ Flagged", "flag")] : []),
     element("time", when(item.dateTime, item.isAllDay)),
   );
   const about = item.type === "email"
-    ? [person(item.sender), item.folder && item.folder.id !== "inbox" ? `in ${item.folder.name}` : ""]
+    ? [item.folder && item.folder.id !== "inbox" ? `in ${item.folder.name}` : ""]
     : [item.location, item.calendar?.name, item.isCancelled ? "Cancelled" : ""];
+  const details = about.filter(Boolean).join(" · ");
   entry.append(meta, element("strong", item.subject || "(no subject)"),
-    element("span", about.filter(Boolean).join(" · "), "about"));
+    ...(details ? [element("span", details, "about")] : []));
   const box = element("input");
   box.type = "checkbox";
   box.checked = selected.has(item.id);
@@ -416,6 +439,9 @@ async function load(offset = 0) {
   const request = ++listRequest;
   const query = new URLSearchParams(new FormData(filters));
   query.set("offset", offset);
+  // Emails are looked back over, and events ahead.
+  const days = chosenDays(filters, filters.elements.type.value === "calendar");
+  if (days) for (const [name, value] of Object.entries(rangeQuery(...days))) query.set(name, value);
   status.textContent = "Loading…";
   more.hidden = true;
   if (offset === 0) {
@@ -853,7 +879,7 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   buttons.append(run, triage);
   // Gmail only allows sign-ins made with the local script.
   if (provider !== "gmail") {
-    const connect = button("Sign in", () => signIn(name));
+    const connect = button("Sign in", () => signIn({ account: name }));
     connect.title = "Sign in to this mailbox, or renew its sign-in";
     connect.setAttribute("aria-label", `Sign in to ${name}`);
     buttons.append(connect);
@@ -885,22 +911,26 @@ async function loadStatuses() {
   renderMailboxes();
 }
 
-/** Goes to Microsoft's sign-in page, which returns here with a code. */
-async function signIn(name) {
+/**
+ * Goes to Microsoft's sign-in page, which returns here with a code. The target is {account} for a
+ * listed mailbox, or {provider, name} to connect a new one.
+ */
+async function signIn(target) {
   // The app is only registered for localhost, not 127.0.0.1.
   if (location.hostname === "127.0.0.1") {
     signInStatus.textContent = `To sign in, open this page as http://localhost:${location.port} instead.`;
     return;
   }
-  signInStatus.textContent = `Opening the sign-in for ${name}…`;
+  const label = target.account ?? "the new mailbox";
+  signInStatus.textContent = `Opening the sign-in for ${label}…`;
   try {
     const redirectUri = `${location.origin}/`;
-    const { url, state, verifier } = await api("/api/control/connect", { account: name, redirectUri });
+    const { url, state, verifier } = await api("/api/control/connect", { ...target, redirectUri });
     // Kept by this tab only, so no other page can finish the sign-in.
-    sessionStorage.setItem("signIn", JSON.stringify({ account: name, redirectUri, state, verifier }));
+    sessionStorage.setItem("signIn", JSON.stringify({ ...target, redirectUri, state, verifier }));
     location.assign(url);
   } catch (error) {
-    signInStatus.textContent = `Could not sign in to ${name}: ${error.message}`;
+    signInStatus.textContent = `Could not sign in to ${label}: ${error.message}`;
   }
 }
 
@@ -917,31 +947,41 @@ async function finishSignIn() {
     signInStatus.textContent = "That sign-in was not started in this tab. Choose Sign in again.";
     return;
   }
-  const { account, redirectUri, verifier } = saved;
+  const { state: _, redirectUri, verifier, ...target } = saved;
+  const label = target.account ?? "the new mailbox";
   const code = reply.get("code");
   if (!code) {
-    signInStatus.textContent = `Sign-in for ${account} was cancelled or refused (${reply.get("error")}).`;
+    signInStatus.textContent = `Sign-in for ${label} was cancelled or refused (${reply.get("error")}).`;
     return;
   }
-  signInStatus.textContent = `Signing in ${account}…`;
+  signInStatus.textContent = `Signing in ${label}…`;
   // The page is shown while this runs.
   try {
-    const { address } = await api("/api/control/connect/finish", { account, redirectUri, verifier, code });
-    signInStatus.textContent = `${account} is signed in as ${address}.`;
+    const result = await api("/api/control/connect/finish", { ...target, redirectUri, verifier, code });
+    // A new mailbox is named by the service.
+    const account = target.account ?? result.account;
+    signInStatus.textContent = `${account} is signed in as ${result.address}.`;
     // Shows that the new sign-in works, and clears the old error.
     await pull(account);
   } catch (error) {
-    signInStatus.textContent = `Could not sign in to ${account}: ${error.message}`;
+    signInStatus.textContent = `Could not sign in to ${label}: ${error.message}`;
   }
 }
 
 async function pull(name) {
   if (pulling.has(name)) return;
+  const days = chosenDays(pullRange, false);
+  if (!days) {
+    controlStatus.textContent = "Choose the dates to pull emails from.";
+    return;
+  }
+  controlStatus.textContent = "";
+  const { from: since, to: before } = rangeQuery(...days);
   pulling.add(name);
   pullErrors.delete(name);
   renderMailboxes();
   try {
-    await api(`/api/control/pull?${new URLSearchParams({ mailbox: name })}`, {});
+    await api(`/api/control/pull?${new URLSearchParams({ mailbox: name })}`, { since, before });
   } catch (error) {
     pullErrors.set(name, error.message);
   }
@@ -1206,6 +1246,178 @@ async function loadApprovals(message = "") {
   }
 }
 
+/** Local midnight, `days` from today. */
+function dayStart(days) {
+  const date = new Date();
+  date.setHours(0, 0, 0, 0);
+  date.setDate(date.getDate() + days);
+  return date;
+}
+
+// An all-day event's times are dates, so they are read as local ones.
+function localTime(value, allDay) {
+  return new Date(allDay ? `${value.slice(0, 10)}T00:00` : value);
+}
+
+function hasLabel(email, label) {
+  return (email.categories ?? []).some((name) => name.toLowerCase() === label.toLowerCase());
+}
+
+function countRow(name, counts, className) {
+  const line = element("tr", undefined, className);
+  const title = element("th", name);
+  title.scope = "row";
+  line.append(title, ...counts.map((count) => element("td", count)));
+  return line;
+}
+
+/** Opens a record from the Home page on its own tab. */
+function openFromHome(item) {
+  location.hash = `#${item.type}`;
+  // Switched now, as switching after would close the record being opened.
+  showType(item.type);
+  open(item);
+}
+
+function homeEntry(item, about = "") {
+  const entry = button(undefined, () => openFromHome(item), item.isRead === false ? "item unread" : "item");
+  const account = element("span", item.mailbox.address || item.mailbox.name, "tag");
+  if (item.type === "email") {
+    account.dataset.mailbox = item.mailbox.name;
+    colorMailbox(account);
+  }
+  const meta = element("span", undefined, "meta");
+  meta.append(account, ...(item.type === "email" ? [element("span", person(item.sender))] : []),
+    element("time", when(item.dateTime, item.isAllDay)));
+  entry.append(meta, element("strong", item.subject || "(no subject)"),
+    ...(about ? [element("span", about, "about")] : []));
+  const line = element("li");
+  line.append(entry);
+  return line;
+}
+
+/**
+ * The days a date range filter covers, from the first up to the day after the last; undefined
+ * for any date. Presets count back from today, or with `ahead` forward from it.
+ */
+function chosenDays(form, ahead) {
+  const { range, first, last } = form.elements;
+  if (range.value === "custom") {
+    if (!first.value && !last.value) return undefined;
+    // A date left empty leaves that end open.
+    const from = new Date(`${first.value || "1970-01-01"}T00:00`);
+    const to = new Date(`${last.value || "9999-12-30"}T00:00`);
+    to.setDate(to.getDate() + 1);
+    return [from, to];
+  }
+  const count = Number(range.value);
+  if (!count) return undefined;
+  return ahead ? [dayStart(0), dayStart(count)] : [dayStart(1 - count), dayStart(1)];
+}
+
+/** Days as the server takes them: the times they start and end here, and their dates. */
+function rangeQuery(from, to) {
+  const time = (date) => `${date.toISOString().slice(0, 19)}Z`;
+  const day = (date) => [date.getFullYear(), date.getMonth() + 1, date.getDate()]
+    .map((part) => String(part).padStart(2, "0")).join("-");
+  return { from: time(from), to: time(to), fromDay: day(from), toDay: day(to) };
+}
+
+function showDates(form) {
+  form.querySelector(".dates").hidden = form.elements.range.value !== "custom";
+}
+
+/**
+ * What the Home page's date range asks for, each as a name and its days: the emails to count, and
+ * one or two counts of events. Undefined until a custom date is chosen.
+ */
+function homePeriods() {
+  const days = chosenDays(homeFilters, false);
+  if (!days) return undefined;
+  const { range, first, last } = homeFilters.elements;
+  if (range.value === "custom") {
+    const date = (day) => day.toLocaleDateString(undefined, { dateStyle: "medium" });
+    const start = first.value && date(days[0]);
+    const end = last.value && date(new Date(`${last.value}T00:00`));
+    let name = start === end ? start : `${start} – ${end}`;
+    if (!start) name = `Until ${end}`;
+    if (!end) name = `From ${start}`;
+    return { custom: true, emails: [name, ...days], events: [[name, ...days]] };
+  }
+  const count = Number(range.value);
+  if (count === 1) return { emails: ["Today", ...days], events: [["Today", ...days]] };
+  const back = [`Last ${count} days`, ...days];
+  return { emails: back, events: [back, [`Next ${count} days`, ...chosenDays(homeFilters, true)]] };
+}
+
+function headings(line, names) {
+  line.replaceChildren(element("td"), ...names.map((name) => element("th", name)));
+}
+
+function renderSummary({ emails, events, totals }, needAction, period) {
+  const [name, from, to] = period.emails;
+  // The events asked for can reach further than the emails.
+  const received = emails.filter((email) => new Date(email.dateTime) >= from && new Date(email.dateTime) < to);
+  headings(emailHeadings, [name, "All"]);
+  const emailRow = (title, matches, total, className) =>
+    countRow(title, [received.filter(matches).length, total], className);
+  emailCounts.replaceChildren(
+    emailRow("Received", () => true, totals.All),
+    ...TRIAGE_LABELS.map((label) => emailRow(label, (email) => hasLabel(email, label), totals[label],
+      label === "Action" ? "needs-action" : undefined)),
+    emailRow("No category", (email) => !TRIAGE_LABELS.some((label) => hasLabel(email, label)), totals.None),
+  );
+
+  const active = events.filter((event) => !event.isCancelled).map((event) => ({
+    ...event, start: localTime(event.dateTime, event.isAllDay), end: localTime(event.endTime, event.isAllDay),
+  }));
+  const during = ([, first, after]) =>
+    active.filter(({ start, end }) => start < after && (end > first || start >= first));
+  headings(eventHeadings, period.events.map(([title]) => title));
+  eventCounts.replaceChildren(countRow("Events", period.events.map((each) => during(each).length)));
+
+  const actions = received.filter((email) => hasLabel(email, "Action")).length;
+  actionEmails.replaceChildren(...needAction.slice(0, HOME_LIST).map((item) => homeEntry(item)));
+  if (!needAction.length) actionEmails.append(element("li", "No emails need action in these dates.", "about"));
+  allAction.hidden = actions <= HOME_LIST;
+  allAction.textContent = `Show all ${actions} in Email`;
+
+  // A preset lists what is still to come; a custom range lists all of its events.
+  const now = new Date();
+  const listed = period.custom ? during(period.events[0])
+    : during(period.events.at(-1)).filter(({ end }) => end > now);
+  comingTitle.textContent = period.custom ? "Events in these dates" : "Coming up";
+  comingEvents.replaceChildren(...listed.slice(0, HOME_LIST).map((item) => homeEntry(item, item.location ?? "")));
+  if (!listed.length) comingEvents.append(element("li", "No events.", "about"));
+}
+
+async function loadSummary() {
+  const request = ++summaryRequest;
+  showDates(homeFilters);
+  const period = homePeriods();
+  if (!period || period.emails[1] >= period.emails[2]) {
+    homeReport.hidden = true;
+    homeStatus.textContent = period ? "The first date is after the last." : "Choose a date.";
+    return;
+  }
+  homeStatus.textContent = "Loading…";
+  // From the first day of any count to the last.
+  const days = rangeQuery(period.events[0][1], period.events.at(-1)[2]);
+  const action = { type: "email", category: "Action", ...rangeQuery(period.emails[1], period.emails[2]) };
+  try {
+    const [summary, needAction] = await Promise.all(
+      [api(`/api/summary?${new URLSearchParams(days)}`), api(`/api/items?${new URLSearchParams(action)}`)]);
+    if (request !== summaryRequest) return;
+    renderSummary(summary, needAction.items, period);
+    homeReport.hidden = false;
+    homeStatus.textContent = "";
+  } catch (error) {
+    if (request !== summaryRequest) return;
+    homeReport.hidden = true;
+    homeStatus.textContent = `Could not load the summary: ${error.message}`;
+  }
+}
+
 // The Email and Calendar tabs share one list, which shows one type at a time.
 function showType(type) {
   if (filters.elements.type.value === type) return;
@@ -1215,6 +1427,9 @@ function showType(type) {
   filters.elements.categories.disabled = type !== "email";
   filters.elements.upcoming.disabled = type !== "calendar";
   filters.elements.q.placeholder = `Search subject, ${type === "email" ? "sender" : "place"}`;
+  for (const option of filters.elements.range.options) {
+    if (Number(option.value) > 1) option.text = `${type === "email" ? "Last" : "Next"} ${option.value} days`;
+  }
   selected.clear();
   anchor = null;
   bulkStatus.textContent = "";
@@ -1227,18 +1442,21 @@ function showType(type) {
 }
 
 function navigate() {
-  const page = ["#calendar", "#approvals", "#control"].includes(location.hash) ? location.hash : "#email";
+  const page = ["#email", "#calendar", "#approvals", "#control"].includes(location.hash) ? location.hash : "#home";
   const listing = page === "#email" || page === "#calendar";
+  homePage.hidden = page !== "#home";
   agendaPage.hidden = !listing;
   approvalsPage.hidden = page !== "#approvals";
   controlPage.hidden = page !== "#control";
-  for (const link of document.querySelectorAll("nav a")) {
+  // Only the tabs are marked, not the title that also leads home.
+  for (const link of document.querySelectorAll("nav > a")) {
     if (link.hash === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   if (listing) showType(page.slice(1));
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
+  if (page === "#home") loadSummary();
   if (page === "#approvals") loadApprovals();
   if (page === "#control") loadStatuses();
 }
@@ -1250,25 +1468,43 @@ async function loadMailboxes() {
     // The list still works; only the mailbox filter and new events are missing.
     return;
   }
-  const select = filters.elements.mailbox;
-  const selected = select.value;
-  select.replaceChildren(select.options[0],
-    ...mailboxes.map((mailbox) => new Option(`${mailbox.name} (${mailbox.address})`, mailbox.name)));
-  select.value = selected;
+  const group = mailboxList.querySelector("fieldset");
+  const chosen = group.querySelector(":checked")?.value;
+  const [legend, all] = group.children;
+  group.replaceChildren(legend, all, ...mailboxes.map(({ name, address }) => {
+    const radio = element("input");
+    Object.assign(radio, { type: "radio", name: "mailbox", value: name, autocomplete: "off", checked: name === chosen });
+    const label = element("label", ` ${name} (${address})`);
+    label.prepend(radio);
+    return label;
+  }));
+  // The chosen mailbox may have been removed.
+  if (!group.querySelector(":checked")) all.control.checked = true;
+  renderMailboxFilter();
   newEvent.disabled = mailboxes.length === 0;
   // Rows listed before the mailboxes arrived have no color yet.
-  list.querySelectorAll("[data-mailbox]").forEach(colorMailbox);
+  document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
 }
 
-/** The button names the ticked categories, as the boxes are out of sight. */
+/** The tray is colored while one mailbox is shown, and its name says which. */
+function renderMailboxFilter() {
+  const chosen = mailboxList.querySelector(":checked");
+  mailboxButton.setAttribute("aria-label", `Mailbox: ${chosen.parentElement.textContent.trim()}`);
+  mailboxButton.classList.toggle("active", chosen.value !== "");
+}
+
+/** The funnel is filled while it filters, and its name lists the ticked categories. */
 function renderCategoryFilter() {
-  const ticked = [...filters.querySelectorAll("[name=category]:checked")].map((box) => box.value);
-  categoryButton.textContent = `Category${ticked.length ? `: ${ticked.join(", ")}` : ""} ▾`;
+  const ticked = [...categoryList.querySelectorAll(":checked")].map((box) => box.value);
+  categoryButton.setAttribute("aria-label", `Filter by category${ticked.length ? `: ${ticked.join(", ")}` : ""}`);
+  categoryButton.classList.toggle("active", ticked.length > 0);
 }
 
 // Never act on items chosen under a different filter.
 function filtersChanged(delay) {
+  renderMailboxFilter();
   renderCategoryFilter();
+  showDates(filters);
   selected.clear();
   anchor = null;
   for (const box of list.querySelectorAll("input:checked")) box.checked = false;
@@ -1280,18 +1516,25 @@ function filtersChanged(delay) {
 
 filters.addEventListener("input", () => filtersChanged(250));
 
-// The category list also opens on hover, and stays open while several boxes are ticked.
-const categoryMenu = categoryButton.parentElement;
-const categoryList = categoryMenu.querySelector("[popover]");
-let categoryClosing;
-categoryMenu.addEventListener("pointerenter", (event) => {
-  if (event.pointerType !== "mouse") return;
-  clearTimeout(categoryClosing);
-  categoryList.togglePopover(true);
-});
-categoryMenu.addEventListener("pointerleave", (event) => {
-  // The short wait lets the pointer cross the gap between the button and the list.
-  if (event.pointerType === "mouse") categoryClosing = setTimeout(() => categoryList.togglePopover(false), 300);
+// The boxes are outside the filter form's element, so its listener does not hear them.
+categoryList.addEventListener("input", () => filtersChanged(250));
+// The filter lists also open on hover, and stay open while the pointer is on them.
+for (const menu of document.querySelectorAll(".hover-menu")) {
+  const popover = menu.querySelector("[popover]");
+  let closing;
+  menu.addEventListener("pointerenter", (event) => {
+    if (event.pointerType !== "mouse") return;
+    clearTimeout(closing);
+    popover.togglePopover(true);
+  });
+  menu.addEventListener("pointerleave", (event) => {
+    // The short wait lets the pointer cross the gap between the button and the list.
+    if (event.pointerType === "mouse") closing = setTimeout(() => popover.togglePopover(false), 300);
+  });
+}
+// One mailbox at a time, so a click on one closes the list. Arrow keys click with no detail.
+mailboxList.addEventListener("click", (event) => {
+  if (event.detail > 0 && event.target.closest("label")) mailboxList.hidePopover();
 });
 document.querySelector("#reset-filters").addEventListener("click", () => {
   // The hidden type field keeps the tab's value.
@@ -1299,6 +1542,13 @@ document.querySelector("#reset-filters").addEventListener("click", () => {
   filtersChanged(0);
 });
 filters.addEventListener("submit", (event) => event.preventDefault());
+homeFilters.addEventListener("submit", (event) => event.preventDefault());
+homeFilters.addEventListener("input", () => {
+  showDates(homeFilters);
+  // A date being typed changes with each digit.
+  clearTimeout(summaryTyping);
+  summaryTyping = setTimeout(loadSummary, 250);
+});
 selectAll.addEventListener("change", () => {
   for (const id of items.keys()) {
     if (selectAll.checked) selected.add(id);
@@ -1341,7 +1591,26 @@ list.addEventListener("mousedown", (event) => {
   if (event.shiftKey) event.preventDefault();
 });
 more.addEventListener("click", () => load(next));
+allAction.addEventListener("click", () => {
+  location.hash = "#email";
+  showType("email");
+  filters.reset();
+  categoryList.querySelector('[value="Action"]').checked = true;
+  // The same dates as on the Home page.
+  for (const name of ["range", "first", "last"]) filters.elements[name].value = homeFilters.elements[name].value;
+  filtersChanged(0);
+});
 newEvent.addEventListener("click", () => eventForm());
+addMailbox.addEventListener("click", () => {
+  addForm.hidden = !addForm.hidden;
+  addMailbox.setAttribute("aria-expanded", String(!addForm.hidden));
+});
+addForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  signIn({ provider: addForm.elements.provider.value, name: addForm.elements.name.value });
+});
+pullRange.addEventListener("input", () => showDates(pullRange));
+pullRange.addEventListener("submit", (event) => event.preventDefault());
 pullAll.addEventListener("click", async () => {
   // One request per mailbox, so each shows its own progress and stays within the request time limit.
   for (const { name } of statuses) await pull(name);

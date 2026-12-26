@@ -1,19 +1,22 @@
 import { app } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { DefaultAzureCredential } from "@azure/identity";
-import { findAccount, loadAccounts } from "./accounts.js";
+import { findAccount, loadAccounts, mergeAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { parseAction, text } from "./actions.js";
 import { parseTriage, readTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { IntegrationError } from "./errors.js";
+import { parseMailRange } from "./graph.js";
+import type { MailRange } from "./graph.js";
 import { listMailboxes, recordPull } from "./mailboxes.js";
 import type { PullOutcome } from "./mailboxes.js";
 import { openMailbox, pullAccount } from "./pull.js";
+import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
-import { actionStore, itemStore, snapshotFile, statusStore, tokenFile } from "./storage.js";
+import { accountStore, actionStore, itemStore, snapshotFile, statusStore, tokenFile } from "./storage.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -36,13 +39,18 @@ async function record(account: Account, outcome: PullOutcome, context: Invocatio
   }
 }
 
+/** Every mailbox: those published in data/accounts.json and those added from the Control plane. */
+async function allAccounts() {
+  return mergeAccounts(await loadAccounts(), await accountStore()?.list() ?? []);
+}
+
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
-async function pull(accounts: Account[], context: InvocationContext) {
+async function pull(accounts: Account[], context: InvocationContext, range?: MailRange) {
   const results: object[] = [];
   const failures: IntegrationError[] = [];
   for (const account of accounts) {
     try {
-      const result = await pullAccount(account);
+      const result = await pullAccount(account, range);
       await record(account, result, context);
       results.push(result);
     } catch (error) {
@@ -76,7 +84,7 @@ function stores() {
 
 function worker(context: InvocationContext): Worker {
   const { queue, items } = stores();
-  const open = async (name: string) => openMailbox(findAccount(await loadAccounts(), name), true);
+  const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), true);
   return { queue, store: items, open, report: (error) => report(error, context) };
 }
 
@@ -99,9 +107,11 @@ app.http("mailPull", {
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request, context) => {
-    const accounts = await loadAccounts();
+    // The body can say which emails to read; the hourly pull and an empty request read the latest.
+    const range = parseMailRange(await requestBody(request));
+    const accounts = await allAccounts();
     const name = request.query.get("account");
-    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context);
+    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range);
     const status = failures.length === results.length ? failures[0]!.status : 200;
     return { status, jsonBody: { accounts: results } };
   }),
@@ -113,20 +123,25 @@ app.http("mailMailboxes", {
   authLevel: "function",
   handler: http(async () => {
     const statuses = await statusStore()?.list() ?? [];
-    return { jsonBody: listMailboxes(await loadAccounts(), statuses) };
+    return { jsonBody: listMailboxes(await allAccounts(), statuses) };
   }),
 });
 
-/** The Microsoft mailbox a Control plane sign-in is for, with the address it signed in as before. */
+/**
+ * A Control plane sign-in: to a listed mailbox, with the address it signed in as before, or when the
+ * request names a "provider", to one being added.
+ */
 async function signInRequest(request: HttpRequest) {
   const body = (await requestBody(request) ?? {}) as Record<string, unknown>;
-  const account = findAccount(await loadAccounts(), text(body.account, "account", 40));
+  const redirectUri = parseRedirectUri(body.redirectUri);
+  const accounts = await allAccounts();
+  if (body.provider !== undefined) return { body, redirectUri, accounts, added: newMailbox(body, accounts) };
+  const account = findAccount(accounts, text(body.account, "account", 40));
   if (account.provider === "gmail") {
     throw new IntegrationError(`Sign in to Gmail with .\\script\\register-gmail.ps1 -Name ${account.name}.`, 400);
   }
-  const redirectUri = parseRedirectUri(body.redirectUri);
   const address = (await statusStore()?.read(account.name))?.address;
-  return { body, account, redirectUri, address };
+  return { body, redirectUri, accounts, account, address };
 }
 
 app.http("mailConnect", {
@@ -134,8 +149,8 @@ app.http("mailConnect", {
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request) => {
-    const { account, redirectUri, address } = await signInRequest(request);
-    return { jsonBody: await startSignIn(createClient(account), redirectUri, address) };
+    const { added, account, redirectUri, address } = await signInRequest(request);
+    return { jsonBody: await startSignIn(createClient(added ?? account), redirectUri, address) };
   }),
 });
 
@@ -144,10 +159,22 @@ app.http("mailConnectFinish", {
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request) => {
-    const { body, account, redirectUri, address } = await signInRequest(request);
+    const { body, added, account, accounts, redirectUri, address } = await signInRequest(request);
     const reply = { code: text(body.code, "code", 8000), verifier: text(body.verifier, "verifier", 128, 43), redirectUri };
-    const file = tokenFile(account.name);
-    return { jsonBody: { address: await finishSignIn(createClient(account), file, reply, address) } };
+    if (!added) {
+      const file = tokenFile(account.name);
+      return { jsonBody: { address: await finishSignIn(createClient(account), file, reply, address) } };
+    }
+    const store = accountStore();
+    const statuses = statusStore();
+    if (!store || !statuses) throw new IntegrationError("Cosmos DB is not configured.", 500);
+    // Held until the address shows what the mailbox is called.
+    let signIn = "";
+    const held = { read: async () => undefined, write: async (value: string) => { signIn = value; } };
+    const signedIn = await finishSignIn(createClient(added), held, reply);
+    const name = await addMailbox(added, { address: signedIn, signIn },
+      { accounts, statuses: await statuses.list(), store, tokenFile });
+    return { jsonBody: { account: name, address: signedIn } };
   }),
 });
 
@@ -156,7 +183,7 @@ app.http("mailSnapshot", {
   methods: ["GET"],
   authLevel: "function",
   handler: http(async (request) => {
-    const account = findAccount(await loadAccounts(), request.query.get("account") ?? undefined);
+    const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
     const body = await snapshotFile(account.name).read();
     if (body === undefined) throw new IntegrationError("No snapshot yet; run a pull first.", 404);
     return { body, headers: { "Content-Type": "application/json" } };
@@ -168,7 +195,7 @@ app.http("mailOptions", {
   methods: ["GET"],
   authLevel: "function",
   handler: http(async (request) => {
-    const account = findAccount(await loadAccounts(), request.query.get("account") ?? undefined);
+    const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
     const { writer } = await openMailbox(account, false);
     const [folders, calendars] = await Promise.all([writer.folders(), writer.calendars()]);
     return { jsonBody: { folders, calendars } };
@@ -181,7 +208,7 @@ app.http("mailBody", {
   methods: ["GET"],
   authLevel: "function",
   handler: http(async (request) => {
-    const account = findAccount(await loadAccounts(), request.query.get("account") ?? undefined);
+    const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
     const id = text(request.query.get("id"), "id", 1024);
     const { writer } = await openMailbox(account, false);
     return { jsonBody: { html: await writer.html(id) } };
@@ -211,7 +238,7 @@ app.http("mailProposals", {
     const body = await requestBody(request);
     const action = parseAction(body);
     const requester = parseRequester(body);
-    if (action.action === "create") findAccount(await loadAccounts(), action.mailbox);
+    if (action.action === "create") findAccount(await allAccounts(), action.mailbox);
     return { status: 202, jsonBody: { action: await enqueue(action, requester, stores()) } };
   }),
 });
@@ -245,7 +272,7 @@ app.http("mailTriage", {
   authLevel: "function",
   handler: http(async (request) => {
     const triage = parseTriage(await requestBody(request));
-    if (triage.filter.mailbox) findAccount(await loadAccounts(), triage.filter.mailbox);
+    if (triage.filter.mailbox) findAccount(await allAccounts(), triage.filter.mailbox);
     return { status: 202, jsonBody: await startTriage(triage, agentService()) };
   }),
 });
@@ -284,7 +311,7 @@ app.timer("mailActionSweep", {
 app.timer("mailScheduledPull", {
   schedule: "0 0 * * * *",
   handler: async (_timer, context) => {
-    const { results, failures } = await pull(await loadAccounts(), context);
+    const { results, failures } = await pull(await allAccounts(), context);
     context.log("Mail pull finished.", results);
     if (failures[0]) throw failures[0];
   },

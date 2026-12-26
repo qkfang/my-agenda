@@ -8,40 +8,110 @@
 </head>
 <body>
   <nav aria-label="Sections">
-    <h1>My Agenda</h1>
+    <h1><a href="#home">My Agenda</a></h1>
+    <a href="#home">Home</a>
     <a href="#email">Email</a>
     <a href="#calendar">Calendar</a>
     <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
     <a id="sign-out" href="/.auth/logout?post_logout_redirect_uri=/" hidden>Sign out</a>
   </nav>
-  <div id="agenda-page" class="page">
+  <section id="home-page" class="page" aria-label="Summary" hidden>
+    <form id="home-filters">
+      <select name="range" aria-label="Date range" autocomplete="off">
+        <option value="1">Today</option>
+        <option value="3">3 days</option>
+        <option value="7" selected>7 days</option>
+        <option value="custom">Custom dates</option>
+      </select>
+      <span class="dates" hidden>
+        <input name="first" type="date" max="9999-12-30" aria-label="From date" autocomplete="off">
+        to
+        <input name="last" type="date" max="9999-12-30" aria-label="To date" autocomplete="off">
+      </span>
+    </form>
+    <p id="home-status" role="status"></p>
+    <div id="home-report" hidden>
+      <section aria-labelledby="home-emails-title">
+        <h2 id="home-emails-title">Emails</h2>
+        <table class="counts">
+          <thead>
+            <tr id="email-headings"></tr>
+          </thead>
+          <tbody id="email-counts"></tbody>
+        </table>
+        <h2 id="action-title">Needs action</h2>
+        <ul id="action-emails" aria-labelledby="action-title"></ul>
+        <button id="all-action" type="button" hidden></button>
+      </section>
+      <section aria-labelledby="home-events-title">
+        <h2 id="home-events-title">Events</h2>
+        <table class="counts">
+          <thead>
+            <tr id="event-headings"></tr>
+          </thead>
+          <tbody id="event-counts"></tbody>
+        </table>
+        <h2 id="coming-title">Coming up</h2>
+        <ul id="coming-events" aria-labelledby="coming-title"></ul>
+      </section>
+    </div>
+  </section>
+  <div id="agenda-page" class="page" hidden>
   <header>
     <form id="filters">
       <!-- Set by the Email and Calendar tabs. -->
       <input name="type" type="hidden">
-      <select name="mailbox" aria-label="Mailbox">
-        <option value="">All mailboxes</option>
-      </select>
+      <div class="hover-menu">
+        <button id="mailbox-filter" type="button" popovertarget="menu-mailbox-filter" popovertargetaction="show" aria-label="Mailbox: All mailboxes">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 13h5l1.5 3h5l1.5-3h5M3 13l3-8h12l3 8v6H3z" /></svg> ▾
+        </button>
+        <div id="menu-mailbox-filter" class="options" popover>
+          <fieldset class="choices">
+            <legend class="about">Mailbox</legend>
+            <label><input name="mailbox" type="radio" value="" checked autocomplete="off"> All mailboxes</label>
+          </fieldset>
+        </div>
+      </div>
       <input name="q" type="search" placeholder="Search subject, sender, place" aria-label="Search">
       <select name="order" aria-label="Order">
         <option value="newest">Latest first</option>
         <option value="oldest">Earliest first</option>
       </select>
-      <div class="hover-menu" data-only="email">
-        <button id="category-filter" type="button" popovertarget="menu-category-filter" popovertargetaction="show">Category ▾</button>
-        <div id="menu-category-filter" class="options" popover>
-          <fieldset class="categories" name="categories" aria-label="Category">
-            <label><input name="category" type="checkbox" value="Action" autocomplete="off"> Action</label>
-            <label><input name="category" type="checkbox" value="Info" autocomplete="off"> Info</label>
-            <label><input name="category" type="checkbox" value="Clean" autocomplete="off"> Clean</label>
-          </fieldset>
-        </div>
-      </div>
+      <!-- app.js says on each tab whether the days are the last or the next ones. -->
+      <select name="range" aria-label="Date range" autocomplete="off">
+        <option value="">Any date</option>
+        <option value="1">Today</option>
+        <option value="3">3 days</option>
+        <option value="7">7 days</option>
+        <option value="custom">Custom dates</option>
+      </select>
+      <span class="dates" hidden>
+        <input name="first" type="date" max="9999-12-30" aria-label="From date" autocomplete="off">
+        to
+        <input name="last" type="date" max="9999-12-30" aria-label="To date" autocomplete="off">
+      </span>
       <label data-only="calendar"><input name="upcoming" type="checkbox" value="true"> From now on</label>
-      <button id="reset-filters" type="button">Reset filters</button>
+      <button id="reset-filters" type="button" title="Reset filters" aria-label="Reset filters">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5" /></svg>
+      </button>
       <button id="new-event" type="button" data-only="calendar" disabled>New event</button>
     </form>
+    <div class="toolbar">
+    <!-- A filter, so it is kept apart from the actions. Its boxes belong to the filter form. -->
+    <div class="hover-menu" data-only="email">
+      <button id="category-filter" type="button" popovertarget="menu-category-filter" popovertargetaction="show" aria-label="Filter by category">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></svg> ▾
+      </button>
+      <div id="menu-category-filter" class="options" popover>
+        <fieldset class="choices" name="categories" form="filters">
+          <legend class="about">Filter by category</legend>
+          <label><input name="category" type="checkbox" value="Action" form="filters" autocomplete="off"> Action</label>
+          <label><input name="category" type="checkbox" value="Info" form="filters" autocomplete="off"> Info</label>
+          <label><input name="category" type="checkbox" value="Clean" form="filters" autocomplete="off"> Clean</label>
+        </fieldset>
+      </div>
+    </div>
     <div id="bulk" role="group" aria-label="Actions for selected items">
       <button type="button" class="menu-button" popovertarget="menu-agent" data-only="email" title="Process with agent" aria-label="Process with agent" disabled>
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="2" /><path d="M12 8V4M9 13v1M15 13v1M9 17h6M2 13v2M22 13v2" /></svg> ▾
@@ -83,6 +153,7 @@
       <span id="bulk-status" role="status"></span>
       <span id="agent-status" role="status" data-only="email"></span>
     </div>
+    </div>
   </header>
   <main>
     <section id="list" aria-label="Items">
@@ -120,8 +191,34 @@
   <section id="control-page" class="page" aria-labelledby="control-title" hidden>
     <div class="row">
       <h2 id="control-title">Mailboxes</h2>
+      <form id="pull-range">
+        <label>Pull emails from
+          <select name="range" autocomplete="off">
+            <option value="7" selected>last 7 days</option>
+            <option value="30">last 30 days</option>
+            <option value="90">last 90 days</option>
+            <option value="custom">custom dates</option>
+          </select>
+        </label>
+        <span class="dates" hidden>
+          <input name="first" type="date" max="9999-12-30" aria-label="Pull from date" autocomplete="off">
+          to
+          <input name="last" type="date" max="9999-12-30" aria-label="Pull to date" autocomplete="off">
+        </span>
+      </form>
       <button id="pull-all" type="button" disabled>Pull all</button>
+      <button id="add-mailbox" type="button" aria-controls="add-form" aria-expanded="false">Connect new mailbox</button>
     </div>
+    <form id="add-form" class="row" aria-label="Connect a new mailbox" hidden>
+      <select name="provider" aria-label="Account type">
+        <option value="outlook">Outlook / Hotmail</option>
+        <option value="microsoft365">Microsoft 365 work or school</option>
+        <option disabled>Gmail: use register-gmail.ps1</option>
+      </select>
+      <input name="name" placeholder="Name (optional)" aria-label="Mailbox name" maxlength="40"
+        pattern="[a-z0-9\-]+" title="Lowercase letters, digits and hyphens">
+      <button>Sign in and add</button>
+    </form>
     <p id="control-status" role="status"></p>
     <p id="signin-status" role="status"></p>
     <table>

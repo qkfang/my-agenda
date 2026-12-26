@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { pullSnapshot } from "../dist/graph.js";
+import { parseMailRange, pullSnapshot, pullWindow } from "../dist/graph.js";
 import { graphWriter } from "../dist/graphWriter.js";
 
 const now = new Date("2026-12-26T00:00:00Z");
@@ -55,6 +55,27 @@ test("pulls every page of recent Inbox mail and every calendar's next 30 days in
   assert.ok(view.url.pathname.includes("/calendars/a%2Fb%3D/calendarView"));
   assert.equal(view.url.searchParams.get("startDateTime"), "2026-12-26T00:00:00.000Z");
   assert.equal(view.url.searchParams.get("endDateTime"), "2027-01-25T00:00:00.000Z");
+});
+
+test("reads only the emails received in the dates asked for", async () => {
+  const range = parseMailRange({ since: "2026-11-01T00:00:00Z", before: "2026-12-01T00:00:00Z" });
+  const urls = [];
+  const snapshot = await pullSnapshot("token", { now, fetch: async (input) => {
+    urls.push(new URL(input));
+    return page([]);
+  } }, range);
+
+  assert.equal(urls[0].searchParams.get("$filter"),
+    "receivedDateTime ge 2026-11-01T00:00:00.000Z and receivedDateTime lt 2026-12-01T00:00:00.000Z");
+  assert.deepEqual([snapshot.window.mailStart, snapshot.window.mailEnd],
+    ["2026-11-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"]);
+  // With only an end, the week before it.
+  assert.equal(pullWindow(now, { before: "2026-12-01T00:00:00Z" }).mailStart, "2026-11-24T00:00:00.000Z");
+  assert.deepEqual(parseMailRange(undefined), {});
+  for (const bad of [{ since: "yesterday" }, { since: "2026-02-30T00:00:00Z" },
+    { since: "2026-12-01T00:00:00Z", before: "2026-11-01T00:00:00Z" }]) {
+    assert.throws(() => parseMailRange(bad), (error) => error.status === 400, JSON.stringify(bad));
+  }
 });
 
 test("reads an email's HTML on demand, with its attached images embedded", async () => {

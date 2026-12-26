@@ -41,6 +41,20 @@ export async function loadAccounts(): Promise<Account[]> {
   return parseAccounts(await readFile(FILE, "utf8"));
 }
 
+/** A mailbox added from the Control plane, kept in the config container. */
+export type AddedAccount = Account & { address: string };
+
+export interface AccountStore {
+  list(): Promise<AddedAccount[]>;
+  /** Returns false when the name is taken. */
+  create(account: AddedAccount): Promise<boolean>;
+}
+
+/** The published list, then the mailboxes added since. A published name wins. */
+export function mergeAccounts(listed: Account[], added: Account[]): Account[] {
+  return [...listed, ...added.filter(({ name }) => !listed.some((account) => account.name === name))];
+}
+
 /** Without a name, returns the only mailbox. */
 export function findAccount(accounts: Account[], name?: string): Account {
   const account = name ? accounts.find((item) => item.name === name) : accounts.length === 1 ? accounts[0] : undefined;
