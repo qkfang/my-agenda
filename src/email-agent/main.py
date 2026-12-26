@@ -7,7 +7,7 @@ Required environment variables:
     FUNCTION_KEY:          Key of its mailActions function
 
 Optional environment variables:
-    GITHUB_COPILOT_MODEL:     Copilot model, for example "auto"
+    GITHUB_COPILOT_MODEL:     Copilot model, for example "gpt-5.6-sol"
     COPILOT_TIMEOUT_SECONDS:  Time limit for one reply, 1800 by default
     COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_CONFIG_CONTAINER
 """

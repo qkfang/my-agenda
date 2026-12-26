@@ -150,8 +150,8 @@ repository secrets. The email agent's token is not a GitHub secret: it goes in
 | `CONNECT_USER_OBJECT_ID` | Optional: your own object ID. Without it, `10-infra` keeps the user the web app already allows, so set it only to change that user or before the web app exists |
 
 The client secret expires after one year. Run the script again to replace it, then
-update `AZURE_CREDENTIALS`. To use a particular Copilot model, add an environment
-variable named `COPILOT_MODEL`; the default is `auto`.
+update `AZURE_CREDENTIALS`. The email agent uses the Copilot model `gpt-5.6-sol`; to
+use another, add an environment variable named `COPILOT_MODEL`.
 
 The workflows run independently. When one push changes more than the infrastructure,
 or on a first deployment, check that `10-infra` succeeded, then re-run `20-func`,
