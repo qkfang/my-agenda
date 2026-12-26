@@ -142,6 +142,28 @@ test("starts and follows agent runs, only for this site and well-formed run IDs"
   ]);
 });
 
+test("forwards the assistant chat only for this site and well-formed run IDs", async () => {
+  const sent = [];
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async (url, init) => {
+    sent.push([url, init.method, init.body]);
+    return Response.json({ id: "caresp_1", status: "queued" }, { status: 202 });
+  } };
+  const base = await start({ hosted: false, functionApp });
+  const post = (origin) => fetch(`${base}/api/chat`,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body: '{"message":"Hi"}' });
+
+  assert.equal((await post("https://evil.example")).status, 403);
+  assert.equal((await fetch(`${base}/api/chat?id=..%2Fpull`)).status, 400);
+  assert.equal(sent.length, 0);
+
+  assert.equal((await post(base)).status, 202);
+  await fetch(`${base}/api/chat?id=caresp_1`);
+  assert.deepEqual(sent, [
+    ["https://func.example/api/chat", "POST", '{"message":"Hi"}'],
+    ["https://func.example/api/chat/caresp_1", "GET", undefined],
+  ]);
+});
+
 test("forwards mailbox sign-ins only for requests made by this site", async () => {
   const sent = [];
   const functionApp = { url: "https://func.example", key: "secret", fetch: async (url) => {

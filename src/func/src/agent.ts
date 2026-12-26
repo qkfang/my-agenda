@@ -76,14 +76,14 @@ export interface AgentService {
   fetch?: typeof fetch;
 }
 
-type AgentResponse = {
+export type AgentResponse = {
   id: string;
   status: string;
   agent_session_id?: string;
   output?: { content?: { type: string; text?: string }[] }[];
 };
 
-async function send(path: string, { endpoint, token, fetch: request = fetch }: AgentService, body?: object) {
+export async function callAgent(path: string, { endpoint, token, fetch: request = fetch }: AgentService, body?: object) {
   const response = await request(`${endpoint}/${path}?api-version=v1`, {
     method: body ? "POST" : "GET",
     headers: { Authorization: `Bearer ${await token()}`, ...(body && { "Content-Type": "application/json" }) },
@@ -97,22 +97,29 @@ async function send(path: string, { endpoint, token, fetch: request = fetch }: A
     await response.body?.cancel();
     const { status } = response;
     if (status === 401 || status === 403) {
-      throw new IntegrationError("The Function App is not allowed to use the email agent.", 502);
+      throw new IntegrationError("The Function App is not allowed to use the agent.", 502);
     }
-    if (status === 404) throw new IntegrationError("The email agent or that run was not found. Is it deployed?", 404);
-    throw new IntegrationError(`The email agent request failed (HTTP ${status}).`, 502);
+    if (status === 404) throw new IntegrationError("The agent or that run was not found. Is it deployed?", 404);
+    throw new IntegrationError(`The agent request failed (HTTP ${status}).`, 502);
   }
-  return toRun(await response.json() as AgentResponse);
+  return await response.json() as AgentResponse;
 }
 
-function toRun({ id, status, agent_session_id: sessionId, output }: AgentResponse): TriageRun {
+/** The run's state, and the text it replied with once completed. */
+export function readRun({ id, status, agent_session_id: sessionId, output }: AgentResponse) {
   const run: TriageRun = { id, status, ...(sessionId && { sessionId }) };
   if (status === "failed" || status === "incomplete" || status === "cancelled") {
-    return { ...run, error: "The agent run did not finish. See the agent's logs in Foundry." };
+    return { run: { ...run, error: "The agent run did not finish. See the agent's logs in Foundry." } };
   }
-  if (status !== "completed") return run;
+  if (status !== "completed") return { run };
   const reply = (output ?? []).flatMap((item) => item.content ?? [])
     .filter((part) => part.type === "output_text").map((part) => part.text ?? "").join("");
+  return { run, reply };
+}
+
+function toRun(response: AgentResponse): TriageRun {
+  const { run, reply } = readRun(response);
+  if (reply === undefined) return run;
   try {
     const report = JSON.parse(reply) as { error?: string };
     // The agent reports a request it rejected instead of failing the run.
@@ -123,11 +130,16 @@ function toRun({ id, status, agent_session_id: sessionId, output }: AgentRespons
 }
 
 /** Returns at once; the agent carries on in the background. */
-export function startTriage(request: TriageRequest, service: AgentService) {
-  return send("responses", service, { input: JSON.stringify(request), background: true, store: true });
+export async function startTriage(request: TriageRequest, service: AgentService) {
+  return toRun(await callAgent("responses", service, { input: JSON.stringify(request), background: true, store: true }));
+}
+
+export function runId(value: unknown, field = "id"): string {
+  if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(value)) throw invalid(`"${field}" is not a run ID`);
+  return value;
 }
 
 export function readTriage(id: string, service: AgentService) {
-  if (!/^[A-Za-z0-9_-]{1,200}$/.test(id)) throw invalid("\"id\" is not a run ID");
-  return send(`responses/${id}`, service);
+  const path = `responses/${runId(id)}`;
+  return callAgent(path, service).then(toRun);
 }

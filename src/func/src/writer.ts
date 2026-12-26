@@ -13,13 +13,24 @@ export interface EventInput {
   location: string;
 }
 
+/** A new email that is saved to Drafts for the user to check and send. */
+export interface DraftInput {
+  to: string[];
+  cc: string[];
+  subject: string;
+  /** Plain text. */
+  body: string;
+}
+
 /** The changes a mail provider supports, and the reads made on demand. No change sends mail or invitations. */
 export interface Writer {
   /** The message's HTML with its attached images embedded, if it has HTML. It is untrusted. */
   html(messageId: string): Promise<string | undefined>;
   folders(): Promise<Place[]>;
-  /** Only calendars that can be changed. */
+  /** Only calendars that can be changed, the mailbox's default one first. */
   calendars(): Promise<Place[]>;
+  /** Saves the email to Drafts. It is never sent. */
+  createDraft(draft: DraftInput): Promise<void>;
   setRead(messageId: string, isRead: boolean): Promise<void>;
   setFlag(messageId: string, isFlagged: boolean): Promise<void>;
   /** Returns the categories the message has afterwards. */

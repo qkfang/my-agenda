@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { reconnect } from "./auth.js";
 import { IntegrationError } from "./errors.js";
-import { pullWindow } from "./graph.js";
+import { INBOX, pullWindow } from "./graph.js";
 import type { AgendaEvent, Email, MailRange, Snapshot } from "./graph.js";
 import { getJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
@@ -157,44 +157,71 @@ export function labelNames(labelIds: string[] = [], labels: Map<string, string>)
   return labelIds.flatMap((id) => labels.get(id) ?? []);
 }
 
-export async function pullGoogle(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
-  const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
-  const headers = { Authorization: `Bearer ${token}` };
+type Window = { mailStart: string; mailEnd?: string };
+
+async function list<T>(
+  service: string, url: string, query: Record<string, string>, key: string,
+  headers: Record<string, string>, options: RequestOptions,
+): Promise<T[]> {
+  const items: T[] = [];
+  let pageToken: string | undefined;
+  let page = 0;
+  do {
+    if (page++ >= MAX_PAGES) throw new IntegrationError("Too many results; the snapshot was not saved.", 502);
+    const search = new URLSearchParams({ ...query, ...(pageToken && { pageToken }) });
+    const body = await getJson(service, `${url}?${search}`, headers, options) as
+      Record<string, unknown> & { nextPageToken?: string };
+    items.push(...(body[key] as T[] | undefined) ?? []);
+    pageToken = body.nextPageToken;
+  } while (pageToken);
+  return items;
+}
+
+/** The messages with a system label, such as INBOX or SPAM, received in the window. */
+async function labelEmails(
+  label: string, folder: Email["folder"], { mailStart, mailEnd }: Window,
+  headers: Record<string, string>, options: RequestOptions,
+): Promise<Email[]> {
   const seconds = (value: string) => Math.floor(Date.parse(value) / 1000);
-
-  async function list<T>(service: string, url: string, query: Record<string, string>, key: string): Promise<T[]> {
-    const items: T[] = [];
-    let pageToken: string | undefined;
-    let page = 0;
-    do {
-      if (page++ >= MAX_PAGES) throw new IntegrationError("Too many results; the snapshot was not saved.", 502);
-      const search = new URLSearchParams({ ...query, ...(pageToken && { pageToken }) });
-      const body = await getJson(service, `${url}?${search}`, headers, options) as
-        Record<string, unknown> & { nextPageToken?: string };
-      items.push(...(body[key] as T[] | undefined) ?? []);
-      pageToken = body.nextPageToken;
-    } while (pageToken);
-    return items;
-  }
-
   const labels = userLabels((await getJson("Gmail", `${GMAIL}labels`, headers, options) as
     { labels?: GmailLabel[] }).labels);
   const ids = await list<{ id: string }>("Gmail", `${GMAIL}messages`, {
-    q: `after:${seconds(mailStart)}${mailEnd ? ` before:${seconds(mailEnd)}` : ""}`, labelIds: "INBOX", maxResults: "100",
-  }, "messages");
+    q: `after:${seconds(mailStart)}${mailEnd ? ` before:${seconds(mailEnd)}` : ""}`, labelIds: label, maxResults: "100",
+    // Gmail leaves spam out of a list unless asked for it.
+    ...(label === "SPAM" && { includeSpamTrash: "true" }),
+  }, "messages", headers, options);
   const emails: Email[] = [];
   for (let start = 0; start < ids.length; start += PARALLEL) {
-    emails.push(...await Promise.all(ids.slice(start, start + PARALLEL).map(async ({ id }) =>
-      toEmail(await getJson("Gmail", `${GMAIL}messages/${encodeURIComponent(id)}?format=full`,
-        headers, options) as GmailMessage, labels))));
+    emails.push(...await Promise.all(ids.slice(start, start + PARALLEL).map(async ({ id }) => ({
+      ...toEmail(await getJson("Gmail", `${GMAIL}messages/${encodeURIComponent(id)}?format=full`,
+        headers, options) as GmailMessage, labels),
+      folder: { ...folder },
+    }))));
   }
+  return emails;
+}
+
+/** The Spam label, which a pull of the mailbox leaves out. */
+export async function pullGoogleJunk(token: string, options: RequestOptions = {}, range?: MailRange) {
+  const window = pullWindow(options.now, range);
+  const headers = { Authorization: `Bearer ${token}` };
+  return {
+    pulledAt: window.pulledAt,
+    emails: await labelEmails("SPAM", { id: "SPAM", name: "Spam" }, window, headers, options),
+  };
+}
+
+export async function pullGoogle(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
+  const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
+  const headers = { Authorization: `Bearer ${token}` };
+  const emails = await labelEmails("INBOX", INBOX, { mailStart, ...(mailEnd && { mailEnd }) }, headers, options);
 
   const calendars: Snapshot["calendars"] = [];
   for (const { id, summary } of await list<{ id: string; summary?: string }>(
-    "Google Calendar", `${CALENDAR}users/me/calendarList`, { maxResults: "250" }, "items")) {
+    "Google Calendar", `${CALENDAR}users/me/calendarList`, { maxResults: "250" }, "items", headers, options)) {
     const events = await list<GoogleEvent>("Google Calendar", `${CALENDAR}calendars/${encodeURIComponent(id)}/events`, {
       timeMin: pulledAt, timeMax: calendarEnd, singleEvents: "true", orderBy: "startTime", maxResults: "250",
-    }, "items");
+    }, "items", headers, options);
     calendars.push({ id, name: summary ?? "", events: events.map((event) => toEvent(id, event)) });
   }
 
@@ -232,7 +259,7 @@ function toEmail(message: GmailMessage, labels: Map<string, string>): Email {
     webLink: `https://mail.google.com/mail/u/0/#all/${message.id}`,
     categories: labelNames(message.labelIds, labels),
     isFlagged: Boolean(message.labelIds?.includes("STARRED")),
-    folder: { id: "inbox", name: "Inbox" },
+    folder: { ...INBOX },
   };
 }
 

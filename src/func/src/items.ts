@@ -85,7 +85,7 @@ export function toEventItem(
   return toItem(mailbox, "calendar", id, event.start, data, now);
 }
 
-export function toItems(snapshot: Snapshot, mailbox: Mailbox): AgendaItem[] {
+export function toItems(snapshot: Pick<Snapshot, "pulledAt" | "emails" | "calendars">, mailbox: Mailbox): AgendaItem[] {
   return [
     ...snapshot.emails.map(({ id, body, ...email }) => toItem(mailbox, "email", id, email.receivedAt,
       { ...email, body: body?.slice(0, MAX_BODY) }, snapshot.pulledAt)),

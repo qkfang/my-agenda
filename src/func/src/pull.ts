@@ -1,12 +1,13 @@
 import type { Account } from "./accounts.js";
 import { createClient, getAccessToken, WRITE_SCOPES } from "./auth.js";
-import { getGoogleToken, pullGoogle } from "./google.js";
+import { IntegrationError } from "./errors.js";
+import { getGoogleToken, pullGoogle, pullGoogleJunk } from "./google.js";
 import { googleWriter } from "./googleWriter.js";
-import { pullSnapshot } from "./graph.js";
+import { pullJunk, pullSnapshot } from "./graph.js";
 import type { MailRange } from "./graph.js";
 import { graphWriter } from "./graphWriter.js";
 import { saveItems, toItems } from "./items.js";
-import { itemStore, snapshotFile, tokenFile } from "./storage.js";
+import { itemStore, junkStore, snapshotFile, tokenFile } from "./storage.js";
 
 async function signIn(account: Account, scopes?: string[]) {
   const file = tokenFile(account.name);
@@ -21,6 +22,19 @@ export async function openMailbox(account: Account, write: boolean) {
   const { token, address } = await signIn(account, write ? WRITE_SCOPES : undefined);
   const writer = account.provider === "gmail" ? googleWriter(token) : graphWriter(token);
   return { writer, mailbox: { name: account.name, provider: account.provider, address } };
+}
+
+/** Reads a mailbox's junk into its own container, so it stays out of the agenda and from the agent. */
+export async function pullJunkAccount(account: Account, range?: MailRange) {
+  const store = junkStore();
+  if (!store) throw new IntegrationError("The junk container is not set up. Run deploy.ps1.", 500);
+  const { token, address } = await signIn(account);
+  const { pulledAt, emails } = await (account.provider === "gmail"
+    ? pullGoogleJunk(token, {}, range)
+    : pullJunk(token, {}, range));
+  const mailbox = { name: account.name, provider: account.provider, address };
+  const items = await saveItems(toItems({ pulledAt, emails, calendars: [] }, mailbox), store);
+  return { account: account.name, address, items, pulledAt, emails: emails.length };
 }
 
 export async function pullAccount(account: Account, range?: MailRange) {

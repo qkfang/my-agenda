@@ -8,6 +8,8 @@
 | [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
 
 - Database `myag`, container `events`, partition key `/type`.
+- The `junk` container holds email items of the same shape, pulled from the junk or
+  spam folder on request. Nothing reads them into the agenda.
 - The separate `config` container holds mailbox pull status, and mailboxes added from
   the Control plane, not agenda items; see `src/func/src/mailboxes.ts` and
   `src/func/src/newMailbox.ts`.

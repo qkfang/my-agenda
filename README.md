@@ -62,9 +62,9 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events`, `archive`,
-`config`, `actions` and `leases` containers, account keys disabled) and a web app on
-the Free (F1) App Service plan.
+It includes a serverless Cosmos DB account (`myag` database, `events`, `junk`,
+`archive`, `config`, `actions` and `leases` containers, account keys disabled) and a web
+app on the Free (F1) App Service plan.
 
 It also creates a Microsoft Foundry resource (`foundry-myag`, project `proj-myag`,
 keys disabled) and gives the person in `connectUserObjectId` the **Foundry User**
@@ -262,7 +262,8 @@ to see it whole.
 
 Beside an open record, drag the line between it and the list to resize them, or focus the
 line and use the arrow keys. The browser remembers the width; double-click the line to
-reset it. Narrow screens stack the two instead.
+reset it. On narrow screens, such as phones, a record opens under its row in the list
+instead, one at a time.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
@@ -311,6 +312,13 @@ hourly pull, which reads the last 7 days, or which events are read. A row shows 
 counts of its latest pull, and nothing already saved is removed by a shorter range. A
 very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
 it in pieces.
+
+**Pull junk** reads a mailbox's Junk Email folder (Gmail: Spam) for the same dates and
+saves it to the `junk` container in Cosmos DB. It is kept apart, so junk never appears
+in Email or Home and the email agent does not read it. The app does not list it yet; use
+Data Explorer in the portal. The hourly pull and **Pull all** leave junk alone. Outlook
+and Gmail delete old junk themselves (after about 30 days), but the saved copies stay.
+After updating from a version without it, run `deploy.ps1` and publish both apps.
 
 **Connect new mailbox** adds an Outlook or Microsoft 365 account: choose the type, sign
 in, and it is saved and pulled. Without a name, one is made from the address, such as
@@ -489,7 +497,7 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 
 | Function | Purpose |
 | --- | --- |
-| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before"}` (UTC times) sets which emails to read |
+| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), and `"folder":"junk"` pulls only junk |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every hour |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
@@ -692,7 +700,8 @@ A failed pull can leave some items saved; the next pull completes them.
 The `config` container holds one item per mailbox (`id` is its name, partition key
 `/type` is `mailbox`), updated by every pull: `provider`, `address`,
 `lastFetchedAt` (last successful pull), `lastAttemptAt`, `lastError`, and the
-`emails` and `events` counts. It also holds one item of type `account` for each mailbox
+`emails` and `events` counts, and a `junk` object with the same for the last junk pull.
+It also holds one item of type `account` for each mailbox
 added from the Control plane: `provider`, `clientId`, `address` and `addedAt`.
 
 ## Run the Function App locally

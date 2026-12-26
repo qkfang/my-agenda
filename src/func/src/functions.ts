@@ -3,16 +3,17 @@ import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/fu
 import { DefaultAzureCredential } from "@azure/identity";
 import { findAccount, loadAccounts, mergeAccounts } from "./accounts.js";
 import type { Account } from "./accounts.js";
-import { parseAction, text } from "./actions.js";
+import { parseAction, text, withCalendar } from "./actions.js";
 import { parseTriage, readTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
+import { parseChat, readChat, startChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { IntegrationError } from "./errors.js";
-import { parseMailRange } from "./graph.js";
+import { parseJunk, parseMailRange } from "./graph.js";
 import type { MailRange } from "./graph.js";
-import { listMailboxes, recordPull } from "./mailboxes.js";
-import type { PullOutcome } from "./mailboxes.js";
-import { openMailbox, pullAccount } from "./pull.js";
+import { listMailboxes, recordJunkPull, recordPull } from "./mailboxes.js";
+import type { StatusStore } from "./mailboxes.js";
+import { openMailbox, pullAccount, pullJunkAccount } from "./pull.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
@@ -30,10 +31,10 @@ function report(error: unknown, context: InvocationContext, account?: string): I
 }
 
 /** The status is only for display, so failing to save it does not fail the pull. */
-async function record(account: Account, outcome: PullOutcome, context: InvocationContext) {
+async function record(account: Account, save: (store: StatusStore) => Promise<void>, context: InvocationContext) {
   try {
     const store = statusStore();
-    if (store) await recordPull(account, outcome, store);
+    if (store) await save(store);
   } catch (error) {
     report(error, context, account.name);
   }
@@ -45,18 +46,25 @@ async function allAccounts() {
 }
 
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
-async function pull(accounts: Account[], context: InvocationContext, range?: MailRange) {
+async function pull(accounts: Account[], context: InvocationContext, range?: MailRange, junk = false) {
   const results: object[] = [];
   const failures: IntegrationError[] = [];
   for (const account of accounts) {
     try {
-      const result = await pullAccount(account, range);
-      await record(account, result, context);
-      results.push(result);
+      if (junk) {
+        const result = await pullJunkAccount(account, range);
+        await record(account, (store) => recordJunkPull(account, result, store), context);
+        results.push(result);
+      } else {
+        const result = await pullAccount(account, range);
+        await record(account, (store) => recordPull(account, result, store), context);
+        results.push(result);
+      }
     } catch (error) {
       const safe = report(error, context, account.name);
       failures.push(safe);
-      await record(account, { error: safe.message }, context);
+      const note = junk ? recordJunkPull : recordPull;
+      await record(account, (store) => note(account, { error: safe.message }, store), context);
       results.push({ account: account.name, error: safe.message });
     }
   }
@@ -97,6 +105,7 @@ async function outcome(id: string): Promise<HttpResponseInit> {
   }
   if (action?.status !== "done") return { status: 202, jsonBody: { action } };
   if (action.action.action === "delete") return { jsonBody: { action, deleted: true } };
+  if (action.action.action === "draft") return { jsonBody: { action, drafted: true } };
   return { jsonBody: { action, item: await items.read(action.itemId!, action.action.type) } };
 }
 
@@ -108,10 +117,12 @@ app.http("mailPull", {
   authLevel: "function",
   handler: http(async (request, context) => {
     // The body can say which emails to read; the hourly pull and an empty request read the latest.
-    const range = parseMailRange(await requestBody(request));
+    const body = await requestBody(request);
+    const range = parseMailRange(body);
+    const junk = parseJunk(body);
     const accounts = await allAccounts();
     const name = request.query.get("account");
-    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range);
+    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, junk);
     const status = failures.length === results.length ? failures[0]!.status : 200;
     return { status, jsonBody: { accounts: results } };
   }),
@@ -236,9 +247,10 @@ app.http("mailProposals", {
   authLevel: "function",
   handler: http(async (request) => {
     const body = await requestBody(request);
-    const action = parseAction(body);
+    const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), false);
+    const action = parseAction(await withCalendar(body, open));
     const requester = parseRequester(body);
-    if (action.action === "create") findAccount(await allAccounts(), action.mailbox);
+    if (action.action === "create" || action.action === "draft") findAccount(await allAccounts(), action.mailbox);
     return { status: 202, jsonBody: { action: await enqueue(action, requester, stores()) } };
   }),
 });
@@ -258,9 +270,9 @@ app.http("mailDecisions", {
 
 let credential: DefaultAzureCredential | undefined;
 
-function agentService(): AgentService {
-  const endpoint = process.env.AGENT_ENDPOINT;
-  if (!endpoint) throw new IntegrationError("The email agent is not configured.", 501);
+function agentService(setting = "AGENT_ENDPOINT"): AgentService {
+  const endpoint = process.env[setting];
+  if (!endpoint) throw new IntegrationError("The agent is not configured. Run deploy.ps1.", 501);
   credential ??= new DefaultAzureCredential();
   const azure = credential;
   return { endpoint, token: async () => (await azure.getToken("https://ai.azure.com/.default")).token };
@@ -282,6 +294,25 @@ app.http("mailTriageStatus", {
   methods: ["GET"],
   authLevel: "function",
   handler: http(async (request) => ({ jsonBody: await readTriage(request.params.id ?? "", agentService()) })),
+});
+
+app.http("mailChat", {
+  route: "chat",
+  methods: ["POST"],
+  authLevel: "function",
+  handler: http(async (request) => {
+    const chat = parseChat(await requestBody(request));
+    return { status: 202, jsonBody: await startChat(chat, agentService("ASSISTANT_AGENT_ENDPOINT")) };
+  }),
+});
+
+app.http("mailChatStatus", {
+  route: "chat/{id}",
+  methods: ["GET"],
+  authLevel: "function",
+  handler: http(async (request) => ({
+    jsonBody: await readChat(request.params.id ?? "", agentService("ASSISTANT_AGENT_ENDPOINT")),
+  })),
 });
 
 // The worker: Cosmos DB's change feed calls it when queued actions are added or changed.

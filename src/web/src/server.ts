@@ -161,7 +161,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
   }
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
-    "/api/control/connect", "/api/control/connect/finish"];
+    "/api/control/connect", "/api/control/connect/finish", "/api/chat"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request);
@@ -169,6 +169,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     if (url.pathname === "/api/actions") return forward(response, options, "actions", body);
     if (url.pathname === "/api/decisions") return forward(response, options, "decisions", body);
     if (url.pathname === "/api/control/triage") return forward(response, options, "triage", body);
+    if (url.pathname === "/api/chat") return forward(response, options, "chat", body);
     if (url.pathname.startsWith("/api/control/connect")) {
       return forward(response, options, url.pathname.slice("/api/control/".length), body);
     }
@@ -183,11 +184,11 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     return forward(response, options, `options?${account}`);
   }
   if (url.pathname === "/api/control/mailboxes") return forward(response, options, "mailboxes");
-  if (url.pathname === "/api/control/triage") {
+  if (url.pathname === "/api/control/triage" || url.pathname === "/api/chat") {
     const id = url.searchParams.get("id") ?? "";
     // The ID becomes part of the Function App's path.
     if (!/^[A-Za-z0-9_-]{1,200}$/.test(id)) return json(response, 400, { error: "Choose an agent run." });
-    return forward(response, options, `triage/${id}`);
+    return forward(response, options, `${url.pathname === "/api/chat" ? "chat" : "triage"}/${id}`);
   }
 
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;

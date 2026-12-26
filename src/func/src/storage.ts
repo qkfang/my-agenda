@@ -119,14 +119,8 @@ export function statusStore(): StatusStore | undefined {
   };
 }
 
-/** Returns undefined when Cosmos DB is not configured, as when running locally. */
-export function itemStore(): ItemStore | undefined {
-  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
-  if (!endpoint) return undefined;
-  if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
-  const items = cosmosContainer(endpoint, database, name);
-  const archiveName = process.env.COSMOS_ARCHIVE_CONTAINER;
-  const archive = archiveName ? cosmosContainer(endpoint, database, archiveName) : undefined;
+/** Reads and writes saved items in one container, partitioned by their type. */
+function containerStore(items: Container): ItemStore {
   return {
     async read(id, type) {
       return (await items.item(id, type).read<AgendaItem>()).resource;
@@ -143,6 +137,26 @@ export function itemStore(): ItemStore | undefined {
     async replace(item) {
       await items.item(item.id, item.type).replace(item);
     },
+  };
+}
+
+/** Where pulled junk is kept, apart from the agenda. Returns undefined when it is not configured. */
+export function junkStore(): ItemStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_JUNK_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  return containerStore(cosmosContainer(endpoint, database, name));
+}
+
+/** Returns undefined when Cosmos DB is not configured, as when running locally. */
+export function itemStore(): ItemStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
+  if (!endpoint) return undefined;
+  if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
+  const items = cosmosContainer(endpoint, database, name);
+  const archiveName = process.env.COSMOS_ARCHIVE_CONTAINER;
+  const archive = archiveName ? cosmosContainer(endpoint, database, archiveName) : undefined;
+  return {
+    ...containerStore(items),
     ...(archive && {
       async archive(item: AgendaItem, deletedAt: string) {
         // Each deletion has its own record, so restoring an item and deleting it again overwrites nothing.

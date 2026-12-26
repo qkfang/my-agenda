@@ -4,7 +4,25 @@ import { getJson, sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
 import { embedImages } from "./inlineImages.js";
 import { hasAttendees } from "./writer.js";
-import type { EventInput, Writer } from "./writer.js";
+import type { DraftInput, EventInput, Writer } from "./writer.js";
+
+/** The draft as an email message, which is how Gmail takes it. */
+function rawMessage({ to, cc, subject, body }: DraftInput): string {
+  const base64 = (value: string) => Buffer.from(value, "utf8").toString("base64");
+  // Encoded so any language fits in a header, in words short enough to be valid.
+  const words = subject.match(/.{1,10}/gu) ?? [];
+  const message = [
+    ...(to.length ? [`To: ${to.join(",\r\n ")}`] : []),
+    ...(cc.length ? [`Cc: ${cc.join(",\r\n ")}`] : []),
+    `Subject: ${words.map((word) => `=?UTF-8?B?${base64(word)}?=`).join("\r\n ")}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    ...(base64(body.replace(/\n/g, "\r\n")).match(/.{1,76}/g) ?? []),
+  ].join("\r\n");
+  return Buffer.from(message, "utf8").toString("base64url");
+}
 
 export function googleWriter(token: string, options: RequestOptions = {}): Writer {
   const headers = { Authorization: `Bearer ${token}` };
@@ -68,9 +86,13 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
     },
     async calendars() {
       const { items = [] } = await calendar("GET", "users/me/calendarList?maxResults=250") as
-        { items?: { id: string; summary?: string; accessRole?: string }[] };
+        { items?: { id: string; summary?: string; accessRole?: string; primary?: boolean }[] };
       return items.filter((item) => item.accessRole === "owner" || item.accessRole === "writer")
+        .sort((a, b) => Number(b.primary === true) - Number(a.primary === true))
         .map(({ id, summary }) => ({ id, name: summary ?? "" }));
+    },
+    async createDraft(draft) {
+      await gmail("POST", "drafts", { message: { raw: rawMessage(draft) } });
     },
     async setRead(id, isRead) {
       await toggle(id, "UNREAD", !isRead);

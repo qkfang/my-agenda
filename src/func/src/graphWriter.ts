@@ -5,7 +5,7 @@ import { getJson, sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
 import { embedImages } from "./inlineImages.js";
 import { hasAttendees } from "./writer.js";
-import type { EventInput, Place, Writer } from "./writer.js";
+import type { DraftInput, EventInput, Place, Writer } from "./writer.js";
 
 // Moving mail into these would delete it, or make no sense.
 const EXCLUDED_FOLDERS = ["deleteditems", "drafts", "sentitems", "outbox"];
@@ -79,10 +79,18 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     html,
     folders,
     async calendars() {
-      const calendars = await getAll<{ id: string; name?: string; canEdit?: boolean }>(
-        "me/calendars?$select=id,name,canEdit&$top=100", token, options);
+      const calendars = await getAll<{ id: string; name?: string; canEdit?: boolean; isDefaultCalendar?: boolean }>(
+        "me/calendars?$select=id,name,canEdit,isDefaultCalendar&$top=100", token, options);
       return calendars.filter((calendar) => calendar.canEdit !== false)
+        .sort((a, b) => Number(b.isDefaultCalendar === true) - Number(a.isDefaultCalendar === true))
         .map(({ id, name }) => ({ id, name: name ?? "" }));
+    },
+    async createDraft({ to, cc, subject, body: content }: DraftInput) {
+      const recipients = (list: string[]) => list.map((address) => ({ emailAddress: { address } }));
+      // A message posted here is saved in Drafts.
+      await send("POST", "me/messages", {
+        subject, body: { contentType: "text", content }, toRecipients: recipients(to), ccRecipients: recipients(cc),
+      });
     },
     async setRead(id, isRead) {
       await send("PATCH", message(id), { isRead });

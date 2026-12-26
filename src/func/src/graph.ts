@@ -72,6 +72,13 @@ export function parseMailRange(value: unknown): MailRange {
   return range;
 }
 
+/** A pull request's "folder": the Inbox with the calendars by default, or only the junk. */
+export function parseJunk(value: unknown): boolean {
+  const { folder } = (value ?? {}) as Record<string, unknown>;
+  if (folder !== undefined && folder !== "inbox" && folder !== "junk") throw invalid("\"folder\" must be inbox or junk");
+  return folder === "junk";
+}
+
 /** The mail and calendar period every provider reads. */
 export function pullWindow(now = new Date(), { since, before }: MailRange = {}) {
   const end = before ? new Date(before) : now;
@@ -84,18 +91,37 @@ export function pullWindow(now = new Date(), { since, before }: MailRange = {}) 
   };
 }
 
-export async function pullSnapshot(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
-  const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
-  const list = <T extends { id: string }>(path: string, query: Record<string, string>) =>
-    getAll<T>(`${path}?${new URLSearchParams(query)}`, token, options);
+export const INBOX = { id: "inbox", name: "Inbox" };
+const JUNK = { id: "junkemail", name: "Junk Email" };
 
-  const messages = await list<Message>("me/mailFolders/inbox/messages", {
+/** The messages of a well-known folder received in the window, newest first. */
+async function folderEmails(
+  folder: typeof INBOX, token: string, options: RequestOptions,
+  { mailStart, mailEnd }: { mailStart: string; mailEnd?: string },
+) {
+  const query = new URLSearchParams({
     $filter: `receivedDateTime ge ${mailStart}${mailEnd ? ` and receivedDateTime lt ${mailEnd}` : ""}`,
     $orderby: "receivedDateTime desc",
     $select: "id,internetMessageId,conversationId,subject,from,toRecipients,ccRecipients,receivedDateTime," +
       "isRead,hasAttachments,bodyPreview,body,webLink,categories,flag",
     $top: "50",
   });
+  const messages = await getAll<Message>(`me/mailFolders/${folder.id}/messages?${query}`, token, options);
+  return messages.map((message) => toEmail(message, folder));
+}
+
+/** The Junk Email folder, which a pull of the mailbox leaves out. */
+export async function pullJunk(token: string, options: RequestOptions = {}, range?: MailRange) {
+  const window = pullWindow(options.now, range);
+  return { pulledAt: window.pulledAt, emails: await folderEmails(JUNK, token, options, window) };
+}
+
+export async function pullSnapshot(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
+  const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
+  const list = <T extends { id: string }>(path: string, query: Record<string, string>) =>
+    getAll<T>(`${path}?${new URLSearchParams(query)}`, token, options);
+
+  const emails = await folderEmails(INBOX, token, options, { mailStart, ...(mailEnd && { mailEnd }) });
   const calendars: Snapshot["calendars"] = [];
   for (const { id, name } of await list<{ id: string; name?: string }>("me/calendars", {
     $select: "id,name", $top: "100",
@@ -112,7 +138,7 @@ export async function pullSnapshot(token: string, options: RequestOptions = {}, 
     schemaVersion: 1,
     pulledAt,
     window: { mailStart, ...(mailEnd && { mailEnd }), calendarStart: pulledAt, calendarEnd },
-    emails: messages.map(toEmail),
+    emails,
     calendars,
   };
 }
@@ -138,7 +164,7 @@ export async function getAll<T extends { id: string }>(
   return items;
 }
 
-function toEmail(message: Message) {
+function toEmail(message: Message, folder: typeof INBOX) {
   return {
     id: message.id,
     internetMessageId: message.internetMessageId,
@@ -155,7 +181,7 @@ function toEmail(message: Message) {
     webLink: message.webLink,
     categories: message.categories ?? [],
     isFlagged: message.flag?.flagStatus === "flagged",
-    folder: { id: "inbox", name: "Inbox" },
+    folder: { ...folder },
   };
 }
 

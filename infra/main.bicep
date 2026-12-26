@@ -115,6 +115,21 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       }
     }
 
+    // Spam and junk pulled on request, kept out of events so the agenda and the agent never see it.
+    resource junk 'containers' = {
+      name: 'junk'
+      properties: {
+        resource: {
+          id: 'junk'
+          partitionKey: { paths: ['/type'], kind: 'Hash' }
+          indexingPolicy: {
+            includedPaths: [{ path: '/*' }]
+            excludedPaths: [{ path: '/data/body/?' }]
+          }
+        }
+      }
+    }
+
     // The action queue: every change to a mailbox, waiting for review or already carried out.
     resource actions 'containers' = {
       name: 'actions'
@@ -187,6 +202,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'COSMOS_CONFIG_CONTAINER', value: cosmos::database::config.name }
         { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmos::database::archive.name }
+        { name: 'COSMOS_JUNK_CONTAINER', value: cosmos::database::junk.name }
         // The change feed trigger signs in with the Function App's identity.
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
@@ -312,7 +328,11 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
           }
         }
       }
-      login: { tokenStore: { enabled: false } }
+      login: {
+        tokenStore: { enabled: false }
+        // Sign-in refuses a browser's POST, with an empty 403, unless its origin is listed here, even the app's own.
+        allowedExternalRedirectUrls: ['https://${webApp.properties.defaultHostName}']
+      }
       httpSettings: { requireHttps: true }
     }
   }

@@ -39,6 +39,19 @@ const comingTitle = document.querySelector("#coming-title");
 const homeFilters = document.querySelector("#home-filters");
 const emailHeadings = document.querySelector("#email-headings");
 const eventHeadings = document.querySelector("#event-headings");
+const assistantPage = document.querySelector("#assistant-page");
+const chatScroll = document.querySelector("#chat-scroll");
+const chatLog = document.querySelector("#chat-log");
+const chatHint = document.querySelector("#chat-hint");
+const chatForm = document.querySelector("#chat-form");
+const newChat = document.querySelector("#new-chat");
+
+const ASSISTANT = "assistant-agent";
+// The conversation, as the agent service knows it.
+let chat = {};
+let chatBusy = false;
+// The changes proposed in the chat, by action ID.
+const chatCards = new Map();
 
 const HOME_LIST = 10;
 let summaryRequest = 0;
@@ -62,6 +75,12 @@ let folderChoices = "";
 let anchor = null;
 // The record open in the detail panel, unless it is being loaded or edited.
 let shownId = null;
+// The record the detail panel is for, also while it is being loaded or edited.
+let openId = null;
+// On a narrow screen the panel goes under its record's row in the list.
+const narrow = matchMedia("(max-width: 720px)");
+// Whether it belongs under a row, also while the list is being loaded again.
+let underRow = false;
 const approvalsPage = document.querySelector("#approvals-page");
 const approvalsStatus = document.querySelector("#approvals-status");
 const pendingActions = document.querySelector("#pending-actions");
@@ -83,8 +102,10 @@ let shownAction = null;
 let actionRequest = 0;
 let statuses = [];
 let statusRequest = 0;
-const pulling = new Set();
+// The folder being pulled for each busy mailbox.
+const pulling = new Map();
 const pullErrors = new Map();
+const junkErrors = new Map();
 let listRequest = 0;
 let detailRequest = 0;
 let typing;
@@ -351,22 +372,28 @@ function renderBulk() {
   renderFolders(emails);
 }
 
-/** Starts a hosted agent session for the emails matching the filter, and waits for its report. */
-async function runTriage(filter) {
-  let run = await api("/api/control/triage", { task: "triage", filter });
+/** Checks an agent run until it is no longer working. */
+async function followRun(run, path, late) {
   const deadline = Date.now() + POLL_FOR;
   let errors = 0;
   while (run.status === "queued" || run.status === "in_progress") {
-    if (Date.now() > deadline) throw new Error("The agent is still working. Reload later to see the labels.");
+    if (Date.now() > deadline) throw new Error(late);
     await new Promise((resolve) => setTimeout(resolve, POLL_EVERY));
     try {
-      run = await api(`/api/control/triage?${new URLSearchParams({ id: run.id })}`);
+      run = await api(`${path}?${new URLSearchParams({ id: run.id })}`);
       errors = 0;
     } catch (error) {
       // One failed check must not lose sight of a run that is still going.
       if (++errors >= 3) throw error;
     }
   }
+  return run;
+}
+
+/** Starts a hosted agent session for the emails matching the filter, and waits for its report. */
+async function runTriage(filter) {
+  const run = await followRun(await api("/api/control/triage", { task: "triage", filter }), "/api/control/triage",
+    "The agent is still working. Reload later to see the labels.");
   if (!run.report) throw new Error(run.error ?? "The agent run did not finish.");
   return run.report;
 }
@@ -444,6 +471,8 @@ function replaceRow(record) {
     const { data, ...rest } = record;
     old.replaceWith(row({ ...rest, ...data, sender: data.from, endTime: data.end }));
     if (current) highlight(record.id);
+    // The old row may have held the panel.
+    placeDetail();
   }
   if (shownId === record.id && !detail.hidden) show(record);
 }
@@ -453,6 +482,7 @@ function removeRow(id) {
   selected.delete(id);
   if (!items.delete(id)) return;
   rowFor(id)?.remove();
+  placeDetail();
   // The following page starts one item earlier now.
   if (next !== null) next--;
   status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
@@ -506,6 +536,25 @@ function highlight(id) {
   list.querySelector(`[data-id="${CSS.escape(id ?? "")}"]`)?.setAttribute("aria-current", "true");
 }
 
+/**
+ * Puts the open record's panel under its row on a narrow screen, and otherwise beside the list,
+ * which is also where it goes when the list has no row for the record.
+ */
+function placeDetail() {
+  const line = narrow.matches && openId && rowFor(openId);
+  underRow = Boolean(line);
+  if (line) {
+    if (detail.parentElement !== line) line.append(detail);
+  } else if (splitter.nextElementSibling !== detail) {
+    splitter.after(detail);
+  }
+}
+
+/** Brings the row holding the panel to the top of the screen. */
+function scrollToDetail() {
+  if (!detail.hidden && list.contains(detail)) detail.parentElement.scrollIntoView();
+}
+
 async function load(offset = 0) {
   const request = ++listRequest;
   const query = new URLSearchParams(new FormData(filters));
@@ -517,6 +566,8 @@ async function load(offset = 0) {
   more.hidden = true;
   if (offset === 0) {
     items.clear();
+    // Taken out before the rows go.
+    if (list.contains(detail)) splitter.after(detail);
     list.replaceChildren();
     renderBulk();
   }
@@ -524,6 +575,16 @@ async function load(offset = 0) {
     const page = await api(`/api/items?${query}`);
     if (request !== listRequest) return;
     list.append(...page.items.map(row));
+    const wasUnderRow = underRow;
+    placeDetail();
+    if (wasUnderRow && narrow.matches && !underRow) {
+      // Its row has gone, so the record closes with it.
+      detailRequest++;
+      shownId = null;
+      detail.hidden = true;
+    } else if (!wasUnderRow) {
+      scrollToDetail();
+    }
     if (offset === 0) {
       for (const id of selected) if (!items.has(id)) selected.delete(id);
     }
@@ -592,6 +653,15 @@ function recordMenu(name, choose) {
   return [trigger, menu];
 }
 
+/** A copy of the toolbar's delete button, for the open record. */
+function deleteButton(onClick) {
+  const node = bulkDelete.cloneNode(true);
+  node.removeAttribute("id");
+  node.disabled = false;
+  node.addEventListener("click", onClick);
+  return node;
+}
+
 function emailActions(record) {
   const { id, data } = record;
   const change = (action, fields) => act({ type: "email", action, id, ...fields }, saved);
@@ -617,12 +687,12 @@ function emailActions(record) {
       if (changes.length) act(changes, saved);
     }),
     ...move,
-    button("Delete", async () => {
+    deleteButton(async () => {
       if (!await ask(`Delete "${data.subject || "(no subject)"}"? It moves to Deleted Items or Trash.`)) return;
       act({ type: "email", action: "delete", id }, () => {
         detail.hidden = true;
       });
-    }, "danger"),
+    }),
   );
 
   const categories = element("div", undefined, "row");
@@ -640,13 +710,13 @@ function calendarActions(record) {
   const panel = element("section", undefined, "actions row");
   panel.append(
     button("Edit", () => eventForm(record)),
-    button("Delete", async () => {
+    deleteButton(async () => {
       const scope = record.data.seriesMasterId ? " Only this occurrence of the series is deleted." : "";
       if (!await ask(`Delete "${record.data.subject || "(no subject)"}" from your calendar?${scope}`)) return;
       act({ type: "calendar", action: "delete", id: record.id }, () => {
         detail.hidden = true;
       });
-    }, "danger"),
+    }),
   );
   return panel;
 }
@@ -662,6 +732,8 @@ function eventForm(record) {
   detailRequest++;
   shownId = null;
   detail.hidden = false;
+  openId = record?.id ?? null;
+  placeDetail();
   const data = record?.data;
   const form = element("form");
   const subject = element("input");
@@ -840,6 +912,8 @@ function emailBody(record) {
   frame.src = `/api/items/email/${record.id}/html`;
   // The frame's load event waits for the images too, so also watch for the HTML itself.
   const watch = setInterval(reveal, 100);
+  // The page last prepared. The frame loads a new one each time the panel is moved.
+  let prepared;
   function done() {
     clearInterval(watch);
     loading.remove();
@@ -849,7 +923,9 @@ function emailBody(record) {
     if (!frame.isConnected) return done();
     const page = frame.contentDocument;
     // Still the blank page, or the HTML is still arriving.
-    if (!page || page.readyState === "loading" || !page.querySelector('meta[name="rich-email"]')) return;
+    if (!page || page === prepared || page.readyState === "loading" ||
+      !page.querySelector('meta[name="rich-email"]')) return;
+    prepared = page;
     done();
     for (const link of page.querySelectorAll("a[href], area[href]")) {
       link.target = link.getAttribute("href").startsWith("#") ? "_self" : "_blank";
@@ -864,12 +940,11 @@ function emailBody(record) {
     }).observe(root);
   }
   frame.addEventListener("load", () => {
-    if (frame.classList.contains("shown")) return;
     reveal();
-    // There is no HTML to show, so the text stays.
-    if (!frame.classList.contains("shown")) {
+    // There is no HTML to show, so the text is shown.
+    if (prepared !== frame.contentDocument) {
       done();
-      frame.remove();
+      frame.replaceWith(text);
     }
   });
   return [loading, text, frame];
@@ -884,8 +959,11 @@ function json(title, value) {
 function show(record, message = "") {
   detailRequest++;
   shownId = record.id;
+  openId = record.id;
   detail.hidden = false;
   highlight(record.id);
+  // Placed before it is filled, as moving an email's frame loads it again.
+  placeDetail();
   detail.replaceChildren(
     closeButton(() => { detail.hidden = true; }),
     element("h2", record.data.subject || "(no subject)"),
@@ -899,20 +977,24 @@ function show(record, message = "") {
 async function open(item) {
   const request = ++detailRequest;
   shownId = null;
+  openId = item.id;
   highlight(item.id);
   detail.hidden = false;
   detail.replaceChildren(element("p", "Loading…"));
+  placeDetail();
+  scrollToDetail();
   try {
     const record = await api(`/api/items/${item.type}/${item.id}`);
     if (request !== detailRequest) return;
     show(record);
+    scrollToDetail();
   } catch (error) {
     if (request !== detailRequest) return;
     detail.replaceChildren(element("p", `Could not load: ${error.message}`));
   }
 }
 
-function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events }) {
+function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events, junk }) {
   const account = element("td");
   account.append(element("strong", address || name),
     element("span", [address ? name : "", provider].filter(Boolean).join(" · "), "about"));
@@ -920,12 +1002,20 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   const fetched = element("td", lastFetchedAt ? when(lastFetchedAt) : "Never");
   fetched.dataset.label = "Last fetched";
 
+  const running = pulling.get(name);
   const failure = pullErrors.get(name) ?? lastError;
-  const state = pulling.has(name) ? "Pulling…"
+  const state = running === "inbox" ? "Pulling…"
     : failure ? failure
     : lastFetchedAt ? `OK · ${emails ?? 0} emails, ${events ?? 0} events` : "Not pulled yet";
-  const result = element("td", state, failure && !pulling.has(name) ? "failed" : undefined);
+  const result = element("td", state, failure && running !== "inbox" ? "failed" : undefined);
   result.dataset.label = "Status";
+  const junkFailure = junkErrors.get(name) ?? junk?.lastError;
+  const junkState = running === "junk" ? "Pulling…"
+    : junkFailure ? junkFailure
+    : junk?.lastFetchedAt ? `${junk.emails ?? 0} emails, pulled ${when(junk.lastFetchedAt)}` : "";
+  if (junkState) {
+    result.append(element("span", `Junk: ${junkState}`, junkFailure && running !== "junk" ? "about failed" : "about"));
+  }
   const agent = agentRuns.get(name);
   if (agent) result.append(element("span", agent.text, agent.failed ? "about failed" : "about"));
 
@@ -934,11 +1024,15 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   const run = button("Pull now", () => pull(name));
   run.disabled = pulling.has(name);
   run.setAttribute("aria-label", `Pull ${name} now`);
+  const runJunk = button("Pull junk", () => pull(name, "junk"));
+  runJunk.disabled = pulling.has(name);
+  runJunk.title = "Read the junk or spam folder for the chosen dates, apart from your other email";
+  runJunk.setAttribute("aria-label", `Pull junk from ${name}`);
   const triage = button("Triage with agent", () => triageMailbox(name));
   triage.disabled = Boolean(agent?.busy);
   triage.title = "Have the email agent label this mailbox's newest unlabelled emails";
   triage.setAttribute("aria-label", `Triage ${name} with the agent`);
-  buttons.append(run, triage);
+  buttons.append(run, runJunk, triage);
   // Gmail only allows sign-ins made with the local script.
   if (provider !== "gmail") {
     const connect = button("Sign in", () => signIn({ account: name }));
@@ -1030,7 +1124,8 @@ async function finishSignIn() {
   }
 }
 
-async function pull(name) {
+/** Pulls one mailbox: its Inbox and calendars, or with "junk" only its junk folder. */
+async function pull(name, folder = "inbox") {
   if (pulling.has(name)) return;
   const days = chosenDays(pullRange, false);
   if (!days) {
@@ -1039,17 +1134,20 @@ async function pull(name) {
   }
   controlStatus.textContent = "";
   const { from: since, to: before } = rangeQuery(...days);
-  pulling.add(name);
-  pullErrors.delete(name);
+  const errors = folder === "junk" ? junkErrors : pullErrors;
+  pulling.set(name, folder);
+  errors.delete(name);
   renderMailboxes();
   try {
-    await api(`/api/control/pull?${new URLSearchParams({ mailbox: name })}`, { since, before });
+    await api(`/api/control/pull?${new URLSearchParams({ mailbox: name })}`, { since, before, folder });
   } catch (error) {
-    pullErrors.set(name, error.message);
+    errors.set(name, error.message);
   }
   await loadStatuses();
   pulling.delete(name);
   renderMailboxes();
+  // Junk is kept apart, so the lists do not change.
+  if (folder === "junk") return;
   load();
   loadMailboxes();
 }
@@ -1061,6 +1159,7 @@ const ACTION_TITLES = {
   removeCategory: ({ category }) => `Remove category “${category}”`,
   move: () => "Move email",
   create: () => "Create event",
+  draft: () => "Draft email",
   update: () => "Change event",
   delete: ({ type }) => (type === "email" ? "Delete email" : "Delete event"),
 };
@@ -1104,6 +1203,7 @@ function actionEntry(entry) {
 
   const details = element("span", undefined, "details about");
   if (action.event) details.append(element("span", `New: ${eventSummary(action.event)}`));
+  if (action.draft?.to.length) details.append(element("span", `To: ${action.draft.to.join(", ")}`));
   if (status === "pending" && action.action === "move") {
     details.append(placeLine("To folder", target.mailbox, "folders", action.folderId));
   }
@@ -1136,6 +1236,13 @@ function actionEntry(entry) {
   }
   line.append(info, entryControls(entry));
   return line;
+}
+
+function draftDetails({ to, cc, subject, body }) {
+  return [
+    definitions([["To", to.join(", ") || "Add in your mail app"], ["Cc", cc.join(", ")], ["Subject", subject]]),
+    element("pre", body, "body"),
+  ];
 }
 
 /** Approve and Reject, Retry, or how the action ended. */
@@ -1216,7 +1323,9 @@ async function openAction(entry) {
 
   const kind = action.type === "email" ? "email" : "event";
   const id = entry.itemId ?? action.id;
-  if (!id) {
+  if (action.draft) {
+    record.append(...draftDetails(action.draft));
+  } else if (!id) {
     record.append(element("p", "There is no saved event yet.", "about"));
   } else {
     record.append(element("p", "Loading…"));
@@ -1252,12 +1361,14 @@ function renderFailed() {
 /** Retries failed changes one at a time, so one failure does not stop the others. */
 async function retry(entries) {
   if (retrying || entries.length === 0) return;
-  // A change can fail after reaching the mailbox, and repeating a new event would add it twice.
+  // A change can fail after reaching the mailbox, and repeating a new event or draft would add it twice.
   const events = entries.filter(({ action }) => action.action === "create").length;
+  const drafts = entries.filter(({ action }) => action.action === "draft").length;
   const deletions = entries.filter(({ action }) => action.action === "delete").length;
   const warnings = [
     deletions && `${deletions} of these will delete an email or event.`,
     events && `Check your calendar first: retrying could add ${events} event(s) a second time.`,
+    drafts && `Check your Drafts first: retrying could save ${drafts} draft(s) a second time.`,
   ].filter(Boolean);
   if (warnings.length && !await ask(`${warnings.join(" ")} Retry?`, "Retry")) return;
   retrying = true;
@@ -1268,7 +1379,7 @@ async function retry(entries) {
     approvalsStatus.textContent = `Retrying ${index + 1} of ${entries.length}…`;
     try {
       const result = await api("/api/decisions", { id, decision: "retry" });
-      if (!result.item && !result.deleted) queued++;
+      if (!result.item && !result.deleted && !result.drafted) queued++;
       selectedFailed.delete(id);
     } catch (error) {
       failures.push(error.message);
@@ -1298,6 +1409,9 @@ async function loadApprovals(message = "") {
     }
     renderFailed();
     recentActions.replaceChildren(...recent.map(actionEntry));
+    for (const entry of [...pending, ...failed, ...recent]) {
+      if (chatCards.has(entry.id)) renderCard(entry);
+    }
     // The open action may have moved on, for example from waiting to done.
     const shown = [...pending, ...failed, ...recent].find((entry) => entry.id === shownAction);
     if (shown) openAction(shown);
@@ -1306,6 +1420,83 @@ async function loadApprovals(message = "") {
     if (request !== approvalsRequest) return;
     approvalsStatus.textContent = message || `Could not load approvals: ${error.message}`;
   }
+}
+
+/** A change the assistant proposed, shown in the chat with the buttons to approve or reject it. */
+function renderCard(entry) {
+  const { action, target, status } = entry;
+  const card = chatCards.get(entry.id);
+  const details = action.draft
+    ? draftDetails(action.draft)
+    : [
+      element("p", action.event ? eventSummary(action.event) : target.subject),
+      ...(action.action === "create" ? [placeLine("Calendar", target.mailbox, "calendars", action.calendarId)] : []),
+    ];
+  const state = element("div", undefined, "row");
+  state.append(entryControls(entry));
+  if (action.draft && status === "done") state.append(element("span", "Saved to Drafts, not sent.", "about"));
+  card.replaceChildren(element("strong", ACTION_TITLES[action.action](action)), ...details,
+    element("p", target.mailbox, "about"), ...(entry.error ? [element("p", entry.error, "failed")] : []), state);
+}
+
+function addMessage(who, text) {
+  const line = element("li", undefined, who);
+  line.append(element("span", who === "user" ? "You" : "Assistant", "hidden-label"), element("p", text));
+  chatLog.append(line);
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  return line;
+}
+
+async function pendingProposals() {
+  const { pending } = await api("/api/approvals");
+  return pending.filter((entry) => entry.requestedBy === ASSISTANT);
+}
+
+function setChatBusy(busy) {
+  chatBusy = busy;
+  chatForm.querySelector("button").disabled = busy;
+  newChat.disabled = busy;
+}
+
+async function sendChat() {
+  const message = chatForm.elements.message.value.trim();
+  if (!message || chatBusy) return;
+  setChatBusy(true);
+  chatForm.reset();
+  chatHint.hidden = true;
+  addMessage("user", message);
+  const answer = addMessage("assistant", "Working…");
+  const text = answer.querySelector("p");
+  // What the agent proposes is found by what is new in the queue afterwards.
+  const earlier = await pendingProposals().then((list) => new Set(list.map((entry) => entry.id))).catch(() => undefined);
+  try {
+    let run = await api("/api/chat",
+      { message, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, ...chat });
+    const { sessionId } = run;
+    run = await followRun(run, "/api/chat", "The assistant is still working. Check the Approvals tab later.");
+    if (run.status !== "completed") throw new Error(run.error ?? "The assistant did not reply.");
+    chat = { previousResponseId: run.id, sessionId: run.sessionId ?? sessionId };
+    text.textContent = run.reply || "(No reply.)";
+  } catch (error) {
+    text.textContent = error.message;
+    text.className = "failed";
+  }
+  // Also after a failure, as a change may have been proposed before it.
+  try {
+    if (!earlier) throw new Error("The queue could not be read.");
+    const proposed = (await pendingProposals()).filter((entry) => !earlier.has(entry.id));
+    for (const entry of proposed) {
+      const card = element("div", undefined, "card");
+      chatCards.set(entry.id, card);
+      renderCard(entry);
+      answer.append(card);
+    }
+    if (proposed.length) loadApprovals();
+  } catch {
+    text.textContent += " Check the Approvals tab for any proposed changes.";
+  }
+  chatScroll.scrollTop = chatScroll.scrollHeight;
+  setChatBusy(false);
 }
 
 /** Local midnight, `days` from today. */
@@ -1501,10 +1692,12 @@ function showType(type) {
 }
 
 function navigate() {
-  const page = ["#email", "#calendar", "#approvals", "#control"].includes(location.hash) ? location.hash : "#home";
+  const pages = ["#email", "#calendar", "#assistant", "#approvals", "#control"];
+  const page = pages.includes(location.hash) ? location.hash : "#home";
   const listing = page === "#email" || page === "#calendar";
   homePage.hidden = page !== "#home";
   agendaPage.hidden = !listing;
+  assistantPage.hidden = page !== "#assistant";
   approvalsPage.hidden = page !== "#approvals";
   controlPage.hidden = page !== "#control";
   // Only the tabs are marked, not the title that also leads home.
@@ -1516,6 +1709,11 @@ function navigate() {
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
   if (page === "#home") loadSummary();
+  if (page === "#assistant") {
+    chatForm.elements.message.focus();
+    // A proposal may have been decided on the Approvals tab.
+    if (chatCards.size) loadApprovals();
+  }
   if (page === "#approvals") loadApprovals();
   if (page === "#control") loadStatuses();
 }
@@ -1572,7 +1770,7 @@ function filtersChanged(delay) {
   showDates(filters);
   selected.clear();
   anchor = null;
-  for (const box of list.querySelectorAll("input:checked")) box.checked = false;
+  for (const box of list.querySelectorAll(".check input")) box.checked = false;
   bulkStatus.textContent = "";
   renderBulk();
   clearTimeout(typing);
@@ -1623,7 +1821,7 @@ selectAll.addEventListener("change", () => {
     if (selectAll.checked) selected.add(id);
     else selected.delete(id);
   }
-  for (const box of list.querySelectorAll("input[type=checkbox]")) box.checked = selectAll.checked;
+  for (const box of list.querySelectorAll(".check input")) box.checked = selectAll.checked;
   renderBulk();
 });
 for (const control of bulk.querySelectorAll("[data-action]")) {
@@ -1651,6 +1849,7 @@ bulkDelete.addEventListener("click", async () => {
       "Only the selected occurrence of a repeating event is deleted.";
   if (await ask(question)) bulkAct(targets, { action: "delete" });
 });
+narrow.addEventListener("change", placeDetail);
 // Shift-click selects items, not the text between them.
 list.addEventListener("mousedown", (event) => {
   if (event.shiftKey) event.preventDefault();
@@ -1668,6 +1867,23 @@ allAction.addEventListener("click", () => {
   filtersChanged(0);
 });
 newEvent.addEventListener("click", () => eventForm());
+chatForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  sendChat();
+});
+// Enter sends, and Shift+Enter starts a new line.
+chatForm.elements.message.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  sendChat();
+});
+newChat.addEventListener("click", () => {
+  chat = {};
+  chatCards.clear();
+  chatLog.replaceChildren();
+  chatHint.hidden = false;
+  chatForm.elements.message.focus();
+});
 addMailbox.addEventListener("click", () => {
   addForm.hidden = !addForm.hidden;
   addMailbox.setAttribute("aria-expanded", String(!addForm.hidden));

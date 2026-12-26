@@ -12,6 +12,7 @@
     <a href="#home">Home</a>
     <a href="#email">Email</a>
     <a href="#calendar">Calendar</a>
+    <a href="#assistant">Assistant</a>
     <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
     <a id="sign-out" href="/.auth/logout?post_logout_redirect_uri=/" hidden>Sign out</a>
@@ -154,7 +155,9 @@
       </button>
       <!-- app.js lists the folders of the selected emails' mailbox. -->
       <div id="menu-move" class="options" popover></div>
-      <button id="bulk-delete" type="button" class="danger" disabled>Delete</button>
+      <button id="bulk-delete" type="button" class="danger" title="Delete" aria-label="Delete" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></svg>
+      </button>
       <span id="bulk-status" role="status"></span>
       <span id="agent-status" role="status" data-only="email"></span>
     </div>
@@ -175,6 +178,23 @@
     <article id="detail" aria-label="Record" hidden></article>
   </main>
   </div>
+  <section id="assistant-page" class="page" aria-labelledby="assistant-title" hidden>
+    <div class="chat-head">
+      <h2 id="assistant-title">Assistant</h2>
+      <button id="new-chat" type="button">New chat</button>
+    </div>
+    <div id="chat-scroll">
+      <p id="chat-hint" class="about">
+        Ask about your mail and calendar, or for a change, such as “Add lunch with Sam on Friday at noon” or
+        “Draft an email to thank Alex”. You approve each change here before it is made, and no email is sent.
+      </p>
+      <ol id="chat-log" role="log" aria-label="Conversation"></ol>
+    </div>
+    <form id="chat-form">
+      <textarea name="message" rows="2" maxlength="3000" aria-label="Message" placeholder="Message the assistant"></textarea>
+      <button>Send</button>
+    </form>
+  </section>
   <div id="approvals-page" class="page" hidden>
   <div class="split">
     <section id="approvals-list" aria-labelledby="approvals-title">

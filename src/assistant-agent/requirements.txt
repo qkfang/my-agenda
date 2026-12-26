@@ -1,0 +1,16 @@
+# Pinned: core 1.23+ needs mcp>=2.2, which conflicts with the hosting package's mcp<2.
+agent-framework-core==1.22.0
+# Pinned: the 1.0.0b260813 hosting line pulls azure-ai-agentserver-responses 2.x,
+# which fails store=true responses unless the resilient task subsystem is enabled.
+agent-framework-foundry-hosting==1.0.0b260730
+azure-ai-agentserver-core==2.0.0b7
+azure-ai-agentserver-responses==1.0.0b8
+azure-ai-agentserver-invocations==1.0.0b6
+agent-framework-github-copilot>=2,<3
+mcp<2,>=1.24.0
+aiohttp
+azure-cosmos>=4.9,<5
+azure-identity
+python-dotenv
+# Time zone data, where the system has none.
+tzdata

@@ -15,6 +15,8 @@ export type MailboxStatus = {
   lastError?: string;
   emails?: number;
   events?: number;
+  /** The same for the last pull of the junk folder, which is separate. */
+  junk?: { lastFetchedAt?: string; lastError?: string; emails?: number };
 };
 
 export interface StatusStore {
@@ -35,15 +37,30 @@ export async function recordPull(account: Account, outcome: PullOutcome, store: 
     await store.save({ ...previous, ...base, lastError: outcome.error });
   } else {
     const { pulledAt, address, emails, events } = outcome;
-    await store.save({ ...base, address, emails, events, lastFetchedAt: pulledAt });
+    const junk = (await store.read(account.name))?.junk;
+    await store.save({ ...base, address, emails, events, lastFetchedAt: pulledAt, ...(junk && { junk }) });
   }
+}
+
+/** Notes a junk pull, leaving what is known about the pulls of the mailbox. */
+export async function recordJunkPull(
+  account: Account, outcome: { pulledAt: string; emails: number } | { error: string },
+  store: StatusStore, now = new Date(),
+) {
+  const status = await store.read(account.name) ??
+    { id: account.name, type: "mailbox" as const, provider: account.provider, lastAttemptAt: now.toISOString() };
+  const { lastError: _, ...previous } = status.junk ?? {};
+  const junk = "error" in outcome
+    ? { ...previous, lastError: outcome.error }
+    : { lastFetchedAt: outcome.pulledAt, emails: outcome.emails };
+  await store.save({ ...status, junk });
 }
 
 /** Every configured mailbox, including those never pulled. Removed mailboxes are left out. */
 export function listMailboxes(accounts: Account[], statuses: MailboxStatus[]) {
   return accounts.map(({ name, provider }) => {
     const status = statuses.find((item) => item.id === name);
-    const { address, lastFetchedAt, lastAttemptAt, lastError, emails, events } = status ?? {};
-    return { name, provider, address, lastFetchedAt, lastAttemptAt, lastError, emails, events };
+    const { address, lastFetchedAt, lastAttemptAt, lastError, emails, events, junk } = status ?? {};
+    return { name, provider, address, lastFetchedAt, lastAttemptAt, lastError, emails, events, junk };
   });
 }

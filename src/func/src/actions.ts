@@ -1,7 +1,7 @@
 import { IntegrationError } from "./errors.js";
 import { changeItem, toEventItem, TRIAGE_LABELS } from "./items.js";
 import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox } from "./items.js";
-import type { EventInput, Place, Writer } from "./writer.js";
+import type { DraftInput, EventInput, Place, Writer } from "./writer.js";
 
 /** Sent by an agent with the category it chose. */
 export type AgentNote = Pick<AgentReview, "name" | "reasoning" | "model" | "sessionId">;
@@ -11,6 +11,7 @@ export type Action =
   | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string; agent?: AgentNote }
   | { type: "email"; action: "move"; id: string; folderId: string }
   | { type: "email"; action: "delete"; id: string }
+  | { type: "email"; action: "draft"; mailbox: string; draft: DraftInput }
   | { type: "calendar"; action: "create"; mailbox: string; calendarId: string; event: EventInput }
   | { type: "calendar"; action: "update"; id: string; event: EventInput }
   | { type: "calendar"; action: "delete"; id: string };
@@ -69,6 +70,32 @@ function agentNote(value: unknown, category: string): AgentNote {
   };
 }
 
+// Plain addresses only, so nothing can add to an email's headers.
+const ADDRESS = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/;
+
+function addresses(value: unknown, field: string): string[] {
+  const list = value ?? [];
+  if (!Array.isArray(list) || list.length > 20 ||
+      !list.every((each) => typeof each === "string" && each.length <= 254 && ADDRESS.test(each))) {
+    throw invalid(`"${field}" must be a list of up to 20 email addresses`);
+  }
+  return list as string[];
+}
+
+function draftInput(value: unknown): DraftInput {
+  const draft = (value ?? {}) as Record<string, unknown>;
+  const body = typeof draft.body === "string" ? draft.body.replace(/\r\n?/g, "\n").trim() : "";
+  if (!body || body.length > 20_000 || /[\u0000-\u0008\u000b-\u001f]/.test(body)) {
+    throw invalid("\"body\" needs 1-20000 characters of plain text");
+  }
+  return {
+    to: addresses(draft.to, "to"),
+    cc: addresses(draft.cc, "cc"),
+    subject: text(draft.subject, "subject", 255),
+    body,
+  };
+}
+
 export function parseAction(value: unknown): Action {
   const body = (value ?? {}) as Record<string, unknown>;
   const { type, action } = body;
@@ -77,6 +104,9 @@ export function parseAction(value: unknown): Action {
     return body.id;
   };
   if (type === "email") {
+    if (action === "draft") {
+      return { type, action, mailbox: text(body.mailbox, "mailbox", 40), draft: draftInput(body.draft) };
+    }
     if (action === "read" || action === "flag") return { type, action, id: id(), value: flag(body.value, "value") };
     if (action === "addCategory" || action === "removeCategory") {
       const category = text(body.category, "category", 100);
@@ -101,6 +131,21 @@ export function parseAction(value: unknown): Action {
   throw invalid("unknown action");
 }
 
+/**
+ * Agents need not know calendar IDs. For a new event without one, this picks the calendar they
+ * name in "calendar", or else the mailbox's default.
+ */
+export async function withCalendar(value: unknown, open: Dependencies["open"]): Promise<unknown> {
+  const body = (value ?? {}) as Record<string, unknown>;
+  if (body.type !== "calendar" || body.action !== "create" || body.calendarId !== undefined) return value;
+  const name = body.calendar === undefined ? undefined : text(body.calendar, "calendar", 255).toLowerCase();
+  const { writer } = await open(text(body.mailbox, "mailbox", 40));
+  const calendars = await writer.calendars();
+  const found = name === undefined ? calendars[0] : calendars.find((each) => each.name.toLowerCase() === name);
+  if (!found) throw invalid("this mailbox has no calendar of that name that can be changed");
+  return { ...body, calendarId: found.id };
+}
+
 export interface Dependencies {
   store: ItemStore;
   /** Signs in to the mailbox with permission to change it. */
@@ -123,6 +168,13 @@ export async function applyAction(action: Action, { store, open, now = new Date(
     const item = toEventItem(mailbox, calendar, await writer.createEvent(calendar.id, action.event), changedAt);
     if (!await store.create(item)) await store.replace(item);
     return { item };
+  }
+
+  if (action.action === "draft") {
+    // Nothing is saved here, as pulls read only the Inbox.
+    const { writer } = await open(action.mailbox);
+    await writer.createDraft(action.draft);
+    return { drafted: true };
   }
 
   const type: ItemType = action.type;

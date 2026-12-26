@@ -104,7 +104,7 @@
         "isFlagged": { "type": "boolean", "description": "Flagged in Outlook or starred in Gmail." },
         "folder": {
           "$ref": "#/$defs/place",
-          "description": "Inbox for pulled mail; the destination after a move in the web app."
+          "description": "Inbox for pulled mail, or Junk Email (Gmail: Spam) in the junk container; the destination after a move in the web app."
         }
       }
     },

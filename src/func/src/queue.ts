@@ -71,6 +71,7 @@ export function parseDecision(value: unknown): { id: string; decision: Decision 
 
 async function describe(action: Action, items: ItemStore): Promise<QueuedAction["target"]> {
   if (action.action === "create") return { mailbox: action.mailbox };
+  if (action.action === "draft") return { mailbox: action.mailbox, subject: action.draft.subject };
   const item = await items.read(action.id, action.type);
   if (!item) throw new IntegrationError("That item is not saved.", 404);
   const data = item.data as {
