@@ -9,18 +9,16 @@
 <body>
   <nav aria-label="Sections">
     <h1>My Agenda</h1>
-    <a href="#agenda">Agenda</a>
+    <a href="#email">Email</a>
+    <a href="#calendar">Calendar</a>
     <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
   </nav>
   <div id="agenda-page" class="page">
   <header>
     <form id="filters">
-      <select name="type" aria-label="Type">
-        <option value="">Everything</option>
-        <option value="calendar">Calendar events</option>
-        <option value="email">Emails</option>
-      </select>
+      <!-- Set by the Email and Calendar tabs. -->
+      <input name="type" type="hidden">
       <select name="mailbox" aria-label="Mailbox">
         <option value="">All mailboxes</option>
       </select>
@@ -29,27 +27,27 @@
         <option value="newest">Latest first</option>
         <option value="oldest">Earliest first</option>
       </select>
-      <label><input name="upcoming" type="checkbox" value="true"> From now on</label>
-      <button id="new-event" type="button" disabled>New event</button>
+      <label data-only="calendar"><input name="upcoming" type="checkbox" value="true"> From now on</label>
+      <button id="new-event" type="button" data-only="calendar" disabled>New event</button>
     </form>
     <div id="bulk" role="group" aria-label="Actions for selected items">
       <label><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled>
         <span id="selected-count">Select all</span></label>
-      <button type="button" data-action="read" data-value="true" disabled>Mark read</button>
-      <button type="button" data-action="read" data-value="false" disabled>Mark unread</button>
-      <button type="button" data-action="flag" data-value="true" disabled>Flag</button>
-      <button type="button" data-action="flag" data-value="false" disabled>Remove flag</button>
-      <form id="bulk-category">
+      <button type="button" data-only="email" data-action="read" data-value="true" disabled>Mark read</button>
+      <button type="button" data-only="email" data-action="read" data-value="false" disabled>Mark unread</button>
+      <button type="button" data-only="email" data-action="flag" data-value="true" disabled>Flag</button>
+      <button type="button" data-only="email" data-action="flag" data-value="false" disabled>Remove flag</button>
+      <form id="bulk-category" data-only="email">
         <input name="category" placeholder="Category" aria-label="Category to add to selected emails" maxlength="100" required disabled>
         <button disabled>Add category</button>
       </form>
-      <form id="bulk-move">
+      <form id="bulk-move" data-only="email">
         <select name="folder" aria-label="Folder for selected emails" required disabled>
           <option value="">Move to…</option>
         </select>
         <button disabled>Move</button>
       </form>
-      <button id="bulk-delete" type="button" class="danger" disabled>Delete events</button>
+      <button id="bulk-delete" type="button" data-only="calendar" class="danger" disabled>Delete events</button>
       <span id="bulk-status" role="status"></span>
     </div>
   </header>

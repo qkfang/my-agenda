@@ -74,16 +74,16 @@ function Add-Mailbox(
   Write-Host "Mailbox '$Name' ($Provider) is listed in src/func/data/accounts.json."
 
   if (-not $SkipConnect) {
-    $storage = @(Invoke-Az storage account list --resource-group $ResourceGroupName --query '[].name' --output tsv)
-    if ($storage.Count -ne 1) { throw "Expected one storage account in $ResourceGroupName; run deploy\deploy.ps1 first." }
+    # Fails here if deploy\deploy.ps1 has not created the vault.
+    $vaultUrl = Invoke-Az keyvault show --resource-group $ResourceGroupName --name kv-mail-myag `
+      --query properties.vaultUri --output tsv
 
     # npm.ps1 drops the "--" that passes the mailbox name through to the script.
     $npm = @(Get-Command npm -CommandType Application)[0].Source
-    $previous = $env:AzureWebJobsStorage__accountName, $env:AzureWebJobsStorage
+    $previous = $env:MAIL_KEY_VAULT_URL
     Push-Location $func
     try {
-      $env:AzureWebJobsStorage__accountName = $storage[0]
-      $env:AzureWebJobsStorage = $null
+      $env:MAIL_KEY_VAULT_URL = $vaultUrl
       if (-not (Test-Path node_modules)) {
         & $npm ci
         if ($LASTEXITCODE -ne 0) { throw 'npm ci failed.' }
@@ -92,7 +92,7 @@ function Add-Mailbox(
       if ($LASTEXITCODE -ne 0) { throw "Sign-in for '$Name' failed." }
     }
     finally {
-      $env:AzureWebJobsStorage__accountName, $env:AzureWebJobsStorage = $previous
+      $env:MAIL_KEY_VAULT_URL = $previous
       Pop-Location
     }
   }

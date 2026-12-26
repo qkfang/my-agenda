@@ -22,6 +22,8 @@ var developerRegistryRoles = {
   // Build in the registry with "az acr build".
   tasksContributor: 'fb382eab-e894-4461-af04-94435c366c3f'
 }
+var keyVaultSecretsOfficer = 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
+var keyVaultSecretsUser = '4633458b-17de-408a-b874-0445c86b69e6'
 var deploymentContainer = 'app-package'
 var blobDataContributor = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var appStorageRoles = {
@@ -170,6 +172,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         // The change feed trigger signs in with the Function App's identity.
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
+        { name: 'MAIL_KEY_VAULT_URL', value: mailVault.properties.vaultUri }
       ]
     }
     functionAppConfig: {
@@ -415,6 +418,67 @@ resource connectUserProjectAccess 'Microsoft.Authorization/roleAssignments@2022-
   }
 }
 
+// Holds the email agent's GitHub token, which is added by hand so it is never in a template.
+resource vault 'Microsoft.KeyVault/vaults@2024-11-01' = {
+  name: 'kv-myag'
+  location: location
+  properties: {
+    sku: { family: 'A', name: 'standard' }
+    tenantId: tenant().tenantId
+    enableRbacAuthorization: true
+  }
+}
+
+resource connectUserVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: vault
+  name: guid(vault.id, connectUserObjectId, keyVaultSecretsOfficer)
+  properties: {
+    principalId: connectUserObjectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsOfficer)
+  }
+}
+
+// The pipeline that deploys this template also reads the token to publish the agent.
+resource deployerVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: vault
+  name: guid(vault.id, deployer().objectId, keyVaultSecretsUser)
+  properties: {
+    principalId: deployer().objectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsUser)
+  }
+}
+
+// Mailbox sign-ins have their own vault, so the pipeline that reads the agent's token cannot read them.
+resource mailVault 'Microsoft.KeyVault/vaults@2024-11-01' = {
+  name: 'kv-mail-myag'
+  location: location
+  properties: {
+    sku: { family: 'A', name: 'standard' }
+    tenantId: tenant().tenantId
+    enableRbacAuthorization: true
+  }
+}
+
+// The Function App saves each refreshed sign-in, so reading is not enough.
+resource appMailVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: mailVault
+  name: guid(mailVault.id, functionApp.id, keyVaultSecretsOfficer)
+  properties: {
+    principalId: functionApp.identity.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsOfficer)
+  }
+}
+
+resource connectUserMailVaultAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: mailVault
+  name: guid(mailVault.id, connectUserObjectId, keyVaultSecretsOfficer)
+  properties: {
+    principalId: connectUserObjectId
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', keyVaultSecretsOfficer)
+  }
+}
+
 output webAppName string = webApp.name
 output functionAppName string = functionApp.name
 output storageAccountName string = storage.name
@@ -423,4 +487,5 @@ output foundryAccountName string = foundry.name
 output foundryProjectEndpoint string = foundry::project.properties.endpoints['AI Foundry API']
 output containerRegistryName string = registry.name
 output containerRegistryLoginServer string = registry.properties.loginServer
+output keyVaultName string = vault.name
 output foundryOpenAIEndpoint string = 'https://${foundryName}.openai.azure.com/openai/v1/'

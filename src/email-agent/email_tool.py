@@ -1,4 +1,4 @@
-"""Read-only tools for the emails saved in Cosmos DB (see spec/agenda-item.schema.json)."""
+"""Tools that read the emails saved in Cosmos DB (see spec/agenda-item.schema.json)."""
 
 import os
 from functools import cache
@@ -19,7 +19,7 @@ def _client() -> CosmosClient:
     return CosmosClient(os.environ["COSMOS_ENDPOINT"], credential=DefaultAzureCredential())
 
 
-def _container(variable: str, default: str):
+def container(variable: str, default: str):
     database = _client().get_database_client(os.environ.get("COSMOS_DATABASE") or "myag")
     return database.get_container_client(os.environ.get(variable) or default)
 
@@ -27,7 +27,7 @@ def _container(variable: str, default: str):
 @tool
 async def list_mailboxes() -> list[dict]:
     """List the mailboxes with their address, last successful fetch, last error and email count."""
-    items = _container("COSMOS_CONFIG_CONTAINER", "config").query_items(
+    items = container("COSMOS_CONFIG_CONTAINER", "config").query_items(
         query="SELECT c.id AS name, c.provider, c.address, c.lastFetchedAt, c.lastError, c.emails "
         "FROM c WHERE c.type = 'mailbox'",
         partition_key="mailbox",
@@ -41,6 +41,7 @@ async def search_emails(
     mailbox: Annotated[str, "Mailbox name from list_mailboxes; empty for all"] = "",
     since: Annotated[str, "Only received at or after this UTC date or time, e.g. 2026-01-31"] = "",
     before: Annotated[str, "Only received before this UTC date or time"] = "",
+    category: Annotated[str, "Only emails with this label, such as Action, Info or Clean"] = "",
     unread_only: bool = False,
     flagged_only: bool = False,
     offset: Annotated[int, "Number of results to skip, to page through more"] = 0,
@@ -65,12 +66,15 @@ async def search_emails(
         add("c.dateTime >= @since", "@since", since)
     if before:
         add("c.dateTime < @before", "@before", before)
+    if category:
+        add("EXISTS(SELECT VALUE name FROM name IN c.data.categories WHERE StringEquals(name, @category, true))",
+            "@category", category)
     if unread_only:
         where.append("c.data.isRead = false")
     if flagged_only:
         where.append("c.data.isFlagged = true")
 
-    items = _container("COSMOS_CONTAINER", "events").query_items(
+    items = container("COSMOS_CONTAINER", "events").query_items(
         query='SELECT c.id, c.mailbox.name AS mailbox, c.dateTime, c.data.subject, c.data["from"] AS sender, '
         "c.data.preview, c.data.isRead, c.data.isFlagged, c.data.hasAttachments, c.data.categories, "
         f"c.data.folder.name AS folder FROM c WHERE {' AND '.join(where)} "
@@ -87,7 +91,7 @@ async def read_email(
 ) -> dict:
     """Read one saved email, including its recipients and plain text body."""
     try:
-        item = await _container("COSMOS_CONTAINER", "events").read_item(item=email_id, partition_key="email")
+        item = await container("COSMOS_CONTAINER", "events").read_item(item=email_id, partition_key="email")
     except CosmosResourceNotFoundError:
         return {"error": "No email has this id."}
     data = item["data"]

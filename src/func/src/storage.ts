@@ -1,6 +1,7 @@
 import { CosmosClient } from "@azure/cosmos";
 import type { Container } from "@azure/cosmos";
 import { DefaultAzureCredential } from "@azure/identity";
+import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AgendaItem, ItemStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
@@ -27,6 +28,8 @@ function blobService(): BlobServiceClient {
   return service;
 }
 
+const isNotFound = (error: unknown) => error instanceof Error && "statusCode" in error && error.statusCode === 404;
+
 function blobFile(containerName: string, blobName: string): TextFile {
   return {
     async read() {
@@ -34,7 +37,7 @@ function blobFile(containerName: string, blobName: string): TextFile {
         const blob = blobService().getContainerClient(containerName).getBlockBlobClient(blobName);
         return (await blob.downloadToBuffer()).toString("utf8");
       } catch (error) {
-        if (error instanceof Error && "statusCode" in error && error.statusCode === 404) return undefined;
+        if (isNotFound(error)) return undefined;
         throw error;
       }
     },
@@ -44,6 +47,25 @@ function blobFile(containerName: string, blobName: string): TextFile {
       await container.getBlockBlobClient(blobName).upload(text, Buffer.byteLength(text), {
         blobHTTPHeaders: { blobContentType: "application/json" },
       });
+    },
+  };
+}
+
+let vault: SecretClient | undefined;
+
+function secretFile(url: string, name: string): TextFile {
+  const client = () => (vault ??= new SecretClient(url, new DefaultAzureCredential()));
+  return {
+    async read() {
+      try {
+        return (await client().getSecret(name)).value;
+      } catch (error) {
+        if (isNotFound(error)) return undefined;
+        throw error;
+      }
+    },
+    async write(text) {
+      await client().setSecret(name, text, { contentType: "application/json" });
     },
   };
 }
@@ -137,5 +159,11 @@ export function actionStore(): ActionStore | undefined {
   };
 }
 
-export const tokenFile = (account: string) => blobFile("mail-auth", `${account}.json`);
+/** A mailbox's sign-in: a Key Vault secret, or a blob where no vault is set, as with Azurite. */
+export function tokenFile(account: string): TextFile {
+  const url = process.env.MAIL_KEY_VAULT_URL;
+  return url ? secretFile(url, `mail-auth-${account}`) : blobFile("mail-auth", `${account}.json`);
+}
+
+
 export const snapshotFile = (account: string) => blobFile("mail-snapshots", `${account}.json`);

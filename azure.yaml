@@ -22,6 +22,17 @@ services:
     credentials:
       token: ${COPILOT_GITHUB_TOKEN}
 
+  # Lets the agent label emails through the Function App.
+  mail-service:
+    host: azure.ai.connection
+    uses:
+      - ai-project
+    category: CustomKeys
+    target: ${FUNCTION_URL}
+    authType: CustomKeys
+    credentials:
+      key: ${FUNCTION_KEY}
+
   email-agent:
     host: azure.ai.agent
     project: src/email-agent
@@ -29,9 +40,10 @@ services:
     uses:
       - ai-project
       - github-copilot
+      - mail-service
     kind: hosted
     name: email-agent
-    description: Finds, summarises and prioritises the saved emails, running on the GitHub Copilot harness.
+    description: Labels the saved emails Action, Info or Clean and answers questions about them.
     codeConfiguration:
       runtime: python_3_13
       entryPoint: main.py
@@ -48,6 +60,8 @@ services:
       COPILOT_GITHUB_TOKEN: $${{connections.github-copilot.credentials.token}}
       GITHUB_COPILOT_MODEL: ${GITHUB_COPILOT_MODEL=auto}
       COSMOS_ENDPOINT: ${COSMOS_ENDPOINT}
+      FUNCTION_URL: ${FUNCTION_URL}
+      FUNCTION_KEY: $${{connections.mail-service.credentials.key}}
       PYTHONNOUSERSITE: "1"
 
 # Stops azd from provisioning infra/main.bicep, which deploy/deploy.ps1 owns.

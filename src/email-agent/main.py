@@ -3,10 +3,12 @@
 Required environment variables:
     COPILOT_GITHUB_TOKEN:  GitHub token with Copilot access
     COSMOS_ENDPOINT:       Cosmos DB account that holds the saved emails
+    FUNCTION_URL:          Function App that changes the mailboxes, needed to label emails
+    FUNCTION_KEY:          Key of its mailActions function
 
 Optional environment variables:
     GITHUB_COPILOT_MODEL:     Copilot model, for example "auto"
-    COPILOT_TIMEOUT_SECONDS:  Time limit for one reply, 600 by default
+    COPILOT_TIMEOUT_SECONDS:  Time limit for one reply, 1800 by default
     COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_CONFIG_CONTAINER
 """
 

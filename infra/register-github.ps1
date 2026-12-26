@@ -53,4 +53,4 @@ Write-Host "Add these to the dev environment under https://github.com/$Repositor
 Write-Host "`nAZURE_CREDENTIALS`n$($credentials | ConvertTo-Json -Compress)"
 Write-Host "`nCONNECT_USER_OBJECT_ID`n$userId"
 Write-Host "`nNo roles were assigned. Give $displayName (object ID $principalId) Contributor and Role Based Access Control Administrator on $ResourceGroupName."
-Write-Host "For the email agent, also give it Foundry Project Manager on the Foundry project, and add the secret COPILOT_GITHUB_TOKEN."
+Write-Host "For the email agent, also give it Foundry Project Manager on the Foundry project. Its GitHub token goes in Key Vault."

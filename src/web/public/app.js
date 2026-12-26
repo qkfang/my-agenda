@@ -23,6 +23,8 @@ const items = new Map();
 const selected = new Set();
 let bulkBusy = false;
 let folderChoices = "";
+// The item last clicked, where a Shift-click range starts.
+let anchor = null;
 // The record open in the detail panel, unless it is being loaded or edited.
 let shownId = null;
 const approvalsPage = document.querySelector("#approvals-page");
@@ -39,6 +41,7 @@ const pulling = new Set();
 const pullErrors = new Map();
 let listRequest = 0;
 let detailRequest = 0;
+let typing;
 let mailboxes = [];
 const choices = new Map();
 
@@ -101,7 +104,14 @@ function person(value) {
 
 function row(item) {
   items.set(item.id, item);
-  const entry = button(undefined, () => open(item), item.isRead === false ? "item unread" : "item");
+  const entry = button(undefined, (event) => {
+    if (event.shiftKey) {
+      choose(item.id, true, true);
+    } else {
+      anchor = item.id;
+      open(item);
+    }
+  }, item.isRead === false ? "item unread" : "item");
   entry.dataset.id = item.id;
   const meta = element("span", undefined, "meta");
   meta.append(
@@ -120,16 +130,27 @@ function row(item) {
   box.type = "checkbox";
   box.checked = selected.has(item.id);
   box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
-  box.addEventListener("change", () => {
-    if (box.checked) selected.add(item.id);
-    else selected.delete(item.id);
-    renderBulk();
-  });
+  box.addEventListener("click", (event) => choose(item.id, box.checked, event.shiftKey));
   const check = element("label", undefined, "check");
   check.append(box);
   const line = element("li");
   line.append(check, entry);
   return line;
+}
+
+/** Ticks or unticks one item, or with `range` every item from the last one clicked to it. */
+function choose(id, checked, range) {
+  const ids = [...list.querySelectorAll("[data-id]")].map((node) => node.dataset.id);
+  const to = ids.indexOf(id);
+  let from = range ? ids.indexOf(anchor) : -1;
+  if (from < 0) from = to;
+  for (const each of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+    if (checked) selected.add(each);
+    else selected.delete(each);
+    rowFor(each).querySelector("input").checked = checked;
+  }
+  anchor = id;
+  renderBulk();
 }
 
 function selection(type) {
@@ -615,25 +636,36 @@ function placeLine(label, mailbox, kind, id) {
 function actionEntry(entry) {
   const { action, target, status } = entry;
   const line = element("li");
+  const info = element("div", undefined, "info");
   const title = ACTION_TITLES[action.action](action);
-  line.append(element("strong", title));
+  const headline = element("div");
+  headline.append(element("strong", title));
 
   const current = action.type === "calendar" && target.end
     ? eventSummary({ ...target, start: target.dateTime })
     : [target.subject, target.sender, target.dateTime && when(target.dateTime)].filter(Boolean).join(" · ");
-  if (current) line.append(element("span", current));
-  if (status === "pending" && target.preview) line.append(element("span", target.preview, "about"));
-  if (action.event) line.append(element("span", `New: ${eventSummary(action.event)}`));
+  if (current) headline.append(" ", element("span", current));
+
+  const details = element("div", undefined, "details about");
+  if (action.event) details.append(element("span", `New: ${eventSummary(action.event)}`));
   if (status === "pending" && action.action === "move") {
-    line.append(placeLine("To folder", target.mailbox, "folders", action.folderId));
+    details.append(placeLine("To folder", target.mailbox, "folders", action.folderId));
   }
   if (status === "pending" && action.action === "create") {
-    line.append(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
+    details.append(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
   }
-
   const by = entry.source === "web" ? "you" : entry.requestedBy;
-  line.append(element("span", `${target.mailbox} · requested by ${by} · ${when(entry.createdAt)}`, "about"));
-  if (entry.reason) line.append(element("span", `Reason: ${entry.reason}`, "about"));
+  details.append(element("span", target.mailbox), element("span", `by ${by}`), element("span", when(entry.createdAt)));
+  if (entry.reason) details.append(element("span", `Reason: ${entry.reason}`));
+  info.append(headline, details);
+
+  if (status === "pending" && target.preview) {
+    const preview = element("div", target.preview, "about preview");
+    preview.title = target.preview;
+    info.append(preview);
+  }
+  if (entry.error) info.append(element("div", entry.error, "failed"));
+  line.append(info);
 
   if (status === "pending") {
     const buttons = element("div", undefined, "row");
@@ -656,8 +688,7 @@ function actionEntry(entry) {
     buttons.append(approve, reject);
     line.append(buttons);
   } else {
-    const outcome = [STATUS_TITLES[status] ?? status, entry.error].filter(Boolean).join(": ");
-    line.append(element("span", outcome, status === "failed" ? "failed" : "about"));
+    line.append(element("span", STATUS_TITLES[status] ?? status, status === "failed" ? "failed" : "about"));
   }
   return line;
 }
@@ -678,15 +709,38 @@ async function loadApprovals(message = "") {
   }
 }
 
+// The Email and Calendar tabs share one list, which shows one type at a time.
+function showType(type) {
+  if (filters.elements.type.value === type) return;
+  filters.elements.type.value = type;
+  for (const node of agendaPage.querySelectorAll("[data-only]")) node.hidden = node.dataset.only !== type;
+  // A disabled field is left out of the query.
+  filters.elements.upcoming.disabled = type !== "calendar";
+  filters.elements.q.placeholder = `Search subject, ${type === "email" ? "sender" : "place"}`;
+  selected.clear();
+  anchor = null;
+  bulkStatus.textContent = "";
+  // Close the other type's record, including one still being loaded or saved.
+  detailRequest++;
+  shownId = null;
+  detail.hidden = true;
+  clearTimeout(typing);
+  load();
+}
+
 function navigate() {
-  const page = ["#approvals", "#control"].includes(location.hash) ? location.hash : "#agenda";
-  agendaPage.hidden = page !== "#agenda";
+  const page = ["#calendar", "#approvals", "#control"].includes(location.hash) ? location.hash : "#email";
+  const listing = page === "#email" || page === "#calendar";
+  agendaPage.hidden = !listing;
   approvalsPage.hidden = page !== "#approvals";
   controlPage.hidden = page !== "#control";
   for (const link of document.querySelectorAll("nav a")) {
     if (link.hash === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  if (listing) showType(page.slice(1));
+  // Another page was opened directly, so have the email list ready.
+  else if (!filters.elements.type.value) showType("email");
   if (page === "#approvals") loadApprovals();
   if (page === "#control") loadStatuses();
 }
@@ -706,10 +760,10 @@ async function loadMailboxes() {
   newEvent.disabled = mailboxes.length === 0;
 }
 
-let typing;
 filters.addEventListener("input", () => {
   // Never act on items chosen under a different filter.
   selected.clear();
+  anchor = null;
   for (const box of list.querySelectorAll("input:checked")) box.checked = false;
   bulkStatus.textContent = "";
   renderBulk();
@@ -744,6 +798,10 @@ bulkDelete.addEventListener("click", () => {
     bulkAct(events, { action: "delete" });
   }
 });
+// Shift-click selects items, not the text between them.
+list.addEventListener("mousedown", (event) => {
+  if (event.shiftKey) event.preventDefault();
+});
 more.addEventListener("click", () => load(next));
 newEvent.addEventListener("click", () => eventForm());
 pullAll.addEventListener("click", async () => {
@@ -753,7 +811,6 @@ pullAll.addEventListener("click", async () => {
 addEventListener("hashchange", navigate);
 
 navigate();
-load();
 loadMailboxes();
 // For the number waiting in the navigation; the Approvals page has already asked for it.
 if (location.hash !== "#approvals") loadApprovals();

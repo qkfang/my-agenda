@@ -9,7 +9,7 @@ or Gmail.
 
 ```mermaid
 flowchart LR
-  U[You, once per mailbox:<br/>register-*.ps1] -- sign-in --> A[(Private blobs<br/>sign-in tokens)]
+  U[You, once per mailbox:<br/>register-*.ps1] -- sign-in --> A[(Key Vault<br/>sign-in tokens)]
   T[Hourly timer / POST pull] --> F[Function App]
   A <--> F
   F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
@@ -29,7 +29,7 @@ refreshes the sign-in by itself on every pull.
 | --- | --- |
 | `src/func` | The Function App. `data/accounts.json` lists the mailboxes |
 | `src/web` | The web app that shows the saved records |
-| `src/email-agent` | A [Foundry hosted agent](#email-agent) that answers questions about the saved emails. `azure.yaml` deploys it |
+| `src/email-agent` | A [Foundry hosted agent](#email-agent) that labels emails `Action`, `Info` or `Clean`. `azure.yaml` deploys it |
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
 | `infra` | Bicep template, parameter file and registration scripts |
 | `deploy` | Scripts that create the Azure resources and publish the apps and the agent |
@@ -72,6 +72,7 @@ role on it. The subscription needs these resource providers registered once:
 ```powershell
 az provider register -n Microsoft.CognitiveServices --wait
 az provider register -n Microsoft.ContainerRegistry --wait
+az provider register -n Microsoft.KeyVault --wait
 ```
 
 The `gpt-5.6-sol` model (version `2026-07-09`, Global Standard) is off by default
@@ -118,7 +119,7 @@ linked guide describes.
 | `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
 | `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func`, including `accounts.json` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
-| `40-agent` | `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `infra/register-email-agent.ps1` |
+| `40-agent` | Tests, then `deploy/publish-agent.ps1` | `src/email-agent`, `azure.yaml`, `infra/register-email-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
 the **Actions** tab.
@@ -146,19 +147,18 @@ az role assignment create --assignee-object-id $sp --assignee-principal-type Ser
 ```
 
 The workflows run in the `dev` GitHub environment. Add the two values the script
-prints, and your [Copilot token](#email-agent), as secrets of that environment
-(**Settings > Environments > dev**) or as repository secrets:
+prints as secrets of that environment (**Settings > Environments > dev**) or as
+repository secrets. The email agent's token is not a GitHub secret: it goes in
+[Key Vault](#store-the-token).
 
 | Secret | Value |
 | --- | --- |
 | `AZURE_CREDENTIALS` | JSON with the service principal's `clientId`, `clientSecret`, `tenantId` and `subscriptionId` |
-| `CONNECT_USER_OBJECT_ID` | Your own object ID. Without it, the pipeline would give web app access to itself instead of you |
-| `COPILOT_GITHUB_TOKEN` | The token the email agent signs in to GitHub Copilot with. Used by `40-agent` |
+| `CONNECT_USER_OBJECT_ID` | Optional: your own object ID. Without it, `10-infra` keeps the user the web app already allows, so set it only to change that user or before the web app exists |
 
 The client secret expires after one year. Run the script again to replace it, then
-update `AZURE_CREDENTIALS`. When the Copilot token expires, update
-`COPILOT_GITHUB_TOKEN` and run `40-agent`. To use a particular Copilot model, add an
-environment variable named `COPILOT_MODEL`; the default is `auto`.
+update `AZURE_CREDENTIALS`. To use a particular Copilot model, add an environment
+variable named `COPILOT_MODEL`; the default is `auto`.
 
 The workflows run independently. When one push changes more than the infrastructure,
 or on a first deployment, check that `10-infra` succeeded, then re-run `20-func`,
@@ -189,13 +189,25 @@ using **Use another account** if it is not offered. For a walkthrough, see
 
 Another mailbox of the same type reuses the client ID already in `accounts.json`,
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
-`<name>.json` in the `mail-auth` blob container.
+JSON in the `mail-auth-<name>` secret of the Key Vault `kv-mail-myag`.
 
 Names use lowercase letters, digits and hyphens. To remove a mailbox, delete its
 entry from `accounts.json` and publish. Its saved items and sign-in stay until you
-delete them. Renaming a mailbox counts as removing it and adding a new one: sign in
-under the new name, and expect its mail and events to be saved again beside the
-old items.
+delete them. A deleted secret keeps its name for 90 days: to sign in under that name
+again sooner, first run
+`az keyvault secret recover --vault-name kv-mail-myag --name mail-auth-<name>`.
+Renaming a mailbox counts as removing it and adding a new one: sign in under the new
+name, and expect its mail and events to be saved again beside the old items.
+
+If you signed in before the sign-ins moved to Key Vault, they are still in the
+`mail-auth` blob container. After `deploy.ps1` and `publish-func.ps1`, move them once:
+
+```powershell
+.\infra\move-sign-ins.ps1
+```
+
+It saves each one as a secret and then deletes the blob. Until it has run, pulls
+report that the mailbox is not connected.
 
 **Microsoft 365:** if the account belongs to another organization, its
 administrator will usually need to grant consent before you can sign in.
@@ -211,16 +223,16 @@ administrator will usually need to grant consent before you can sign in.
    `register-gmail.ps1`, and enter its secret when asked. Later Gmail mailboxes reuse
    the client, so leave out `-ClientId`.
 
-The secret is stored with the sign-in in private blob storage, not in this
-repository or the app settings.
+The secret is stored with the sign-in in Key Vault, not in this repository or the
+app settings.
 
 ## Web app
 
 Open <https://web-myag.azurewebsites.net> and sign in with the account you deployed
-with. Only that account is allowed. The bar at the top switches between **Agenda**,
-[**Approvals**](#action-queue-and-approvals) and **Control plane**. In Agenda you can
-filter by type, mailbox and upcoming dates, search, and open any record to see all
-its fields and JSON.
+with. Only that account is allowed. The bar at the top switches between **Email**,
+**Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
+Email and Calendar you can filter by mailbox, search, and open any record to see all
+its fields and JSON. Calendar can also show only upcoming events.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
@@ -242,9 +254,10 @@ updating from a version without it, run `deploy.ps1` and publish both apps.
 | Calendar | Create, edit and delete events |
 
 To change several items at once, tick their checkboxes in the list, or **Select all**
-for those shown, then use the actions below the search bar. Email actions skip any
-selected events, and **Delete events** skips emails. **Move** needs all selected
-emails to be in one mailbox. Changing a filter clears the selection.
+for those shown, then use the actions below the search bar. Shift-click a checkbox or
+an item to select everything from the last one you clicked to it; Shift-clicking a
+ticked checkbox unticks the range instead. **Move** needs all selected emails to be in
+one mailbox. Changing a filter or tab clears the selection.
 
 Every change goes through the [action queue](#action-queue-and-approvals). Yours are
 approved automatically, made in the mailbox itself and saved to Cosmos DB at once.
@@ -385,22 +398,63 @@ Each pull reads:
 
 ## Email agent
 
-`src/email-agent` finds, summarises and prioritises your saved emails, and drafts
-reply text. It is a Microsoft Agent Framework agent on the GitHub Copilot harness,
+`src/email-agent` reviews your saved emails and labels each one with how to process
+it. It also answers questions about them and drafts reply text. It is a Microsoft
+Agent Framework agent on the GitHub Copilot harness,
 [hosted in Foundry](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agents)
 with the Responses protocol. Models come from your GitHub Copilot plan, so it needs
 no Foundry model deployment.
 
-It only reads Cosmos DB: it cannot send, change or delete mail, and the Copilot
-shell, file and web tools are turned off. Two things to know before you deploy it:
+### Triage
+
+Ask it to `triage my emails`. It goes through the emails in Cosmos DB that have none
+of these labels, newest first:
+
+| Label | Meaning |
+| --- | --- |
+| `Action` | You need to review it and do something |
+| `Info` | For information only |
+| `Clean` | Advertising, marketing or spam that could be deleted |
+
+As soon as it decides on an email, it adds the label through the Function App
+(`POST /api/actions`): an Outlook category or a Gmail label, also saved in Cosmos DB.
+No approval is asked, and nothing is moved or deleted. When unsure it picks `Action`
+over `Info`, and `Info` over `Clean`. To have an email reviewed again, remove its
+label.
+
+- It reviews 20 emails at a time (ask for up to 50) and says how many remain. Ask it
+  to continue for the rest. Each email is one model request from your Copilot plan.
+- It runs only when you ask; an hourly pull does not start it.
+- The mailbox must [allow changes](#changes-you-can-make).
+
+Apart from adding these labels it only reads: it cannot send, move or delete mail,
+and the Copilot shell, file and web tools are turned off. Each email is judged in a
+session of its own, so one email cannot change the decision on another. Two things
+to know before you deploy it:
 
 - Email content that the agent reads is sent to GitHub Copilot.
-- Anyone who may call agents in the Foundry project can ask it about your mail.
+- Anyone who may call agents in the Foundry project can ask it about your mail and
+  start a triage.
 
 It needs a
 [fine-grained personal access token](https://github.com/settings/personal-access-tokens/new)
 owned by your own account, with the **Copilot Requests** account permission.
 Classic (`ghp_`) tokens do not work.
+
+### Store the token
+
+`deploy.ps1` creates the Key Vault `kv-myag` and lets the person in
+`connectUserObjectId` manage its secrets. Add the token after the vault exists (a new
+role can take a few minutes to apply):
+
+```powershell
+$token = Read-Host "GitHub token" -MaskInput
+az keyvault secret set --vault-name kv-myag --name copilot-github-token --value $token --output none
+```
+
+`40-agent` reads it as the service principal, which gets **Key Vault Secrets User**
+when `10-infra` deploys the template. When the token expires, set the secret again
+and run `40-agent`.
 
 ### Run it on your computer
 
@@ -410,7 +464,7 @@ Needs Python 3.13 and `az login` as the person who deployed. In `src/email-agent
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.template .env   # then add your token
+Copy-Item .env.template .env   # then add your token and the function key
 python main.py
 ```
 
@@ -418,8 +472,11 @@ In another terminal:
 
 ```powershell
 (Invoke-RestMethod -Method Post http://localhost:8088/responses -ContentType application/json `
-  -Body '{"input":"What needs my attention this week?"}').output.content.text
+  -Body '{"input":"Triage my emails"}').output.content.text
 ```
+
+Labels added this way are added in your real mailboxes. Tests run with
+`python -m unittest discover -s test`.
 
 With Python from the Microsoft Store, the Copilot runtime fails to load with
 `LoadLibraryExW failed`. Set `$env:COPILOT_CLI_EXTRACT_DIR = "$env:TEMP\copilot-cli"`
@@ -435,14 +492,16 @@ computer instead, install the
 ```powershell
 azd extension install azure.ai.agents azure.ai.connections
 azd auth login
-$env:COPILOT_GITHUB_TOKEN = Read-Host "GitHub token" -MaskInput
 .\deploy\publish-agent.ps1
-azd ai agent invoke email-agent "What needs my attention this week?"
+azd ai agent invoke email-agent "Triage my emails"
 ```
 
-The script stores the token in a connection of the `proj-myag` Foundry project,
-deploys the agent and lets it read Cosmos DB. `azd` also keeps the token in
-`.azure/`, which Git ignores. To replace an expired token or use another model
+Publish the Function App first. The script reads the token from Key Vault (or
+`$env:COPILOT_GITHUB_TOKEN`, if set) and the key of the `mailActions` function,
+stores both in connections of the `proj-myag` Foundry project, deploys the agent and
+lets it read Cosmos DB. `azd` also keeps them in `.azure/`, which Git ignores. That
+function key allows any change the web app can make, although the agent only adds
+labels. To replace an expired token or use another model
 (`$env:GITHUB_COPILOT_MODEL`), run the script again.
 
 ## Cosmos DB items
@@ -491,9 +550,11 @@ snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 - **Signing in again:** if you change your password, revoke access or leave the app
   stopped for months, that mailbox returns HTTP 409. Register it again under the same
   name.
-- **Tokens:** the `mail-auth` blob container holds the sign-ins, which can read and
-  change your mailboxes. Only the Function App and the person who deployed get access
-  to it. Azurite stores it unencrypted on your computer.
+- **Tokens:** the Key Vault `kv-mail-myag` holds the sign-ins, which can read and
+  change your mailboxes. The template gives only the Function App and the person in
+  `connectUserObjectId` access to its secrets. Each refreshed sign-in adds a new
+  version of the secret, and the vault keeps the older ones. Azurite stores sign-ins
+  unencrypted on your computer.
 - **Revoking access:** remove the app at
   <https://account.live.com/consent/Manage> (personal Microsoft),
   <https://myapps.microsoft.com> (work) or
