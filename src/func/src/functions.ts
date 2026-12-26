@@ -10,6 +10,7 @@ import { openChat, parseChat, sendChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { configuredColors, parseColors } from "./colors.js";
 import { IntegrationError } from "./errors.js";
+import { finishGoogleSignIn, parseWebClient, startGoogleSignIn } from "./google.js";
 import { parseMailRange, parseSpam } from "./graph.js";
 import type { MailRange } from "./graph.js";
 import { listMailboxes, recordPull, recordSpamPull } from "./mailboxes.js";
@@ -19,8 +20,10 @@ import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
 import {
-  accountStore, actionStore, chatStore, colorStore, itemStore, snapshotFile, spamStore, statusStore, tokenFile,
+  accountStore, actionStore, chatStore, colorStore, googleClientFile, itemStore, snapshotFile, spamStore, statusStore,
+  tokenFile,
 } from "./storage.js";
+import type { TextFile } from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -160,6 +163,11 @@ app.http("mailColors", {
   }),
 });
 
+async function googleClient() {
+  const json = await googleClientFile().read();
+  return json === undefined ? undefined : parseWebClient(json);
+}
+
 /**
  * A Control plane sign-in: to a listed mailbox, with the address it signed in as before, or when the
  * request names a "provider", to one being added.
@@ -168,13 +176,18 @@ async function signInRequest(request: HttpRequest) {
   const body = (await requestBody(request) ?? {}) as Record<string, unknown>;
   const redirectUri = parseRedirectUri(body.redirectUri);
   const accounts = await allAccounts();
-  if (body.provider !== undefined) return { body, redirectUri, accounts, added: newMailbox(body, accounts) };
+  if (body.provider !== undefined) {
+    const google = body.provider === "gmail" ? await googleClient() : undefined;
+    return { body, redirectUri, accounts, google, added: newMailbox(body, accounts, google?.clientId) };
+  }
   const account = findAccount(accounts, text(body.account, "account", 40));
-  if (account.provider === "gmail") {
-    throw new IntegrationError(`Sign in to Gmail with .\\script\\register-gmail.ps1 -Name ${account.name}.`, 400);
+  const google = account.provider === "gmail" ? await googleClient() : undefined;
+  // A refresh token only works with the client that made it, and the script's is another one.
+  if (account.provider === "gmail" && google?.clientId !== account.clientId) {
+    throw new IntegrationError(`Sign in to this mailbox with .\\script\\register-gmail.ps1 -Name ${account.name}.`, 400);
   }
   const address = (await statusStore()?.read(account.name))?.address;
-  return { body, redirectUri, accounts, account, address };
+  return { body, redirectUri, accounts, google, account, address };
 }
 
 app.http("mailConnect", {
@@ -182,8 +195,13 @@ app.http("mailConnect", {
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request) => {
-    const { added, account, redirectUri, address } = await signInRequest(request);
-    return { jsonBody: await startSignIn(createClient(added ?? account), redirectUri, address) };
+    const { added, account, google, redirectUri, address } = await signInRequest(request);
+    const mailbox = added ?? account;
+    return {
+      jsonBody: mailbox.provider === "gmail"
+        ? startGoogleSignIn(mailbox.clientId, redirectUri, address)
+        : await startSignIn(createClient(mailbox), redirectUri, address),
+    };
   }),
 });
 
@@ -192,19 +210,20 @@ app.http("mailConnectFinish", {
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request) => {
-    const { body, added, account, accounts, redirectUri, address } = await signInRequest(request);
+    const { body, added, account, accounts, google, redirectUri, address } = await signInRequest(request);
     const reply = { code: text(body.code, "code", 8000), verifier: text(body.verifier, "verifier", 128, 43), redirectUri };
-    if (!added) {
-      const file = tokenFile(account.name);
-      return { jsonBody: { address: await finishSignIn(createClient(account), file, reply, address) } };
-    }
+    const finish = (mailbox: Pick<Account, "clientId" | "provider">, file: TextFile, expected?: string) =>
+      mailbox.provider === "gmail"
+        ? finishGoogleSignIn(mailbox.clientId, google!.clientSecret, file, reply, expected)
+        : finishSignIn(createClient(mailbox), file, reply, expected);
+    if (!added) return { jsonBody: { address: await finish(account, tokenFile(account.name), address) } };
     const store = accountStore();
     const statuses = statusStore();
     if (!store || !statuses) throw new IntegrationError("Cosmos DB is not configured.", 500);
     // Held until the address shows what the mailbox is called.
     let signIn = "";
     const held = { read: async () => undefined, write: async (value: string) => { signIn = value; } };
-    const signedIn = await finishSignIn(createClient(added), held, reply);
+    const signedIn = await finish(added, held);
     const name = await addMailbox(added, { address: signedIn, signIn },
       { accounts, statuses: await statuses.list(), store, tokenFile });
     return { jsonBody: { account: name, address: signedIn } };

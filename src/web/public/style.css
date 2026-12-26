@@ -30,14 +30,16 @@ input[type="search"] { flex: 1 1 220px; }
 /* Named, because opening on hover gives a list no button to sit beside. */
 #mailbox-filter { anchor-name: --mailbox-filter; }
 #menu-mailbox-filter { position-anchor: --mailbox-filter; }
+#date-filter { anchor-name: --date-filter; }
+#menu-date-filter { position-anchor: --date-filter; }
 #category-filter { anchor-name: --category-filter; }
 #menu-category-filter { position-anchor: --category-filter; }
 #display-options { anchor-name: --display-options; }
 #menu-display { position-anchor: --display-options; }
 .hover-menu > button.active { color: var(--accent); }
 #category-filter.active .icon { fill: currentColor; }
-.toolbar { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
-.toolbar-filters { display: flex; gap: 8px; padding-right: 8px; border-right: 1px solid var(--line); }
+.toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.toolbar-filters { display: flex; flex-wrap: wrap; gap: 8px; padding-right: 8px; border-right: 1px solid var(--line); }
 /* Struck through and colored while Drawer emails are hidden. */
 #drawer-filter[aria-pressed="true"] { color: var(--accent); }
 #drawer-filter[aria-pressed="false"] .slash { display: none; }
@@ -63,7 +65,7 @@ main, .split { flex: 1; display: flex; min-height: 0; }
   main > #list:has(~ #detail:not([hidden])) { flex: 0 0 clamp(220px, var(--list-width, 42%), 100% - 320px); }
 }
 ul { list-style: none; margin: 0; padding: 0; }
-#bulk { display: flex; flex: 1; min-width: 0; flex-wrap: wrap; gap: 8px; align-items: center; }
+#bulk { display: flex; flex: 1 1 120px; min-width: 0; flex-wrap: wrap; gap: 8px; align-items: center; }
 .icon {
   width: 16px; height: 16px; vertical-align: -3px;
   fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
@@ -161,9 +163,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 #action-title { color: #dc2626; }
 #all-action { margin-top: 8px; }
 #control-page { overflow: auto; padding: 16px; }
-#control-page h2 { margin: 0 8px 0 0; }
+#control-page > .tabs { margin-top: 0; }
 #add-form[hidden] { display: none; }
-#colors-section { max-width: 1000px; margin-top: 32px; }
+#control-colors { max-width: 1000px; }
 #colors-editor { min-width: 0; margin: 0; padding: 0; border: 0; }
 #colors-editor h3 { margin: 16px 0 8px; font-size: 14px; }
 #colors-editor .row { margin: 12px 0 0; }

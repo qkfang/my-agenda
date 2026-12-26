@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { saveItems, toItems } from "../dist/items.js";
+import { markOrphans, saveItems, toItems } from "../dist/items.js";
 
 const snapshot = (pulledAt, subject = "Lunch") => ({
   pulledAt,
@@ -42,6 +42,39 @@ test("keeps the agent's review when a pull rewrites a changed item", async () =>
 
   await saveItems(toItems(snapshot("2026-12-26T01:00:00Z", "Dinner"), mailbox), store);
   assert.deepEqual([store.saved.get(id).data.subject, store.saved.get(id).agent], ["Dinner", { decision: "Info" }]);
+});
+
+test("labels saved events that have gone from the calendar, but not ones only moved out of the pull", async () => {
+  const at = (day) => ({ start: `${day}T01:00:00Z`, end: `${day}T02:00:00Z` });
+  const pull = (pulledAt, ...ids) => ({
+    pulledAt,
+    window: { calendarStart: pulledAt, calendarEnd: "2027-01-25T00:00:00Z" },
+    emails: [],
+    calendars: [{ id: "c1", name: "Family", events: ids.map((id) => ({ id, ...at("2026-12-28") })) }],
+  });
+  const store = memoryStore();
+  store.events = async () => [...store.saved.values()];
+  const first = pull("2026-12-26T00:00:00Z", "kept", "gone", "binned", "moved");
+  await saveItems(toItems(first, mailbox), store);
+  const saved = (id) => [...store.saved.values()].find((item) => item.sourceId === id);
+  // "binned" can still be read where it was, as from Outlook's Deleted Items.
+  const found = { binned: { id: "binned", ...at("2026-12-28") }, moved: { id: "moved", ...at("2027-03-01") } };
+  const looked = [];
+  const check = (snapshot) => markOrphans(snapshot, mailbox, store, async (id) => (looked.push(id), found[id]));
+
+  const second = pull("2026-12-26T01:00:00Z", "kept");
+  assert.equal(await check(second), 2);
+  assert.deepEqual(looked, ["gone", "binned", "moved"]);
+  assert.deepEqual(["kept", "gone", "binned", "moved"].map((id) => saved(id).data.categories),
+    [undefined, ["Orphan"], ["Orphan"], undefined]);
+  assert.equal(saved("moved").dateTime, "2027-03-01T01:00:00Z");
+
+  // Orphans are not looked up again, and one listed again loses the label.
+  looked.length = 0;
+  const third = pull("2026-12-26T02:00:00Z", "kept", "gone");
+  await saveItems(toItems(third, mailbox), store);
+  assert.equal(await check(third), 0);
+  assert.deepEqual([looked, saved("gone").data.categories], [["moved"], undefined]);
 });
 
 test("creates new items once and rewrites only changed ones, keeping the first fetch time", async () => {

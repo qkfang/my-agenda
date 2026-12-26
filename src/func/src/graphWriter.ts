@@ -4,12 +4,35 @@ import type { CalendarEvent } from "./graph.js";
 import { getJson, sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
 import { embedImages } from "./inlineImages.js";
-import { hasAttendees } from "./writer.js";
-import type { DraftInput, EventInput, Place, Writer } from "./writer.js";
+import { firstOccurrence, hasAttendees, localTime, unlessGone } from "./writer.js";
+import type { DraftInput, EventInput, Place, Repeat, Writer } from "./writer.js";
 
 // Moving mail into these would delete it, or make no sense.
 const EXCLUDED_FOLDERS = ["deleteditems", "drafts", "sentitems", "outbox"];
 const MAX_DEPTH = 3;
+const PATTERNS = { day: "daily", week: "weekly", month: "Monthly", year: "Yearly" };
+
+function recurrence({ every, interval, days, week, until, count, timeZone }: Repeat, startDate: string) {
+  const date = new Date(startDate);
+  const monthly = every === "month" || every === "year";
+  return {
+    pattern: {
+      type: monthly ? `${week ? "relative" : "absolute"}${PATTERNS[every]}` : PATTERNS[every],
+      interval,
+      ...(days && { daysOfWeek: days }),
+      ...(every === "week" && { firstDayOfWeek: "sunday" }),
+      ...(week && { index: week }),
+      ...(monthly && !week && { dayOfMonth: date.getUTCDate() }),
+      ...(every === "year" && { month: date.getUTCMonth() + 1 }),
+    },
+    range: {
+      startDate,
+      recurrenceTimeZone: timeZone,
+      ...(until ? { type: "endDate", endDate: until }
+        : count ? { type: "numbered", numberOfOccurrences: count } : { type: "noEnd" }),
+    },
+  };
+}
 
 interface Folder { id: string; displayName?: string; childFolderCount?: number }
 
@@ -47,13 +70,18 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     return found;
   }
 
-  const body = ({ subject, start, end, isAllDay, location }: EventInput) => ({
-    subject,
-    isAllDay,
-    location: { displayName: location },
-    start: { dateTime: start.slice(0, 19), timeZone: "UTC" },
-    end: { dateTime: end.slice(0, 19), timeZone: "UTC" },
-  });
+  const body = ({ subject, start, end, isAllDay, location, repeat }: EventInput) => {
+    const timeZone = repeat?.timeZone ?? "UTC";
+    const time = (value: string) => ({ dateTime: localTime(value, timeZone), timeZone });
+    return {
+      subject,
+      isAllDay,
+      location: { displayName: location },
+      start: time(start),
+      end: time(end),
+      ...(repeat && { recurrence: recurrence(repeat, localTime(start, timeZone).slice(0, 10)) }),
+    };
+  };
   const assertNoAttendees = async (id: string) => hasAttendees(await send("GET", `${event(id)}?$select=attendees`));
 
   async function html(id: string): Promise<string | undefined> {
@@ -122,8 +150,13 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
       await send("POST", `${message(id)}/move`, { destinationId: "deleteditems" });
     },
     async createEvent(calendarId, input) {
-      return toEvent(await send("POST", `me/calendars/${encodeURIComponent(calendarId)}/events`,
-        body(input)) as CalendarEvent);
+      const created = await send("POST", `me/calendars/${encodeURIComponent(calendarId)}/events`,
+        body(input)) as CalendarEvent;
+      if (!input.repeat) return toEvent(created);
+      return firstOccurrence(input, async (startDateTime, endDateTime) => {
+        const query = new URLSearchParams({ startDateTime, endDateTime, $select: EVENT_FIELDS });
+        return (await getAll<CalendarEvent>(`${event(created.id)}/instances?${query}`, token, options)).map(toEvent);
+      });
     },
     async updateEvent(id, input) {
       await assertNoAttendees(id);
@@ -133,6 +166,10 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     async deleteEvent(id) {
       await assertNoAttendees(id);
       await send("DELETE", event(id));
+    },
+    async findEvent(id) {
+      const found = await unlessGone(send("GET", `${event(id)}?$select=${EVENT_FIELDS}`));
+      return found === undefined ? undefined : toEvent(found as CalendarEvent);
     },
   };
 }

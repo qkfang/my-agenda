@@ -131,7 +131,12 @@
         "showAs": { "type": "string" },
         "response": { "type": "string" },
         "webLink": { "type": "string" },
-        "calendar": { "$ref": "#/$defs/place" }
+        "calendar": { "$ref": "#/$defs/place" },
+        "categories": {
+          "type": "array",
+          "items": { "const": "Orphan" },
+          "description": "Orphan when a pull finds the event has gone from its calendar. Only saved here."
+        }
       }
     }
   }

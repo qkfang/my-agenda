@@ -6,7 +6,7 @@ import { BlobServiceClient } from "@azure/storage-blob";
 import type { AccountStore, AddedAccount } from "./accounts.js";
 import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
-import type { AgendaItem, ItemStore, SpamStore } from "./items.js";
+import type { AgendaItem, AgendaStore, ItemStore, SpamStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
 
@@ -182,7 +182,7 @@ export function spamStore(): SpamStore | undefined {
 }
 
 /** Returns undefined when Cosmos DB is not configured, as when running locally. */
-export function itemStore(): ItemStore | undefined {
+export function itemStore(): AgendaStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
   if (!endpoint) return undefined;
   if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
@@ -191,6 +191,13 @@ export function itemStore(): ItemStore | undefined {
   const archive = archiveName ? cosmosContainer(endpoint, database, archiveName) : undefined;
   return {
     ...containerStore(items),
+    async events(mailbox, endingAfter) {
+      const query = {
+        query: "SELECT * FROM c WHERE c.type = 'calendar' AND c.mailbox.name = @mailbox AND c.data[\"end\"] > @after",
+        parameters: [{ name: "@mailbox", value: mailbox }, { name: "@after", value: endingAfter }],
+      };
+      return (await items.items.query<AgendaItem>(query, { partitionKey: "calendar" }).fetchAll()).resources;
+    },
     ...(archive && {
       async archive(item: AgendaItem, deletedAt: string) {
         // Each deletion has its own record, so restoring an item and deleting it again overwrites nothing.
@@ -304,11 +311,17 @@ export function chatStore(): ChatStore | undefined {
   return chatStoreIn(cosmosContainer(endpoint, database, name));
 }
 
-/** A mailbox's sign-in: a Key Vault secret, or a blob where no vault is set, as with Azurite. */
-export function tokenFile(account: string): TextFile {
+/** A Key Vault secret, or a blob where no vault is set, as with Azurite. */
+function privateFile(secretName: string, blobName: string): TextFile {
   const url = process.env.MAIL_KEY_VAULT_URL;
-  return url ? secretFile(url, `mail-auth-${account}`) : blobFile("mail-auth", `${account}.json`);
+  return url ? secretFile(url, secretName) : blobFile("mail-auth", blobName);
 }
+
+/** A mailbox's sign-in. */
+export const tokenFile = (account: string) => privateFile(`mail-auth-${account}`, `${account}.json`);
+
+/** The Google OAuth client for sign-ins made in the web app. A mailbox name cannot take its blob name. */
+export const googleClientFile = () => privateFile("google-web-client", "_google-web-client.json");
 
 
 export const snapshotFile = (account: string) => blobFile("mail-snapshots", `${account}.json`);

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { reconnect } from "./auth.js";
+import type { SignInReply } from "./auth.js";
 import { IntegrationError } from "./errors.js";
 import { INBOX, pullWindow } from "./graph.js";
 import type { AgendaEvent, Email, MailRange, Snapshot } from "./graph.js";
@@ -27,7 +28,78 @@ const PARALLEL = 5;
 
 // Google's desktop clients have a secret; it is kept with the tokens, never in code or settings.
 interface SavedSignIn { address: string; clientSecret: string; refreshToken: string }
-interface TokenResponse { access_token?: string; refresh_token?: string; error?: string }
+interface TokenResponse { access_token?: string; refresh_token?: string; scope?: string; error?: string }
+
+/** The "Web application" client used by the web app, from the JSON file Google lets you download. */
+export function parseWebClient(json: string): { clientId: string; clientSecret: string } {
+  let web: { client_id?: unknown; client_secret?: unknown } | undefined;
+  try {
+    web = (JSON.parse(json) as { web?: typeof web }).web;
+  } catch {
+    web = undefined;
+  }
+  if (typeof web?.client_id !== "string" || typeof web.client_secret !== "string") {
+    throw new IntegrationError("google-web-client must hold the JSON of a \"Web application\" OAuth client.", 500);
+  }
+  return { clientId: web.client_id, clientSecret: web.client_secret };
+}
+
+function authorizeUrl(clientId: string, redirectUri: string, state: string, verifier: string, address?: string) {
+  return `${AUTHORIZE}?${new URLSearchParams({
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    response_type: "code",
+    scope: GOOGLE_SCOPES.join(" "),
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    access_type: "offline",
+    // Consent each time, as Google otherwise leaves out the refresh token.
+    prompt: address ? "consent" : "consent select_account",
+    state,
+    ...(address && { login_hint: address }),
+  })}`;
+}
+
+async function redeemCode(
+  clientId: string, clientSecret: string, { code, verifier, redirectUri }: SignInReply, options: RequestOptions,
+): Promise<SavedSignIn> {
+  const tokens = await requestToken({
+    client_id: clientId, client_secret: clientSecret, code, code_verifier: verifier,
+    grant_type: "authorization_code", redirect_uri: redirectUri,
+  }, options);
+  if (!tokens.access_token || !tokens.refresh_token) {
+    throw new IntegrationError("Google did not accept the sign-in. Start it again.", 400);
+  }
+  // Google lets the user untick permissions.
+  const granted = tokens.scope?.split(" ");
+  if (granted && !GOOGLE_SCOPES.every((scope) => granted.includes(scope))) {
+    throw new IntegrationError("Sign in again and allow every permission Google lists.", 400);
+  }
+  const profile = await getJson("Gmail", `${GMAIL}profile`,
+    { Authorization: `Bearer ${tokens.access_token}` }, options) as { emailAddress: string };
+  return { address: profile.emailAddress, clientSecret, refreshToken: tokens.refresh_token };
+}
+
+/** The Google page the web app opens, and what the browser must keep to finish. */
+export function startGoogleSignIn(clientId: string, redirectUri: string, address?: string) {
+  const verifier = randomBytes(48).toString("base64url");
+  const state = randomBytes(24).toString("base64url");
+  return { url: authorizeUrl(clientId, redirectUri, state, verifier, address), state, verifier };
+}
+
+/** Exchanges the code for tokens and saves them, unless another account than `expected` signed in. */
+export async function finishGoogleSignIn(
+  clientId: string, clientSecret: string, file: TextFile, reply: SignInReply, expected?: string,
+  options: RequestOptions = {},
+): Promise<string> {
+  const saved = await redeemCode(clientId, clientSecret, reply, options);
+  if (expected && saved.address.toLowerCase() !== expected.toLowerCase()) {
+    throw new IntegrationError(
+      `You signed in as ${saved.address}, but this mailbox is ${expected}. Nothing was changed.`, 409);
+  }
+  await file.write(JSON.stringify(saved));
+  return saved.address;
+}
 
 /** Signs in through the browser with authorization code + PKCE and stores the refresh token. */
 export async function connectGoogle(
@@ -60,17 +132,7 @@ export async function connectGoogle(
         else reject(new Error("Google did not allow the sign-in."));
       });
     });
-    await openBrowser(`${AUTHORIZE}?${new URLSearchParams({
-      client_id: clientId,
-      redirect_uri: redirectUri,
-      response_type: "code",
-      scope: GOOGLE_SCOPES.join(" "),
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
-      code_challenge_method: "S256",
-      access_type: "offline",
-      prompt: "consent select_account",
-      state,
-    })}`);
+    await openBrowser(authorizeUrl(clientId, redirectUri, state, verifier));
     code = await redirected;
   } finally {
     clearTimeout(timeout);
@@ -78,33 +140,22 @@ export async function connectGoogle(
     server.closeAllConnections();
   }
 
-  const tokens = await requestToken({
-    client_id: clientId, client_secret: clientSecret, code, code_verifier: verifier,
-    grant_type: "authorization_code", redirect_uri: redirectUri,
-  }, options);
-  if (!tokens.access_token || !tokens.refresh_token) throw new Error("Google did not return a refresh token.");
-  const profile = await getJson("Gmail", `${GMAIL}profile`,
-    { Authorization: `Bearer ${tokens.access_token}` }, options) as { emailAddress: string };
-  const saved: SavedSignIn = { address: profile.emailAddress, clientSecret, refreshToken: tokens.refresh_token };
+  const saved = await redeemCode(clientId, clientSecret, { code, verifier, redirectUri }, options);
   await file.write(JSON.stringify(saved));
   return saved.address;
 }
-
-/** Gmail sign-ins are made with the local script, not the Control plane. */
-const signInAgain = (name: string, reason: string) =>
-  reconnect(name, reason, `Run "npm run connect -- ${name}" to sign in.`);
 
 export async function getGoogleToken(
   clientId: string, file: TextFile, name: string, options: RequestOptions = {},
 ): Promise<{ token: string; address: string }> {
   const text = await file.read();
-  if (!text) throw signInAgain(name, "is not connected yet");
+  if (!text) throw reconnect(name, "is not connected yet");
   const saved = JSON.parse(text) as SavedSignIn;
   const tokens = await requestToken({
     client_id: clientId, client_secret: saved.clientSecret,
     refresh_token: saved.refreshToken, grant_type: "refresh_token",
   }, options);
-  if (tokens.error === "invalid_grant") throw signInAgain(name, "has a sign-in that expired or was revoked");
+  if (tokens.error === "invalid_grant") throw reconnect(name, "has a sign-in that expired or was revoked");
   if (!tokens.access_token) throw new IntegrationError("Google sign-in failed; check the client ID and secret.", 502);
   return { token: tokens.access_token, address: saved.address };
 }

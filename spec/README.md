@@ -28,6 +28,9 @@
   with its decision, reasoning, the label and the hosted agent session. The Function App writes it
   (`src/func/src/actions.ts`); pulls keep it. It stays if you later change the
   email's labels, and a new review replaces it.
+- A pull adds `Orphan` to `data.categories` of a saved event that has gone from its
+  calendar (`markOrphans` in `src/func/src/items.ts`). Deleting an orphan changes nothing in
+  the mailbox.
 - Optional fields are left out when the mail service does not return them.
 - An item's identity is its mailbox name, type and `sourceId`. Renaming a mailbox
   in `data/accounts.json` therefore creates new items.

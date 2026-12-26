@@ -45,6 +45,15 @@ class ProposalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(draft["draft"], {"to": ["a@b.com"], "cc": [], "subject": "Hi", "body": "Hello"})
         self.assertEqual(event["event"]["end"], "2026-12-27T13:00:00Z")
         self.assertNotIn("calendarId", event)
+        self.assertNotIn("repeat", event["event"])
+
+    async def test_a_repeating_event_keeps_its_time_in_the_users_zone(self):
+        with patch.object(action_tools, "propose", AsyncMock(return_value={})) as propose:
+            await action_tools.create_calendar_event.func(
+                mailbox="home", subject="Bins", start="2026-12-28T07:00", time_zone="Australia/Sydney",
+                repeat={"every": "week", "interval": 2})
+        self.assertEqual(propose.await_args.args[0]["event"]["repeat"],
+                         {"every": "week", "interval": 2, "timeZone": "Australia/Sydney"})
 
     async def test_proposes_with_the_proposals_key_and_reports_a_refusal(self):
         sent = {}

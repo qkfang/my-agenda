@@ -1,8 +1,10 @@
 import { IntegrationError } from "./errors.js";
 import { INBOX } from "./graph.js";
-import { changeItem, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
+import { changeItem, isOrphan, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
 import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox, SpamStore } from "./items.js";
-import type { DraftInput, EventInput, Place, Writer } from "./writer.js";
+import { unlessGone } from "./writer.js";
+import { FREQUENCIES, localTime, WEEKDAYS, WEEKS } from "./writer.js";
+import type { DraftInput, EventInput, Place, Repeat, Weekday, Writer } from "./writer.js";
 
 /** Sent by an agent with the category it chose. */
 export type AgentNote = Pick<AgentReview, "name" | "reasoning" | "model" | "sessionId">;
@@ -49,14 +51,90 @@ function flag(value: unknown, field: string): boolean {
   return value;
 }
 
+const isTime = (value: unknown): value is string => typeof value === "string" && TIME.test(value) &&
+  !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().startsWith(value.slice(0, 19));
+
 export function time(value: unknown, field: string): string {
-  const real = typeof value === "string" && TIME.test(value) && !Number.isNaN(Date.parse(value)) &&
-    new Date(value).toISOString().startsWith(value.slice(0, 19));
-  if (!real) throw invalid(`"${field}" must be a UTC time such as 2026-12-27T01:00:00Z`);
+  if (!isTime(value)) throw invalid(`"${field}" must be a UTC time such as 2026-12-27T01:00:00Z`);
   return value;
 }
 
-function eventInput(value: unknown): EventInput {
+const REPEAT_FIELDS = ["every", "interval", "days", "week", "until", "count", "timeZone"];
+
+function whole(value: unknown, field: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 999) {
+    throw invalid(`"${field}" must be a whole number from 1 to 999`);
+  }
+  return value;
+}
+
+/** Whether the date is, for example, the second or last of those days in its month. */
+function isNthDay(date: Date, days: Weekday[], week: typeof WEEKS[number]): boolean {
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth();
+  const length = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const matches = Array.from({ length }, (_, index) => index + 1)
+    .filter((day) => days.includes(WEEKDAYS[new Date(Date.UTC(year, month, day)).getUTCDay()]!));
+  return matches.at(week === "last" ? -1 : WEEKS.indexOf(week)) === date.getUTCDate();
+}
+
+/**
+ * The first event must be one of the repeats, because Outlook would otherwise move it to the next one
+ * and Google would keep it as an extra.
+ */
+function repeatPattern(repeat: Record<string, unknown>, every: Repeat["every"], first: string) {
+  const date = new Date(first);
+  const weekday = WEEKDAYS[date.getUTCDay()]!;
+  const week = WEEKS.find((each) => each === repeat.week);
+  if (repeat.week !== undefined && (!week || (every !== "month" && every !== "year"))) {
+    throw invalid(`"repeat.week" is one of ${WEEKS.join(", ")}, for every month or year`);
+  }
+  if (every !== "week" && !week) {
+    if (repeat.days !== undefined) throw invalid("\"repeat.days\" needs every week, or \"repeat.week\"");
+    return {};
+  }
+  const list = repeat.days ?? [weekday];
+  if (!Array.isArray(list) || !list.length || !list.every((each) => (WEEKDAYS as readonly unknown[]).includes(each))) {
+    throw invalid(`"repeat.days" must be a list of days such as ["monday", "friday"]`);
+  }
+  const days = WEEKDAYS.filter((day) => list.includes(day));
+  if (!week) {
+    if (!days.includes(weekday)) throw invalid(`the event starts on a ${weekday}, so "repeat.days" must include it`);
+    return { days };
+  }
+  if (!isNthDay(date, days, week)) {
+    throw invalid(`the event must start on the ${week} of "repeat.days" in its month`);
+  }
+  return { days, week };
+}
+
+function repeatInput(value: unknown, { start, isAllDay }: EventInput): Repeat {
+  const repeat = (value ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(repeat).find((key) => !REPEAT_FIELDS.includes(key));
+  if (unknown !== undefined) throw invalid(`"repeat" has only ${REPEAT_FIELDS.join(", ")}`);
+  const every = FREQUENCIES.find((each) => each === repeat.every);
+  if (!every) throw invalid(`"repeat.every" must be one of ${FREQUENCIES.join(", ")}`);
+  // An all-day event is only dates, which no time zone should move.
+  const timeZone = isAllDay ? "UTC" : text(repeat.timeZone ?? "UTC", "repeat.timeZone", 60);
+  let first;
+  try {
+    first = localTime(start, timeZone).slice(0, 10);
+  } catch {
+    throw invalid("\"repeat.timeZone\" must be an IANA name such as Australia/Sydney");
+  }
+  const interval = whole(repeat.interval ?? 1, "repeat.interval");
+  const result = { every, interval, ...repeatPattern(repeat, every, first), timeZone };
+  const { until, count } = repeat;
+  if (until !== undefined && count !== undefined) throw invalid("a series ends by \"until\" or \"count\", not both");
+  if (count !== undefined) return { ...result, count: whole(count, "repeat.count") };
+  if (until === undefined) return result;
+  if (typeof until !== "string" || !isTime(`${until}T00:00:00Z`) || until < first) {
+    throw invalid("\"repeat.until\" must be a date such as 2027-12-27, no earlier than the first event");
+  }
+  return { ...result, until };
+}
+
+function eventInput(value: unknown, isNew: boolean): EventInput {
   const event = (value ?? {}) as Record<string, unknown>;
   const result = {
     subject: text(event.subject, "subject", 255),
@@ -69,7 +147,9 @@ function eventInput(value: unknown): EventInput {
   if (result.isAllDay && ![result.start, result.end].every((item) => item.endsWith("T00:00:00Z"))) {
     throw invalid("an all-day event starts and ends at midnight");
   }
-  return result;
+  if (event.repeat === undefined) return result;
+  if (!isNew) throw invalid("\"repeat\" can only be set on a new event");
+  return { ...result, repeat: repeatInput(event.repeat, result) };
 }
 
 export function agentNote(value: unknown): AgentNote {
@@ -141,10 +221,10 @@ export function parseAction(value: unknown): Action {
     if (action === "create") {
       return {
         type, action, mailbox: text(body.mailbox, "mailbox", 40),
-        calendarId: text(body.calendarId, "calendarId", 1024), event: eventInput(body.event),
+        calendarId: text(body.calendarId, "calendarId", 1024), event: eventInput(body.event, true),
       };
     }
-    if (action === "update") return { type, action, id: id(), event: eventInput(body.event) };
+    if (action === "update") return { type, action, id: id(), event: eventInput(body.event, false) };
     if (action === "delete") return { type, action, id: id() };
   }
   throw invalid("unknown action");
@@ -239,6 +319,12 @@ export async function applyAction(action: Action, { store, spam, open, now = new
   const type: ItemType = action.type;
   const item = await store.read(action.id, type);
   if (!item) throw new IntegrationError("That item is not saved.", 404);
+  // An orphan has gone from the calendar, so only its saved record is left to delete.
+  if (action.action === "delete" && action.type === "calendar" && isOrphan(item)) {
+    if (!store.archive) throw noArchive();
+    await store.archive(item, changedAt);
+    return { deleted: true };
+  }
   const { writer } = await open(item.mailbox.name);
   const data = item.data as { calendar?: Place; folder?: Place };
   const save = async (changed: AgendaItem) => {
@@ -276,7 +362,8 @@ export async function applyAction(action: Action, { store, spam, open, now = new
     case "delete":
       if (!store.archive) throw noArchive();
       if (action.type === "email") await writer.deleteMessage(item.sourceId);
-      else await writer.deleteEvent(item.sourceId);
+      // An event already gone from the calendar, but not labelled an orphan, is still removed here.
+      else await unlessGone(writer.deleteEvent(item.sourceId));
       await store.archive(item, changedAt);
       return { deleted: true };
   }

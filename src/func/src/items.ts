@@ -9,6 +9,12 @@ export type ItemType = "email" | "calendar";
 
 export const TRIAGE_LABELS = ["Action", "Info", "Clean"];
 
+/** The category of a saved event that has gone from its calendar. Only saved here, not in the mailbox. */
+export const ORPHAN = "Orphan";
+
+// An all-day event is saved as dates, which can be this far from the hours it covers in a time zone.
+const ZONE_MARGIN = 14 * 3_600_000;
+
 /** What an agent decided about an email, for review. Kept beside data, which mirrors the mailbox. */
 export type AgentReview = {
   name: string;
@@ -58,6 +64,12 @@ export interface ItemStore {
    * Missing when there is no archive to move it to.
    */
   archive?(item: AgendaItem, deletedAt: string): Promise<void>;
+}
+
+/** The events container, where a pull also looks for events that have gone. */
+export interface AgendaStore extends ItemStore {
+  /** A mailbox's saved events that end after a time. */
+  events(mailbox: string, endingAfter: string): Promise<AgendaItem[]>;
 }
 
 /** The spam container, which an email leaves when it turns out not to be spam. */
@@ -122,6 +134,42 @@ export async function saveItems(items: AgendaItem[], store: ItemStore) {
     }
   }
   return counts;
+}
+
+export function isOrphan(item: AgendaItem): boolean {
+  return (item.data as { categories?: string[] }).categories?.includes(ORPHAN) === true;
+}
+
+/**
+ * Checks the saved events that a pull no longer lists, and labels those that have gone from the
+ * calendar. One moved outside the dates a pull reads is updated instead. Past events are not checked,
+ * as a pull does not read them. Returns how many were labelled.
+ */
+export async function markOrphans(
+  { pulledAt, window, calendars }: Pick<Snapshot, "pulledAt" | "window" | "calendars">, mailbox: Mailbox,
+  store: AgendaStore, findEvent: (sourceId: string) => Promise<AgendaEvent | undefined>,
+): Promise<number> {
+  const listed = new Set(calendars.flatMap((calendar) => calendar.events.map((event) => event.id)));
+  const inWindow = ({ start, end, isAllDay }: AgendaEvent) => {
+    const margin = isAllDay ? ZONE_MARGIN : 0;
+    return Date.parse(end) - margin > Date.parse(window.calendarStart) &&
+      Date.parse(start) + margin < Date.parse(window.calendarEnd);
+  };
+  let orphaned = 0;
+  for (const item of await store.events(mailbox.name, window.calendarStart)) {
+    // One changed since the pull started, such as a new event, may be too new to be listed.
+    if (listed.has(item.sourceId) || isOrphan(item) || item.updatedAt >= pulledAt) continue;
+    const data = item.data as { calendar: { id: string; name: string }; categories?: string[] };
+    const event = await findEvent(item.sourceId);
+    if (event && !inWindow(event)) {
+      await saveItems([toEventItem(mailbox, data.calendar, event, pulledAt)], store);
+    } else {
+      // Also when it can still be read but is not listed, as from Outlook's Deleted Items.
+      await store.replace(changeItem(item, { categories: [...data.categories ?? [], ORPHAN] }, pulledAt));
+      orphaned++;
+    }
+  }
+  return orphaned;
 }
 
 function hash(text: string): string {

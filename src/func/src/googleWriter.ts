@@ -4,8 +4,31 @@ import type { GmailLabel, GoogleEvent, Part } from "./google.js";
 import { getJson, sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
 import { embedImages } from "./inlineImages.js";
-import { hasAttendees } from "./writer.js";
-import type { DraftInput, EventInput, Writer } from "./writer.js";
+import { firstOccurrence, hasAttendees, localTime, unlessGone, WEEKS } from "./writer.js";
+import type { DraftInput, EventInput, Repeat, Writer } from "./writer.js";
+
+const FREQ = { day: "DAILY", week: "WEEKLY", month: "MONTHLY", year: "YEARLY" };
+
+/** The repeat as an iCalendar rule, which is how Google Calendar takes it. */
+function rule({ every, interval, days, week, until, count, timeZone }: Repeat, isAllDay: boolean, start: string): string {
+  const parts = [`FREQ=${FREQ[every]}`];
+  if (interval > 1) parts.push(`INTERVAL=${interval}`);
+  if (week && every === "year") parts.push(`BYMONTH=${Number(localTime(start, timeZone).slice(5, 7))}`);
+  if (days) parts.push(`BYDAY=${days.map((day) => day.slice(0, 2).toUpperCase())}`);
+  if (week) parts.push(`BYSETPOS=${week === "last" ? -1 : WEEKS.indexOf(week) + 1}`);
+  // Outlook's weeks start on Sunday, which matters when weeks are skipped.
+  if (every === "week") parts.push("WKST=SU");
+  if (count) parts.push(`COUNT=${count}`);
+  if (until && isAllDay) parts.push(`UNTIL=${until.replaceAll("-", "")}`);
+  else if (until) {
+    // A timed rule ends at a UTC time: here, the end of that date in the event's time zone.
+    const wall = Date.parse(`${until}T23:59:59Z`);
+    const offset = (instant: number) => Date.parse(`${localTime(instant, timeZone)}Z`) - instant;
+    const end = new Date(wall - offset(wall - offset(wall))).toISOString();
+    parts.push(`UNTIL=${end.slice(0, 19).replace(/[-:]/g, "")}Z`);
+  }
+  return `RRULE:${parts.join(";")}`;
+}
 
 /** The draft as an email message, which is how Gmail takes it. */
 function rawMessage({ to, cc, subject, body }: DraftInput): string {
@@ -47,11 +70,14 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
     };
   };
   // The unused one of date and dateTime is cleared, so an event can change to or from all-day.
-  const body = ({ subject, start, end, isAllDay, location }: EventInput) => {
+  const body = ({ subject, start, end, isAllDay, location, repeat }: EventInput) => {
     const time = (value: string) => isAllDay
       ? { date: value.slice(0, 10), dateTime: null }
-      : { date: null, dateTime: value };
-    return { summary: subject, location, start: time(start), end: time(end) };
+      : { date: null, dateTime: value, ...(repeat && { timeZone: repeat.timeZone }) };
+    return {
+      summary: subject, location, start: time(start), end: time(end),
+      ...(repeat && { recurrence: [rule(repeat, isAllDay, start)] }),
+    };
   };
 
   async function html(id: string): Promise<string | undefined> {
@@ -132,8 +158,15 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
       await gmail("POST", `messages/${encodeURIComponent(id)}/trash`);
     },
     async createEvent(calendarId, input) {
-      return toEvent(calendarId, await calendar("POST",
-        `calendars/${encodeURIComponent(calendarId)}/events?sendUpdates=none`, body(input)) as GoogleEvent);
+      const path = `calendars/${encodeURIComponent(calendarId)}/events`;
+      const created = await calendar("POST", `${path}?sendUpdates=none`, body(input)) as GoogleEvent;
+      if (!input.repeat) return toEvent(calendarId, created);
+      return firstOccurrence(input, async (timeMin, timeMax) => {
+        const query = new URLSearchParams({ timeMin, timeMax });
+        const { items = [] } = await calendar("GET",
+          `${path}/${encodeURIComponent(created.id)}/instances?${query}`) as { items?: GoogleEvent[] };
+        return items.map((item) => toEvent(calendarId, item));
+      });
     },
     async updateEvent(sourceId, input) {
       const { calendarId, path } = eventPath(sourceId);
@@ -144,6 +177,12 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
       const { path } = eventPath(sourceId);
       hasAttendees(await calendar("GET", path));
       await calendar("DELETE", `${path}?sendUpdates=none`);
+    },
+    async findEvent(sourceId) {
+      const { calendarId, path } = eventPath(sourceId);
+      const found = await unlessGone(calendar("GET", path)) as GoogleEvent | undefined;
+      // A deleted event can still be read, as a cancelled one.
+      return found && found.status !== "cancelled" ? toEvent(calendarId, found) : undefined;
     },
   };
 }

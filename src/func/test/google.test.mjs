@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectGoogle, getGoogleToken, pullGoogle, pullGoogleSpam } from "../dist/google.js";
+import {
+  connectGoogle, finishGoogleSignIn, getGoogleToken, parseWebClient, pullGoogle, pullGoogleSpam, startGoogleSignIn,
+} from "../dist/google.js";
 import { googleWriter } from "../dist/googleWriter.js";
 
 const now = new Date("2026-12-26T00:00:00Z");
@@ -40,7 +42,38 @@ test("asks to connect again when there is no sign-in or Google rejects it", asyn
   const file = memoryFile(JSON.stringify({ address: "a", clientSecret: "s", refreshToken: "r" }));
   await assert.rejects(getGoogleToken("client", file, "mail",
     { fetch: async () => Response.json({ error: "invalid_grant" }, { status: 400 }) }),
-  (error) => error.status === 409 && /npm run connect -- mail/.test(error.message));
+  (error) => error.status === 409 && /Control plane/.test(error.message));
+});
+
+test("a web sign-in saves tokens only for the expected account with every permission", async () => {
+  const redirectUri = "https://example.net/";
+  const { url, state, verifier } = startGoogleSignIn("client", redirectUri);
+  const query = new URL(url).searchParams;
+  assert.deepEqual([query.get("redirect_uri"), query.get("state"), query.get("access_type")],
+    [redirectUri, state, "offline"]);
+
+  let scope = query.get("scope");
+  const fakeFetch = async (input) => String(input).includes("/token")
+    ? Response.json({ access_token: "access", refresh_token: "refresh", scope })
+    : Response.json({ emailAddress: "me@gmail.com" });
+  const file = memoryFile();
+  const finish = (expected) => finishGoogleSignIn("client", "secret", file,
+    { code: "code", verifier, redirectUri }, expected, { fetch: fakeFetch });
+
+  await assert.rejects(finish("other@gmail.com"), (error) => error.status === 409);
+  scope = scope.split(" ")[0];
+  await assert.rejects(finish(), (error) => error.status === 400);
+  assert.equal(file.text, undefined);
+  scope = query.get("scope");
+  assert.equal(await finish("ME@gmail.com"), "me@gmail.com");
+  assert.equal(JSON.parse(file.text).refreshToken, "refresh");
+});
+
+test("takes only a web application client for web sign-ins", () => {
+  assert.deepEqual(parseWebClient('{"web":{"client_id":"a","client_secret":"b"}}'), { clientId: "a", clientSecret: "b" });
+  for (const json of ['{"installed":{"client_id":"a","client_secret":"b"}}', "not json"]) {
+    assert.throws(() => parseWebClient(json), (error) => error.status === 500);
+  }
 });
 
 test("reads an email's HTML on demand, with its attached images embedded", async () => {

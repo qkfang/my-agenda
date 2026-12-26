@@ -35,6 +35,10 @@ const drawerButton = document.querySelector("#drawer-filter");
 const categoryList = document.querySelector("#menu-category-filter");
 const mailboxButton = document.querySelector("#mailbox-filter");
 const mailboxList = document.querySelector("#menu-mailbox-filter");
+const dateButton = document.querySelector("#date-filter");
+const dateList = document.querySelector("#menu-date-filter");
+const filterDates = document.querySelector("#filter-dates");
+const toolbarFilters = document.querySelector(".toolbar-filters");
 const displayList = document.querySelector("#menu-display");
 const homePage = document.querySelector("#home-page");
 const homeStatus = document.querySelector("#home-status");
@@ -1040,18 +1044,31 @@ function emailActions(record) {
   return panel;
 }
 
+/** A saved event that a pull found has gone from its calendar. */
+function isOrphan({ categories }) {
+  return Boolean(categories?.includes("Orphan"));
+}
+
 function calendarActions(record) {
   const panel = element("section", undefined, "actions row");
-  panel.append(
-    button("Edit", () => eventForm(record)),
-    deleteButton(async () => {
-      const scope = record.data.seriesMasterId ? " Only this occurrence of the series is deleted." : "";
-      if (!await ask(`Delete "${record.data.subject || "(no subject)"}" from your calendar?${scope}`)) return;
-      act({ type: "calendar", action: "delete", id: record.id }, () => {
-        detail.hidden = true;
-      });
-    }),
-  );
+  const orphan = isOrphan(record.data);
+  const remove = deleteButton(async () => {
+    const name = `"${record.data.subject || "(no subject)"}"`;
+    const scope = record.data.seriesMasterId ? " Only this occurrence of the series is deleted." : "";
+    const question = orphan
+      ? `Delete the saved record of ${name}? It is no longer in your calendar.`
+      : `Delete ${name} from your calendar?${scope}`;
+    if (!await ask(question)) return;
+    act({ type: "calendar", action: "delete", id: record.id }, () => {
+      detail.hidden = true;
+    });
+  });
+  if (orphan) {
+    panel.append(remove, element("span", "Orphan", "tag category"),
+      element("span", "No longer in your calendar.", "about"));
+  } else {
+    panel.append(button("Edit", () => eventForm(record)), remove);
+  }
   return panel;
 }
 
@@ -1059,6 +1076,116 @@ function labelled(text, control) {
   const label = element("label", text, "field");
   label.append(control);
   return label;
+}
+
+const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const WEEKS = ["first", "second", "third", "fourth", "last"];
+// Sets of days that "the last ... of the month" can pick from, as Outlook names them.
+const DAY_SETS = { day: WEEKDAYS, weekday: WEEKDAYS.slice(1, 6), "weekend day": ["sunday", "saturday"] };
+const capitalized = (text) => text[0].toUpperCase() + text.slice(1);
+
+/** The days of the month an event on this date can repeat on: its day number, or for example the last Friday. */
+function monthChoices(date, every) {
+  const [year, month, day] = date.split("-").map(Number);
+  const weekdayOf = (number) => WEEKDAYS[new Date(Date.UTC(year, month - 1, number)).getUTCDay()];
+  const length = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const name = new Date(Date.UTC(year, month - 1, 1)).toLocaleString(undefined, { month: "long", timeZone: "UTC" });
+  const of = every === "year" ? ` of ${name}` : "";
+  const choices = [{ label: every === "year" ? `${day} ${name}` : `Day ${day}`, value: {} }];
+  const weekday = weekdayOf(day);
+  for (const [label, days] of [[capitalized(weekday), [weekday]], ...Object.entries(DAY_SETS)]) {
+    const matches = Array.from({ length }, (_, index) => index + 1).filter((each) => days.includes(weekdayOf(each)));
+    const at = matches.indexOf(day);
+    if (at < 0) continue;
+    const add = (week) => choices.push({ label: `The ${week} ${label}${of}`, value: { week, days } });
+    if (at < 4) add(WEEKS[at]);
+    if (at === matches.length - 1) add("last");
+  }
+  return choices;
+}
+
+/** Outlook's repeat settings for a new event. "value" is undefined for an event that happens once. */
+function repeatFields(start) {
+  const select = (options) => {
+    const control = element("select");
+    control.append(...options.map(([value, label]) => new Option(label, value)));
+    return control;
+  };
+  const number = (value) => {
+    const control = element("input");
+    Object.assign(control, { type: "number", min: 1, max: 999, value, required: true });
+    return control;
+  };
+  const every = select([["", "Never"], ["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"], ["year", "Yearly"]]);
+  const interval = number(1);
+  const days = WEEKDAYS.map((day) => {
+    const box = element("input");
+    box.type = "checkbox";
+    box.value = day;
+    return box;
+  });
+  const on = element("select");
+  const ends = select([["", "Never"], ["until", "On a date"], ["count", "After a number of times"]]);
+  const until = element("input");
+  until.type = "date";
+  until.required = true;
+  const count = number(10);
+  const section = element("div");
+  let choices = [];
+  let startDay;
+
+  function update() {
+    const date = start.value.slice(0, 10);
+    const rows = [labelled("Repeat", every)];
+    if (every.value && date) {
+      rows.push(labelled(`Every how many ${every.value}s`, interval));
+      if (every.value === "week") {
+        // The event's own day is always one of them.
+        const own = days[new Date(date).getUTCDay()];
+        if (startDay !== own) {
+          if (startDay) Object.assign(startDay, { checked: false, disabled: false });
+          startDay = Object.assign(own, { checked: true, disabled: true });
+        }
+        const row = element("div", undefined, "row");
+        row.append(...days.map((box) => {
+          const label = element("label");
+          label.append(box, ` ${capitalized(box.value).slice(0, 3)}`);
+          return label;
+        }));
+        rows.push(row);
+      } else if (every.value !== "day") {
+        const chosen = on.selectedIndex;
+        choices = monthChoices(date, every.value);
+        on.replaceChildren(...choices.map((choice, index) => new Option(choice.label, index)));
+        on.selectedIndex = Math.max(0, Math.min(chosen, choices.length - 1));
+        rows.push(labelled("On", on));
+      }
+      rows.push(labelled("Repeat ends", ends));
+      until.min = date;
+      if (ends.value === "until") rows.push(labelled("Last date", until));
+      if (ends.value === "count") rows.push(labelled("Number of times", count));
+    }
+    section.replaceChildren(...rows);
+  }
+  for (const control of [every, ends, start]) control.addEventListener("change", update);
+  update();
+
+  return {
+    section,
+    update,
+    value() {
+      if (!every.value) return undefined;
+      return {
+        every: every.value,
+        interval: Number(interval.value),
+        ...(every.value === "week" && { days: days.filter((box) => box.checked).map((box) => box.value) }),
+        ...((every.value === "month" || every.value === "year") && choices[on.value].value),
+        ...(ends.value === "until" && { until: until.value }),
+        ...(ends.value === "count" && { count: Number(count.value) }),
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      };
+    },
+  };
 }
 
 /** Edits the given event, or creates one. */
@@ -1124,9 +1251,14 @@ function eventForm(record) {
   buttons.append(element("button", record ? "Save" : "Create"),
     button("Cancel", () => { if (record) show(record); else detail.hidden = true; }));
   form.append(labelled("Subject", subject), labelled("All day", allDay), labelled("Starts", start),
-    labelled(allDay.checked ? "Last day" : "Ends", end), labelled("Location", location), buttons);
+    labelled(allDay.checked ? "Last day" : "Ends", end), labelled("Location", location));
+  // Only a new event can be made to repeat.
+  const repeat = record ? undefined : repeatFields(start);
+  if (repeat) form.append(repeat.section);
+  form.append(buttons);
   allDay.addEventListener("change", () => {
     end.parentElement.firstChild.textContent = allDay.checked ? "Last day" : "Ends";
+    repeat?.update();
   });
 
   form.addEventListener("submit", (submit) => {
@@ -1139,6 +1271,8 @@ function eventForm(record) {
       start: allDay.checked ? `${start.value}T00:00:00Z` : utc(start.value),
       end: allDay.checked ? addDays(`${end.value}T00:00:00Z`, 1) : utc(end.value),
     };
+    const repeats = repeat?.value();
+    if (repeats) event.repeat = repeats;
     act(record
       ? { type: "calendar", action: "update", id: record.id, event }
       : { type: "calendar", action: "create", mailbox: mailbox.value, calendarId: calendar.value, event }, saved);
@@ -1363,13 +1497,10 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   runSpam.title = "Read the spam or junk folder for the chosen dates, apart from your other email";
   runSpam.setAttribute("aria-label", `Pull spam from ${name}`);
   buttons.append(run, runSpam, ...mailboxAgentMenu(name));
-  // Gmail only allows sign-ins made with the local script.
-  if (provider !== "gmail") {
-    const connect = button("Sign in", () => signIn({ account: name }));
-    connect.title = "Sign in to this mailbox, or renew its sign-in";
-    connect.setAttribute("aria-label", `Sign in to ${name}`);
-    buttons.append(connect);
-  }
+  const connect = button("Sign in", () => signIn({ account: name }));
+  connect.title = "Sign in to this mailbox, or renew its sign-in";
+  connect.setAttribute("aria-label", `Sign in to ${name}`);
+  buttons.append(connect);
   action.append(buttons);
 
   const line = element("tr");
@@ -1398,7 +1529,7 @@ async function loadStatuses() {
 }
 
 /**
- * Goes to Microsoft's sign-in page, which returns here with a code. The target is {account} for a
+ * Goes to Microsoft's or Google's sign-in page, which returns here with a code. The target is {account} for a
  * listed mailbox, or {provider, name} to connect a new one.
  */
 async function signIn(target) {
@@ -1420,13 +1551,14 @@ async function signIn(target) {
   }
 }
 
-/** Completes a sign-in when Microsoft has sent the browser back here. */
+/** Completes a sign-in when Microsoft or Google has sent the browser back here. */
 async function finishSignIn() {
-  const reply = new URLSearchParams(location.hash.slice(1));
+  // Microsoft replies after the "#", Google after the "?".
+  const reply = new URLSearchParams(location.search || location.hash.slice(1));
   const state = reply.get("state");
   if (!state) return;
   // Takes the code out of the address bar and history.
-  history.replaceState(null, "", "#control");
+  history.replaceState(null, "", `${location.pathname}#control`);
   const saved = JSON.parse(sessionStorage.getItem("signIn") ?? "null");
   sessionStorage.removeItem("signIn");
   if (saved?.state !== state) {
@@ -1502,11 +1634,20 @@ const STATUS_TITLES = {
   rejected: "Rejected",
 };
 
-function eventSummary({ subject, start, end, isAllDay, location }) {
+/** For example "Repeats every 2 weeks on Monday, Friday, 10 times". */
+function repeatSummary({ every, interval = 1, days, week, until, count }) {
+  const set = days && Object.keys(DAY_SETS).find((name) => String(DAY_SETS[name]) === String(days));
+  const names = days && (set ?? days.map(capitalized).join(week ? " or " : ", "));
+  const on = names ? ` on ${week ? `the ${week} ` : ""}${names}` : "";
+  const ends = until ? ` until ${when(`${until}T00:00:00Z`, true)}` : count ? `, ${count} times` : "";
+  return `Repeats every ${interval > 1 ? `${interval} ${every}s` : every}${on}${ends}`;
+}
+
+function eventSummary({ subject, start, end, isAllDay, location, repeat }) {
   const times = isAllDay
     ? `${when(start, true)} – ${when(addDays(end, -1), true)}`
     : `${when(start)} – ${when(end)}`;
-  return [subject, times, location].filter(Boolean).join(" · ");
+  return [subject, times, repeat && repeatSummary(repeat), location].filter(Boolean).join(" · ");
 }
 
 // Folder and calendar IDs mean nothing to a reviewer, so their names are looked up.
@@ -1994,8 +2135,8 @@ function rangeQuery(from, to) {
   return { from: time(from), to: time(to), fromDay: day(from), toDay: day(to) };
 }
 
-function showDates(form) {
-  form.querySelector(".dates").hidden = form.elements.range.value !== "custom";
+function showDates(form, dates = form.querySelector(".dates")) {
+  dates.hidden = form.elements.range.value !== "custom";
 }
 
 /**
@@ -2039,7 +2180,7 @@ function renderSummary({ emails, events, totals }, needAction, period) {
     emailRow("No category", (email) => !TRIAGE_LABELS.some((label) => hasLabel(email, label)), totals.None),
   );
 
-  const active = events.filter((event) => !event.isCancelled).map((event) => ({
+  const active = events.filter((event) => !event.isCancelled && !isOrphan(event)).map((event) => ({
     ...event, start: localTime(event.dateTime, event.isAllDay), end: localTime(event.endTime, event.isAllDay),
   }));
   const during = ([, first, after]) =>
@@ -2099,9 +2240,12 @@ function showType(type) {
   filters.elements.noDrawer.disabled = type !== "email";
   filters.elements.upcoming.disabled = type !== "calendar";
   filters.elements.q.placeholder = `Search subject, ${type === "email" ? "sender" : "place"}`;
-  for (const option of filters.elements.range.options) {
-    if (Number(option.value) > 1) option.text = `${type === "email" ? "Last" : "Next"} ${option.value} days`;
+  for (const radio of dateList.querySelectorAll("input")) {
+    if (Number(radio.value) > 1) {
+      radio.nextElementSibling.textContent = `${type === "email" ? "Last" : "Next"} ${radio.value} days`;
+    }
   }
+  renderDateFilter();
   selected.clear();
   anchor = null;
   bulkStatus.textContent = "";
@@ -2280,6 +2424,13 @@ function renderMailboxFilter() {
   mailboxButton.classList.toggle("active", chosen.value !== "");
 }
 
+/** The calendar is colored while dates are limited, and its name says how. */
+function renderDateFilter() {
+  const chosen = dateList.querySelector(":checked");
+  dateButton.setAttribute("aria-label", `Date range: ${chosen.parentElement.textContent.trim()}`);
+  dateButton.classList.toggle("active", chosen.value !== "");
+}
+
 /** The funnel is filled while it filters, and its name lists the ticked categories. */
 function renderCategoryFilter() {
   const ticked = [...categoryList.querySelectorAll(":checked")].map((box) => box.parentElement.textContent.trim());
@@ -2295,9 +2446,10 @@ function renderDrawerFilter() {
 // Never act on items chosen under a different filter.
 function filtersChanged(delay) {
   renderMailboxFilter();
+  renderDateFilter();
   renderCategoryFilter();
   renderDrawerFilter();
-  showDates(filters);
+  showDates(filters, filterDates);
   selected.clear();
   anchor = null;
   for (const box of list.querySelectorAll(".check input")) box.checked = false;
@@ -2309,8 +2461,8 @@ function filtersChanged(delay) {
 
 filters.addEventListener("input", () => filtersChanged(250));
 
-// The boxes are outside the filter form's element, so its listener does not hear them.
-categoryList.addEventListener("input", () => filtersChanged(250));
+// These are outside the filter form's element, so its listener does not hear them.
+toolbarFilters.addEventListener("input", () => filtersChanged(250));
 drawerButton.addEventListener("click", () => {
   filters.elements.noDrawer.checked = !filters.elements.noDrawer.checked;
   filtersChanged(0);
@@ -2329,10 +2481,12 @@ for (const menu of document.querySelectorAll(".hover-menu")) {
     if (event.pointerType === "mouse") closing = setTimeout(() => popover.togglePopover(false), 300);
   });
 }
-// One mailbox at a time, so a click on one closes the list. Arrow keys click with no detail.
-mailboxList.addEventListener("click", (event) => {
-  if (event.detail > 0 && event.target.closest("label")) mailboxList.hidePopover();
-});
+// One mailbox or date range at a time, so a click on one closes the list. Arrow keys click with no detail.
+for (const choiceList of [mailboxList, dateList]) {
+  choiceList.addEventListener("click", (event) => {
+    if (event.detail > 0 && event.target.closest("label")) choiceList.hidePopover();
+  });
+}
 // How the list looks, not what is in it, so it is kept between visits and nothing is loaded again.
 displayList.addEventListener("change", (event) => {
   localStorage.setItem(event.target.name, event.target.value);
@@ -2515,7 +2669,14 @@ sizeList(Number(localStorage.getItem("listWidth")) || 0);
 // A local server has no sign-in to leave.
 document.querySelector("#sign-out").hidden = ["localhost", "127.0.0.1"].includes(location.hostname);
 
-// Before navigating, as a return from Microsoft carries its reply in the address.
+// The Control plane's sub tabs. Their parts leave the page until tabs() puts them in its panels.
+controlPage.append(...tabs([["Mailboxes", "#control-mailboxes"], ["Colors", "#control-colors"]].map(([name, id]) => {
+  const part = controlPage.querySelector(id);
+  part.remove();
+  return [name, () => [part]];
+})));
+
+// Before navigating, as a return from a sign-in carries its reply in the address.
 finishSignIn();
 renderCategoryFilter();
 renderDrawerFilter();

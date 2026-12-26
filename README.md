@@ -200,8 +200,9 @@ Another mailbox of the same type reuses the client ID already in `accounts.json`
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
 JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`.
 
-Once a type has a mailbox, you can add more Outlook or Microsoft 365 ones with
-**Connect new mailbox** on the [Control plane](#control-plane), without publishing.
+Once an Outlook or Microsoft 365 type has a mailbox, you can add more of it with
+**Connect new mailbox** on the [Control plane](#control-plane), without publishing;
+Gmail needs only its web client, below.
 These are kept in the Cosmos DB `config` container, not in `accounts.json`. To remove
 one, delete its item of type `account` there (Data Explorer in the portal).
 
@@ -234,12 +235,22 @@ administrator will usually need to grant consent before you can sign in.
    `calendar.readonly` and `calendar.events`. **Publish it to production**: in testing
    mode, Google expires the sign-in after 7 days. For your own use, you can continue
    past the "unverified app" warning.
-3. Create an OAuth client of type **Desktop app**. Pass its ID to
-   `register-gmail.ps1`, and enter its secret when asked. Later Gmail mailboxes reuse
-   the client, so leave out `-ClientId`.
+3. To add Gmail mailboxes on the [Control plane](#control-plane), create an OAuth client
+   of type **Web application** with the authorized redirect URI
+   `https://web-myag.azurewebsites.net/` (and `http://localhost:8080/` to sign in on your
+   computer). Download its JSON, save it in Key Vault, then delete the file:
 
-The secret is stored with the sign-in in Key Vault, not in this repository or the
-app settings.
+   ```powershell
+   az keyvault secret set --vault-name kv-myag --name google-web-client --file <downloaded.json> --output none
+   ```
+
+   Then choose **Connect new mailbox**, **Gmail**.
+
+To use the script instead, create a client of type **Desktop app**. Pass its ID to
+`register-gmail.ps1`, and enter its secret when asked. Later script mailboxes reuse
+the client, so leave out `-ClientId`. Such a mailbox is signed in again with the script.
+
+Secrets are kept in Key Vault, not in this repository or the app settings.
 
 ## Web app
 
@@ -255,20 +266,22 @@ Email and Calendar you can filter by mailbox (the tray icon), search, and open a
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
 an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
 icon at the start of the second row and tick any of **Action**, **Info** and **Clean** to show only emails with
-those [triage labels](#triage). The drawer icon beside it, **No Drawer**, is on to begin
+those [triage labels](#triage). The drawer icon in the same row, **No Drawer**, is on to begin
 with: it leaves out emails in the Drawer folder or label, and its icon is struck through.
 Click it to see them. The Home page's **Show all** button turns it off, to match its
-count. The date range shows **Today**, **3 days**, **7 days** or
-**Custom dates**: Email looks at the last days and Calendar at the next ones, both
-including today. **Reset filters** (the circular arrow) puts the filters back to all mailboxes,
-no search, no categories, **No Drawer** on, any date and latest first. In Email, each email starts with a tag
+count. The date range (the calendar icon in the second row, after the funnel in Email) offers
+**Any date**, **Today**, **3 days**, **7 days**, **30 days** (the default) and **Custom
+dates**: Email looks at the last days and Calendar at the next ones, both including today.
+**Reset filters** (the circular arrow) puts
+the filters back to all mailboxes, no search, no categories, **No Drawer** on, the last or
+next 30 days and latest first. In Email, each email starts with a tag
 naming its folder or label, such as **Inbox**. Folder tags and mailbox tags each have their
 own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
 
 ### Tag colors
 
-Change the colors under **Tag colors** on the **Control plane** tab: pick them, add or
+Change the colors on the **Control plane**'s **Colors** tab: pick them, add or
 remove a folder, then choose **Save colors**. A color keeps how see-through it is.
 
 They are kept in the Cosmos DB `config` container, in the item with `id` `colors` and
@@ -342,7 +355,8 @@ send it elsewhere. Addresses on private networks are refused. It reads the page'
 without running scripts or signing in, and some sites block automated readers; it then
 says so, and you can paste the text instead.
 
-It can propose two changes: a **calendar event** without attendees, in a mailbox's default
+It can propose two changes: a **calendar event** without attendees, once or
+[repeating](#repeating-events), in a mailbox's default
 calendar unless you name another, and an **email draft**. Each appears under its reply with
 **Approve** and **Reject**, and also on the [Approvals](#action-queue-and-approvals) tab.
 Nothing happens until you approve. An approved draft is saved in the mailbox's Drafts
@@ -409,7 +423,8 @@ saved spam and nothing else. Publish the Function App, then deploy it with
 
 ### Control plane
 
-Lists every mailbox, from `accounts.json` or added here, with when it was last fetched
+It has two tabs: **Mailboxes**, and **Colors** for the [tag colors](#tag-colors).
+**Mailboxes** lists every mailbox, from `accounts.json` or added here, with when it was last fetched
 and whether the latest pull worked. **Pull now** fetches one mailbox straight away, and
 **Pull all** does each in turn. A mailbox shows **Never** until it is pulled
 successfully.
@@ -428,13 +443,13 @@ The hourly pull and **Pull all** leave spam alone. Outlook
 and Gmail delete old spam themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
-**Connect new mailbox** adds an Outlook or Microsoft 365 account: choose the type, sign
+**Connect new mailbox** adds an Outlook, Microsoft 365 or Gmail account: choose the type, sign
 in, and it is saved and pulled. Without a name, one is made from the address, such as
-`hotmail-jo`. An address that is already connected is refused. The first mailbox of a
+`hotmail-jo`. An address that is already connected is refused. The first Microsoft mailbox of a
 type needs its [register script](#mailboxes), which creates the app registration.
 
-**Sign in** connects an Outlook or Microsoft 365 mailbox, or renews its sign-in: it
-opens Microsoft's sign-in page, returns to the Control plane and pulls the mailbox.
+**Sign in** connects a mailbox, or renews its sign-in: it opens Microsoft's or Google's
+sign-in page, returns to the Control plane and pulls the mailbox.
 The Function App saves the tokens in Key Vault. Signing in to a different account
 from the one the mailbox was pulled from changes nothing.
 
@@ -443,8 +458,8 @@ from the one the mailbox was pulled from changes nothing.
   scripts add them to apps they create. For an older app, run
   `az ad app update --id <client ID> --public-client-redirect-uris http://localhost https://web-myag.azurewebsites.net/`.
 - On your computer, open the app as `http://localhost`, not `127.0.0.1`.
-- Gmail mailboxes are still signed in with `register-gmail.ps1`, as Google's desktop
-  sign-in cannot return to a hosted page.
+- Gmail needs a Google [web client](#mailboxes) set up once. A mailbox added with
+  `register-gmail.ps1` is signed in again with that script.
 
 On the Control plane, each mailbox has an agent box (the robot icon) with two choices:
 
@@ -571,6 +586,44 @@ action left waiting, including an immediate one not started within a minute. It 
 one still `running` after 15 minutes as failed, so check the mailbox before asking
 for that change again.
 
+### Repeating events
+
+A new event, but not a changed one, may repeat, with the patterns Outlook has. In the web
+app, choose **Repeat** on the new event form; its **On** and **Repeat ends** choices
+follow the start date. The assistant can propose them too. Through the API, add `repeat`
+to the `event`, for example every other week on two days, ten times:
+
+```json
+{ "every": "week", "interval": 2, "days": ["monday", "friday"], "count": 10,
+  "timeZone": "Australia/Sydney" }
+```
+
+| Field | Meaning |
+| --- | --- |
+| `every` | Required: `day`, `week`, `month` or `year` |
+| `interval` | 1-999, 1 by default: `2` is every other day, week, month or year |
+| `days` | Weekday names, such as `"monday"`. For `week`, the days it falls on; with `week`, the days to pick from. The start date's day by default |
+| `week` | For `month` and `year`: `first`, `second`, `third`, `fourth` or `last` of `days` in the month |
+| `until` | The last date an occurrence may start on |
+| `count` | 1-999 occurrences. Use `until`, `count` or neither, for no end |
+| `timeZone` | IANA name, `UTC` by default. A timed event keeps its time of day there across daylight saving. All-day events ignore it |
+
+The start date is the first occurrence, so it must fit the pattern. The day of the month
+and the month are taken from it.
+
+| Outlook | `repeat` |
+| --- | --- |
+| Every weekday | `"every": "week"`, `"days"` Monday to Friday |
+| Day 15 of every 3 months | `"every": "month"`, `"interval": 3`, starting on a 15th |
+| Second Tuesday of every month | `"every": "month"`, `"week": "second"`, starting on one |
+| Last weekday of the month | `"every": "month"`, `"week": "last"`, `"days"` Monday to Friday |
+| Last day of the month | `"every": "month"`, `"week": "last"`, all seven `"days"` |
+| Every year on 1 March | `"every": "year"`, starting on 1 March |
+| Fourth Thursday of November | `"every": "year"`, `"week": "fourth"`, starting on one |
+
+Gmail skips a month or year that lacks the start's day, such as the 31st. Only the first
+occurrence is saved at once; pulls add the others as they come within 30 days.
+
 ### Propose a change from an agent
 
 Create a key for the `mailProposals` function, one per agent:
@@ -593,6 +646,7 @@ Invoke-RestMethod -Method Post "https://func-myag.azurewebsites.net/api/proposal
 `requestedBy` is required and `reason` is optional. The other fields are those of
 `POST /api/actions`; `parseAction` in `src/func/src/actions.ts` lists them. A new event may
 leave out `calendarId`, to use the mailbox's default calendar, or name one in `calendar`.
+A new event may also [repeat](#repeating-events).
 
 That key can only propose. **Never give an agent the app's function key**, which can
 also make and approve changes, or write access to Cosmos DB, which can mark its own
@@ -813,7 +867,11 @@ Every email and calendar event is one item. See [the schema](spec/README.md).
 | `agent` | Only on emails the [email agent](#email-agent) labelled: its decision and reasoning |
 
 A pull creates new items, rewrites changed ones and leaves the rest untouched.
-A pull never deletes items, so an event removed in your calendar app stays in Cosmos DB.
+A pull never deletes items, so an event removed in your calendar app stays in Cosmos DB,
+with the category **Orphan** added to say it is no longer there. Only events that have not
+ended are checked, as a pull does not read past ones. An event moved beyond the next 30 days
+is updated, not marked, and one that reappears loses the label at the next pull. The Home page
+leaves orphans out. Delete an orphan to remove its record; nothing in the mailbox changes.
 Deleting in the web app is a soft delete: the item moves from `events` to `archive`
 (same partition key), with `itemId` (its old `id`) and `deletedAt` added. Each
 deletion keeps its own record, and nothing removes them. On the Approvals tab, open a
@@ -852,7 +910,7 @@ snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 
 - **Signing in again:** if you change your password, revoke access or leave the app
   stopped for months, that mailbox returns HTTP 409. Choose **Sign in** on the
-  Control plane (for Gmail, register it again under the same name).
+  Control plane (for Gmail added by script, register it again under the same name).
 - **Tokens:** the Key Vault `kv-myag` holds the sign-ins, which can read and
   change your mailboxes, and the email agent's GitHub token. The template gives the
   Function App, the person in `connectUserObjectId` and whoever deploys it, including

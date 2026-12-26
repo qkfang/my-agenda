@@ -96,7 +96,7 @@ export function summaryQueries(range: Range, labels: string[]) {
     },
     events: {
       query: 'SELECT c.id, c.type, c.mailbox, c.dateTime, c.data.subject, c.data.location, c.data["end"] AS endTime, ' +
-        "c.data.isAllDay, c.data.isCancelled FROM c " +
+        "c.data.isAllDay, c.data.isCancelled, c.data.categories FROM c " +
         `WHERE c.type = 'calendar' AND ${inRange(range, "calendar", events)} ORDER BY c.dateTime ASC`,
       parameters: events,
     },

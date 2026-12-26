@@ -87,7 +87,9 @@ async def search_events(
     search: Annotated[str, "Word or phrase in the subject or location; empty for all"] = "",
     limit: Annotated[int, f"Maximum results, up to {_MAX_RESULTS}"] = 20,
 ) -> list[dict]:
-    """List saved calendar events of all mailboxes, earliest first. Times are UTC."""
+    """List saved calendar events of all mailboxes, earliest first. Times are UTC.
+
+    One with the category Orphan is no longer in its calendar."""
     where = ["c.type = 'calendar'", 'c.data["end"] > @since']
     values = {"@since": since or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
     if before:
@@ -97,5 +99,5 @@ async def search_events(
         where.append("(CONTAINS(c.data.subject, @search, true) OR CONTAINS(c.data.location, @search, true))")
         values["@search"] = search
     select = ('c.mailbox.name AS mailbox, c.data.calendar.name AS calendar, c.data.subject, c.data.start, '
-              'c.data["end"] AS endTime, c.data.isAllDay, c.data.isCancelled, c.data.location')
+              'c.data["end"] AS endTime, c.data.isAllDay, c.data.isCancelled, c.data.location, c.data.categories')
     return await _query("calendar", select, where, values, "ASC", limit)

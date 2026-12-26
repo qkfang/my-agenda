@@ -21,7 +21,10 @@ test("a mailbox added from the web reuses its type's app and needs a free name",
   assert.deepEqual(newMailbox({ provider: "outlook", name: "second" }, [home]),
     { provider: "outlook", clientId: "a", name: "second" });
 
+  assert.deepEqual(newMailbox({ provider: "gmail" }, [home], "google"), { provider: "gmail", clientId: "google" });
+
   for (const [request, status] of [[{ provider: "gmail" }, 400], [{ provider: "microsoft365" }, 400],
+    [{ provider: "yahoo" }, 400],
     [{ provider: "outlook", name: "../x" }, 400], [{ provider: "outlook", name: "hotmail-jo" }, 409]]) {
     assert.throws(() => newMailbox(request, [home]), (error) => error.status === status, JSON.stringify(request));
   }
@@ -53,4 +56,8 @@ test("saves a new mailbox and its sign-in, but never the same address twice", as
     (error) => error.status === 409);
   assert.equal(files.get("hotmail-sam"), "tokens");
   assert.deepEqual(mergeAccounts([home], [...added, { ...home, clientId: "other" }]), [home, added[0]]);
+  // A Microsoft account using a Gmail address does not stand for the Gmail mailbox.
+  context.statuses = [{ id: "hotmail-jo", address: "jo@gmail.com" }];
+  assert.equal(await addMailbox({ provider: "gmail", clientId: "g" }, { address: "jo@gmail.com", signIn: "g" }, context),
+    "gmail-jo");
 });

@@ -6,7 +6,7 @@ import { googleWriter } from "./googleWriter.js";
 import { pullSnapshot, pullSpam } from "./graph.js";
 import type { MailRange } from "./graph.js";
 import { graphWriter } from "./graphWriter.js";
-import { saveItems, toItems } from "./items.js";
+import { markOrphans, saveItems, toItems } from "./items.js";
 import { itemStore, snapshotFile, spamStore, tokenFile } from "./storage.js";
 
 async function signIn(account: Account, scopes?: string[]) {
@@ -17,11 +17,14 @@ async function signIn(account: Account, scopes?: string[]) {
     : getAccessToken(createClient(account), file, account.name, scopes);
 }
 
+const writerFor = (account: Account, token: string) =>
+  account.provider === "gmail" ? googleWriter(token) : graphWriter(token);
+
 /** A writer for listing folders and calendars, or with write access, for changing them. */
 export async function openMailbox(account: Account, write: boolean) {
   const { token, address } = await signIn(account, write ? WRITE_SCOPES : undefined);
-  const writer = account.provider === "gmail" ? googleWriter(token) : graphWriter(token);
-  return { writer, mailbox: { name: account.name, provider: account.provider, address } };
+  const mailbox = { name: account.name, provider: account.provider, address };
+  return { writer: writerFor(account, token), mailbox };
 }
 
 /** Reads a mailbox's spam into its own container, so it stays out of the agenda and from the agent. */
@@ -44,7 +47,10 @@ export async function pullAccount(account: Account, range?: MailRange) {
     : pullSnapshot(token, {}, range));
   const store = itemStore();
   const mailbox = { name: account.name, provider: account.provider, address };
-  const items = store && await saveItems(toItems(snapshot, mailbox), store);
+  const items = store && {
+    ...await saveItems(toItems(snapshot, mailbox), store),
+    orphaned: await markOrphans(snapshot, mailbox, store, writerFor(account, token).findEvent),
+  };
   await snapshotFile(account.name).write(JSON.stringify(snapshot));
   return {
     account: account.name,

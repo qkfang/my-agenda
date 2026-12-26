@@ -11,6 +11,31 @@ export interface EventInput {
   end: string;
   isAllDay: boolean;
   location: string;
+  /** Only for a new event. */
+  repeat?: Repeat;
+}
+
+export const FREQUENCIES = ["day", "week", "month", "year"] as const;
+export const WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"] as const;
+export const WEEKS = ["first", "second", "third", "fourth", "last"] as const;
+
+export type Weekday = typeof WEEKDAYS[number];
+
+/** The patterns Outlook offers. The day of the month, and the month, are those of the first event. */
+export interface Repeat {
+  every: typeof FREQUENCIES[number];
+  /** 2 is every other day, week, month or year. */
+  interval: number;
+  /** For every week, the days it falls on; with "week", the days it picks from. */
+  days?: Weekday[];
+  /** For every month or year, picks for example the second or last of "days" in the month. */
+  week?: typeof WEEKS[number];
+  /** The last date, as YYYY-MM-DD in timeZone, an occurrence may start on. Without it or count there is no end. */
+  until?: string;
+  /** How many times it happens. */
+  count?: number;
+  /** IANA name. A timed event keeps its time of day there when the clocks change. */
+  timeZone: string;
 }
 
 /** A new email that is saved to Drafts for the user to check and send. */
@@ -44,9 +69,45 @@ export interface Writer {
   reportPhishing(messageId: string): Promise<void>;
   /** Moves the message to Deleted Items or Trash, so it can be recovered. */
   deleteMessage(messageId: string): Promise<void>;
+  /** For a repeating event, returns its first occurrence. */
   createEvent(calendarId: string, event: EventInput): Promise<AgendaEvent>;
   updateEvent(sourceId: string, event: EventInput): Promise<AgendaEvent>;
   deleteEvent(sourceId: string): Promise<void>;
+  /** Reads one event, or undefined if it has gone. */
+  findEvent(sourceId: string): Promise<AgendaEvent | undefined>;
+}
+
+/** The wall-clock time in a time zone, such as "2026-12-28T19:00:00". */
+export function localTime(instant: string | number, timeZone: string): string {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone, dateStyle: "short", timeStyle: "medium" })
+    .format(new Date(instant)).replace(" ", "T");
+}
+
+/**
+ * Pulls list a series as its occurrences, so a new one is saved as its first occurrence. Saving the
+ * series itself would list that twice, and deleting it would delete every occurrence.
+ */
+export async function firstOccurrence(
+  { start }: EventInput, read: (from: string, to: string) => Promise<AgendaEvent[]>,
+): Promise<AgendaEvent> {
+  const days = (offset: number) => new Date(Date.parse(start) + offset * 86_400_000).toISOString();
+  const found = await read(days(-1), days(2)).catch(() => []);
+  const [first] = found.sort((a, b) => a.start.localeCompare(b.start));
+  if (!first) {
+    throw new IntegrationError(
+      "The repeating event was created but could not be read back. Check your calendar; do not retry it.", 502);
+  }
+  return first;
+}
+
+/** The result of a mail service request, or undefined when what it asks for has gone. */
+export async function unlessGone<T>(request: Promise<T>): Promise<T | undefined> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof IntegrationError && error.status === 404) return undefined;
+    throw error;
+  }
 }
 
 export function hasAttendees(event: unknown): void {

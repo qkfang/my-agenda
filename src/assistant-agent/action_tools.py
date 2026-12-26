@@ -9,6 +9,13 @@ import aiohttp
 from agent_framework import tool
 
 _AGENT_NAME = "assistant-agent"
+_REPEAT = (
+    'Only for a repeating event. {"every": "day", "week", "month" or "year"; "interval": 2 for every other one; '
+    '"days": ["monday", ...] for every week; "week": "first", "second", "third", "fourth" or "last" with "days", '
+    'for every month or year, e.g. the last friday; "until": "2026-12-31" or "count": number of times}. '
+    'Every weekday is every week on monday to friday. The start must be the first time it happens; the day of the '
+    'month and the month are taken from it.'
+)
 
 
 async def propose(action: dict) -> dict:
@@ -57,18 +64,22 @@ async def create_calendar_event(
     location: str = "",
     all_day: bool = False,
     calendar: Annotated[str, "Name of one of the mailbox's calendars; empty for its default"] = "",
+    repeat: Annotated[dict | None, _REPEAT] = None,
 ) -> dict:
-    """Propose a new calendar event without attendees, for the user to approve."""
+    """Propose a new calendar event without attendees, which may repeat, for the user to approve."""
     try:
         begins, ends = event_times(start, end, time_zone, all_day)
     except (ValueError, ZoneInfoNotFoundError):
         return {"error": "Give the times as 2026-01-31T15:00 and the zone as an IANA name."}
+    event = {"subject": subject, "start": begins, "end": ends, "isAllDay": all_day, "location": location}
+    if repeat:
+        event["repeat"] = {**repeat, "timeZone": time_zone}
     return await propose({
         "type": "calendar",
         "action": "create",
         "mailbox": mailbox,
         **({"calendar": calendar} if calendar else {}),
-        "event": {"subject": subject, "start": begins, "end": ends, "isAllDay": all_day, "location": location},
+        "event": event,
     })
 
 

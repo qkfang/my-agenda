@@ -124,6 +124,121 @@ test("creates, edits and deletes calendar events, but never ones with attendees"
   assert.ok(!store.saved.has(store.event.id));
 });
 
+test("deletes the saved record of an event that has gone from the calendar", async () => {
+  const body = (store) => ({ type: "calendar", action: "delete", id: store.event.id });
+
+  const orphaned = memoryStore();
+  orphaned.saved.set(orphaned.event.id,
+    { ...orphaned.event, data: { ...orphaned.event.data, categories: ["Orphan"] } });
+  const open = async () => assert.fail("an orphan needs no mailbox");
+  assert.deepEqual(await applyAction(parseAction(body(orphaned)), { store: orphaned, open }), { deleted: true });
+  assert.deepEqual([orphaned.saved.has(orphaned.event.id), orphaned.archived.length], [false, 1]);
+
+  // Not yet labelled, the mailbox says it has gone.
+  const unmarked = memoryStore();
+  const { options } = server(["GET", /events\/e1$/, {}, 404]);
+  assert.deepEqual(await run(unmarked, graphWriter("token", options), body(unmarked)), { deleted: true });
+  assert.ok(!unmarked.saved.has(unmarked.event.id));
+
+  // Google keeps reading a deleted event as cancelled.
+  const google = server(["GET", /events\/e1$/, { status: "cancelled" }], ["GET", /events\/e2$/, {}, 410]);
+  const writer = googleWriter("token", google.options);
+  assert.equal(await writer.findEvent("me@gmail.com/e1"), undefined);
+  assert.equal(await writer.findEvent("me@gmail.com/e2"), undefined);
+});
+
+test("creates a repeating event, and saves its first occurrence rather than the series", async () => {
+  // 9am on 1 March in Sydney, which is still February in UTC.
+  const birthday = { ...event, start: "2027-02-28T22:00:00Z", end: "2027-02-28T23:00:00Z" };
+  const create = { type: "calendar", action: "create", mailbox: "home", calendarId: "c1" };
+  const repeat = { every: "year", timeZone: "Australia/Sydney" };
+  const calendars = ["GET", /calendars$/, { value: [{ id: "c1", name: "Home" }] }];
+
+  const store = memoryStore();
+  const outlook = server(calendars,
+    ["POST", /calendars\/c1\/events$/, graphEvent("series", "Dinner"), 201],
+    ["GET", /events\/series\/instances$/, { value: [{ ...graphEvent("first", "Dinner"), seriesMasterId: "series" }] }]);
+  const { item } = await run(store, graphWriter("token", outlook.options),
+    { ...create, event: { ...birthday, repeat } });
+  assert.deepEqual([item.sourceId, item.data.seriesMasterId], ["first", "series"]);
+  const sent = outlook.requests.find(({ method }) => method === "POST").body;
+  assert.deepEqual(sent.start, { dateTime: "2027-03-01T09:00:00", timeZone: "Australia/Sydney" });
+  assert.deepEqual(sent.recurrence, {
+    pattern: { type: "absoluteYearly", interval: 1, dayOfMonth: 1, month: 3 },
+    range: { type: "noEnd", startDate: "2027-03-01", recurrenceTimeZone: "Australia/Sydney" },
+  });
+
+  const google = server(
+    ["POST", /events$/, { id: "series" }],
+    ["GET", /events\/series\/instances$/,
+      { items: [{ id: "series_1", recurringEventId: "series", start: { dateTime: birthday.start },
+        end: { dateTime: birthday.end } }] }]);
+  const first = await googleWriter("token", google.options).createEvent("c1",
+    parseAction({ ...create, event: { ...birthday, repeat: { ...repeat, every: "week", until: "2028-03-01" } } }).event);
+  assert.equal(first.id, "c1/series_1");
+  assert.equal(google.requests[0].body.start.timeZone, "Australia/Sydney");
+  assert.deepEqual(google.requests[0].body.recurrence,
+    ["RRULE:FREQ=WEEKLY;BYDAY=MO;WKST=SU;UNTIL=20280301T125959Z"]);
+
+  // Created but not readable: the error says not to retry, which would make a second series.
+  const unread = server(calendars, ["POST", /events$/, graphEvent("series", "Dinner"), 201],
+    ["GET", /instances$/, { value: [] }]);
+  await assert.rejects(run(store, graphWriter("token", unread.options), { ...create, event: { ...birthday, repeat } }),
+    (error) => error.status === 502 && error.message.includes("do not retry"));
+
+  for (const bad of [{}, { every: "fortnight" }, { every: "year", timeZone: "Sydney time" },
+    { every: "day", until: "2027-02-28", timeZone: "Australia/Sydney" }, { every: "day", until: "2027-02-30" }]) {
+    assert.throws(() => parseAction({ ...create, event: { ...birthday, repeat: bad } }),
+      (error) => error.status === 400, JSON.stringify(bad));
+  }
+  assert.throws(() => parseAction({ type: "calendar", action: "update", id: "a".repeat(64),
+    event: { ...birthday, repeat } }), (error) => error.status === 400);
+});
+
+test("sends Outlook's repeat patterns and endings to Outlook and Gmail", async () => {
+  // Monday 28 December, and Thursday 31 December: the last Thursday and last weekday of the month.
+  const on = (date, repeat) => parseAction({ type: "calendar", action: "create", mailbox: "home", calendarId: "c1",
+    event: { ...event, start: `${date}T08:00:00Z`, end: `${date}T09:00:00Z`, repeat } }).event;
+  const weekdays = ["monday", "tuesday", "wednesday", "thursday", "friday"];
+
+  for (const [date, repeat, pattern, range, rule] of [
+    ["2026-12-28", { every: "day", interval: 3, until: "2027-01-31" },
+      { type: "daily", interval: 3 }, { type: "endDate", endDate: "2027-01-31" },
+      "FREQ=DAILY;INTERVAL=3;UNTIL=20270131T235959Z"],
+    ["2026-12-28", { every: "week", interval: 2, days: ["friday", "monday"], count: 10 },
+      { type: "weekly", interval: 2, daysOfWeek: ["monday", "friday"], firstDayOfWeek: "sunday" },
+      { type: "numbered", numberOfOccurrences: 10 }, "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,FR;WKST=SU;COUNT=10"],
+    ["2026-12-31", { every: "month", interval: 3, week: "last", days: weekdays },
+      { type: "relativeMonthly", interval: 3, daysOfWeek: weekdays, index: "last" }, { type: "noEnd" },
+      "FREQ=MONTHLY;INTERVAL=3;BYDAY=MO,TU,WE,TH,FR;BYSETPOS=-1"],
+    ["2026-12-28", { every: "month" },
+      { type: "absoluteMonthly", interval: 1, dayOfMonth: 28 }, { type: "noEnd" }, "FREQ=MONTHLY"],
+    ["2026-12-31", { every: "year", week: "last" },
+      { type: "relativeYearly", interval: 1, daysOfWeek: ["thursday"], index: "last", month: 12 }, { type: "noEnd" },
+      "FREQ=YEARLY;BYMONTH=12;BYDAY=TH;BYSETPOS=-1"],
+  ]) {
+    const input = on(date, repeat);
+    const outlook = server(["POST", /events$/, graphEvent("s", "Dinner"), 201],
+      ["GET", /instances$/, { value: [graphEvent("first", "Dinner")] }]);
+    await graphWriter("token", outlook.options).createEvent("c1", input);
+    const sent = outlook.requests[0].body.recurrence;
+    assert.deepEqual(sent, { pattern, range: { startDate: date, recurrenceTimeZone: "UTC", ...range } });
+
+    const gmail = server(["POST", /events$/, { id: "s" }],
+      ["GET", /instances$/, { items: [{ id: "s_1", start: { dateTime: input.start }, end: { dateTime: input.end } }] }]);
+    await googleWriter("token", gmail.options).createEvent("c1", input);
+    assert.deepEqual(gmail.requests[0].body.recurrence, [`RRULE:${rule}`]);
+  }
+
+  for (const bad of [
+    { every: "day", interval: 0 }, { every: "day", count: 1.5 }, { every: "day", count: 2, until: "2027-01-01" },
+    { every: "day", days: ["monday"] }, { every: "week", days: [] }, { every: "week", days: ["tuesday"] },
+    { every: "week", week: "first" }, { every: "month", week: "second" }, { every: "month", dayOfMonth: 5 },
+  ]) {
+    assert.throws(() => on("2026-12-28", bad), (error) => error.status === 400, JSON.stringify(bad));
+  }
+});
+
 test("deleting an email only moves it to the bin, in Outlook and Gmail", async () => {
   const store = memoryStore();
   const outlook = server(["POST", /messages\/m1\/move$/, {}]);
