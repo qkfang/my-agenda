@@ -373,11 +373,14 @@ The label is saved in the `spam` container only: your mailbox is not changed, an
 nothing is moved or deleted. Each email is one model request from your Copilot plan, and
 the content the agent reads is sent to GitHub Copilot.
 
-**Not spam** moves an email from the spam folder to the Inbox in your mailbox (in Gmail
-it also removes the Spam label). Open an email to move that one, or tick several. Its
-saved copy moves from the `spam` container to `events`, so it then appears on the Email
-tab. Like your other [changes](#changes-you-can-make), it goes through the action queue.
-The agent cannot do this; a `Normal` label alone moves nothing.
+**Not spam** reports an email to Microsoft as not junk (`reportMessage`, which improves
+its filtering), then moves it from the spam folder to the Inbox in your mailbox. If the
+report is refused, the email still moves, and you are told it was not reported. Gmail has
+no report for apps to send: there the email moves to the Inbox and loses its Spam label.
+Open an email to move that one, or tick several. Its saved copy moves from the `spam`
+container to `events`, so it then appears on the Email tab. Like your other
+[changes](#changes-you-can-make), it goes through the action queue. The agent cannot do
+this; a `Normal` label alone moves nothing.
 
 **Delete** moves an email to Deleted Items or Trash, where you can recover it. **Report
 phishing** first reports it to Microsoft as phishing (Graph
@@ -429,9 +432,14 @@ from the one the mailbox was pulled from changes nothing.
 - Gmail mailboxes are still signed in with `register-gmail.ps1`, as Google's desktop
   sign-in cannot return to a hosted page.
 
-**Triage with agent** starts a session of the [email agent](#email-agent) for that
-mailbox. It labels every email that has no `Action`, `Info` or `Clean` label,
-newest first, and the row shows how many got each.
+On the Control plane, each mailbox has an agent box (the robot icon) with two choices:
+
+- **Email agent** starts a session of the [email agent](#email-agent) for that mailbox.
+  It labels every email that has no `Action`, `Info` or `Clean` label, newest first.
+- **Spam agent** has the [spam agent](#spam) check up to 20 of that mailbox's newest
+  unchecked spam emails.
+
+The row shows how many got each label.
 
 In **Email**, tick one or more emails, open the agent box (the robot icon) and choose
 **Email agent** to have it decide on exactly those. An opened email

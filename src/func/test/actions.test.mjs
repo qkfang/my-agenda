@@ -199,13 +199,16 @@ test("an email that is not spam moves to the Inbox, in the mailbox and in the sa
   const act = (writer) => applyAction(parseAction({ type: "email", action: "notSpam", id: junk.id }),
     { store, spam, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
 
-  const refused = server(["POST", /messages\/s1\/move$/, {}, 403]);
+  const refused = server(["POST", /reportMessage$/, {}], ["POST", /messages\/s1\/move$/, {}, 403]);
   await assert.rejects(act(graphWriter("token", refused.options)), (error) => error.status === 409);
   assert.deepEqual([kept.size, store.saved.has(junk.id)], [1, false]);
 
-  const outlook = server(["POST", /messages\/s1\/move$/, {}]);
+  const outlook = server(["POST", /messages\/s1\/(move|reportMessage)$/, {}]);
   const { item } = await act(graphWriter("token", outlook.options));
-  assert.deepEqual(outlook.requests[0].body, { destinationId: "inbox" });
+  assert.deepEqual(outlook.requests.map(({ url, body }) => [url.pathname, body]), [
+    ["/v1.0/me/messages/s1/reportMessage", { ReportAction: "notJunk", IsMessageMoveRequested: false }],
+    ["/v1.0/me/messages/s1/move", { destinationId: "inbox" }],
+  ]);
   assert.deepEqual([item.id, item.data.folder, item.agent], [junk.id, { id: "inbox", name: "Inbox" }, undefined]);
   assert.deepEqual(store.saved.get(junk.id), item);
   assert.equal(kept.size, 0);

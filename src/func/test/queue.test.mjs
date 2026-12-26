@@ -68,6 +68,23 @@ test("web changes run at once, but an agent's wait for approval and rejected one
   await assert.rejects(decide(unwanted.id, "approve", queue), (error) => error.status === 409);
 });
 
+test("an email that cannot be reported as not spam still moves, and the action says why", async () => {
+  const { queue, worker } = setup();
+  const email = await worker.store.read();
+  const spam = { read: async () => email, remove: async () => {} };
+  const moved = [];
+  const writer = {
+    reportNotSpam: async () => { throw new IntegrationError("Outlook refused.", 409); },
+    notSpam: async (id) => moved.push(id),
+  };
+  const store = { read: async () => undefined, create: async () => true };
+  const { id } = await enqueue(parseAction({ type: "email", action: "notSpam", id: email.id }), { source: "web" },
+    { queue, items: store, spam }, now);
+
+  const done = await runAction(id, { ...worker, store, spam, open: async () => ({ writer, mailbox }) });
+  assert.deepEqual([done.status, done.reportError, moved], ["done", "Outlook refused.", ["m1"]]);
+});
+
 test("only a failed action can be retried, and it then runs at once", async () => {
   const { changes, queue, worker, request } = setup({ failures: 1 });
   const proposed = await request(agent);

@@ -82,6 +82,11 @@ const POLL_FOR = 20 * 60_000;
 const TRIAGE_LABELS = ["Action", "Info", "Clean"];
 // What each choice in the agent menu runs, for the emails matching a filter.
 const AGENTS = { email: runTriage };
+// The agents that can work through a whole mailbox from the Control plane, and the task each one runs.
+const MAILBOX_AGENTS = [
+  { label: "Email agent", task: "triage", title: "Label the newest unlabelled emails Action, Info or Clean" },
+  { label: "Spam agent", task: "spam", title: "Label the newest unchecked spam Spam or Normal" },
+];
 // The latest agent run started for each mailbox from this page.
 const agentRuns = new Map();
 let agentBusy = false;
@@ -440,11 +445,11 @@ function runTriage(filter) {
   return runAgent("triage", filter);
 }
 
-function triageSummary({ matched, counts, failed, remaining, stopped }) {
-  if (!matched) return "Agent: no emails to review.";
+function triageSummary({ matched, counts, failed, remaining, stopped }, who = "Agent") {
+  if (!matched) return `${who}: no emails to review.`;
   const labels = Object.entries(counts).map(([label, count]) => `${count} ${label}`).join(", ");
   return [
-    `Agent: ${labels}.`,
+    `${who}: ${labels}.`,
     remaining && `${remaining} not reviewed.`,
     failed.length && `${failed.length} failed: ${failed[0].error}`,
     stopped,
@@ -483,18 +488,40 @@ async function processWithAgent(agent, ids) {
   renderBulk();
 }
 
-async function triageMailbox(name) {
+async function processMailbox(name, { label, task }) {
   if (agentRuns.get(name)?.busy) return;
-  agentRuns.set(name, { busy: true, text: "Agent is processing…" });
+  agentRuns.set(name, { busy: true, text: `${label} is processing…` });
   renderMailboxes();
   try {
-    const report = await runTriage({ mailbox: name, unlabelledOnly: true });
-    agentRuns.set(name, { text: triageSummary(report), failed: report.failed?.length > 0 });
+    const report = await runAgent(task, { mailbox: name, unlabelledOnly: true });
+    agentRuns.set(name, { text: triageSummary(report, label), failed: report.failed?.length > 0 });
   } catch (error) {
-    agentRuns.set(name, { text: `Agent: ${error.message}`, failed: true });
+    agentRuns.set(name, { text: `${label}: ${error.message}`, failed: true });
   }
   renderMailboxes();
-  load();
+  // Spam is kept apart, so the lists do not change.
+  if (task === "triage") load();
+}
+
+/** The Email tab's agent button, with a menu of the agents that can work through one mailbox. */
+function mailboxAgentMenu(name) {
+  const menu = element("div", undefined, "options");
+  menu.id = `mailbox-agent-${name}`;
+  menu.popover = "auto";
+  menu.append(...MAILBOX_AGENTS.map((agent) => {
+    const option = button(agent.label, () => {
+      menu.hidePopover();
+      processMailbox(name, agent);
+    });
+    option.title = agent.title;
+    return option;
+  }));
+  const trigger = bulk.querySelector('[popovertarget="menu-agent"]').cloneNode(true);
+  trigger.setAttribute("popovertarget", menu.id);
+  trigger.removeAttribute("data-only");
+  trigger.setAttribute("aria-label", `Process ${name} with an agent`);
+  trigger.disabled = Boolean(agentRuns.get(name)?.busy);
+  return [trigger, menu];
 }
 
 // Spam is pulled apart from the agenda, so it has its own list, and is only ever shown as text.
@@ -513,7 +540,8 @@ function verdictTag(label) {
 // What can be done to emails in the spam folder, apart from checking them. Those with a question ask first.
 const SPAM_CHANGES = {
   notSpam: {
-    button: spamNot, label: "Not spam", busy: "Moving to Inbox…", done: "moved to Inbox", failed: "not moved",
+    button: spamNot, label: "Not spam", busy: "Reporting as not spam…", done: "marked as not spam and moved to Inbox",
+    failed: "not moved",
   },
   reportPhishing: {
     button: spamReport, label: "Report phishing", busy: "Reporting…", done: "reported and moved to Deleted Items",
@@ -615,7 +643,7 @@ function showSpam(record) {
   const verdict = element("p");
   verdict.append(verdictTag(agent?.label), ...(agent ? [` ${agent.reasoning}`] : []));
   const move = button("Not spam", () => changeSpam("notSpam", [record.id], data.subject));
-  move.title = "Move this email to your Inbox";
+  move.title = "Report this email as not spam, and move it to your Inbox";
   const report = button("Report phishing", () => changeSpam("reportPhishing", [record.id], data.subject), "danger");
   report.title = "Report this email to Microsoft, and move it to Deleted Items";
   const remove = button("Delete", () => changeSpam("deleteSpam", [record.id], data.subject), "danger");
@@ -704,9 +732,11 @@ async function changeSpam(action, ids, subject = spamItems.get(ids[0])?.subject)
   let done = 0;
   let queued = 0;
   const failures = [];
+  const unreported = [];
   for (const id of ids) {
     try {
       const result = await api("/api/actions", { type: "email", action, id });
+      if (result.action?.reportError) unreported.push(result.action.reportError);
       if (!result.item && !result.deleted) queued++;
       else {
         done++;
@@ -718,6 +748,7 @@ async function changeSpam(action, ids, subject = spamItems.get(ids[0])?.subject)
   }
   spamAgentStatus.textContent = [
     done && `${done} ${change.done}.`,
+    unreported.length && `${unreported.length} moved without being reported: ${unreported[0]}`,
     queued && `${queued} queued; it will be done shortly.`,
     failures.length && `${failures.length} ${change.failed}: ${failures[0]}`,
   ].filter(Boolean).join(" ");
@@ -1327,11 +1358,7 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   runSpam.disabled = pulling.has(name);
   runSpam.title = "Read the spam or junk folder for the chosen dates, apart from your other email";
   runSpam.setAttribute("aria-label", `Pull spam from ${name}`);
-  const triage = button("Triage with agent", () => triageMailbox(name));
-  triage.disabled = Boolean(agent?.busy);
-  triage.title = "Have the email agent label this mailbox's newest unlabelled emails";
-  triage.setAttribute("aria-label", `Triage ${name} with the agent`);
-  buttons.append(run, runSpam, triage);
+  buttons.append(run, runSpam, ...mailboxAgentMenu(name));
   // Gmail only allows sign-ins made with the local script.
   if (provider !== "gmail") {
     const connect = button("Sign in", () => signIn({ account: name }));
@@ -1461,7 +1488,7 @@ const ACTION_TITLES = {
   draft: () => "Draft email",
   update: () => "Change event",
   delete: ({ type }) => (type === "email" ? "Delete email" : "Delete event"),
-  notSpam: () => "Move to Inbox (not spam)",
+  notSpam: () => "Report as not spam and move to Inbox",
   reportPhishing: () => "Report phishing and delete email",
   deleteSpam: () => "Delete spam email",
 };
@@ -1609,6 +1636,7 @@ async function openAction(entry) {
   const about = definitions([
     ["Status", STATUS_TITLES[status] ?? status],
     ["Error", entry.error],
+    ["Not reported", entry.reportError],
     ["Requested by", entry.source === "web" ? "you" : entry.requestedBy],
     ["Reason", entry.reason],
     ["Proposed", action.event && eventSummary(action.event)],

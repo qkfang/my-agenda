@@ -210,12 +210,19 @@ export async function applyAction(action: Action, { store, spam, open, now = new
     const { writer } = await open(saved.mailbox.name);
     let result;
     if (action.action === "notSpam") {
+      // Reported while still in the spam folder. A refused report does not keep a wanted email there.
+      let unreported: unknown;
+      try {
+        await writer.reportNotSpam(saved.sourceId);
+      } catch (error) {
+        unreported = error;
+      }
       await writer.notSpam(saved.sourceId);
       // Now an Inbox email, so it joins the others. The spam agent's note does not apply there.
       const { agent: _, ...email } = saved;
       const item = changeItem(email, { folder: INBOX }, changedAt);
       await saveItems([item], store);
-      result = { item };
+      result = { item, ...(unreported !== undefined && { unreported }) };
     } else {
       // Reported first, so an email that cannot be reported is left where it is.
       if (action.action === "reportPhishing") await writer.reportPhishing(saved.sourceId);

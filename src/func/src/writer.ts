@@ -38,6 +38,8 @@ export interface Writer {
   move(messageId: string, folder: Place, fromFolderId?: string): Promise<void>;
   /** Moves a message from the spam folder to the Inbox. */
   notSpam(messageId: string): Promise<void>;
+  /** Tells the mail service that a message is not spam, if it can be told, and leaves it where it is. */
+  reportNotSpam(messageId: string): Promise<void>;
   /** Tells the mail service that a message is phishing, and leaves it where it is. */
   reportPhishing(messageId: string): Promise<void>;
   /** Moves the message to Deleted Items or Trash, so it can be recovered. */

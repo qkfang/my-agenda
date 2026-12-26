@@ -39,6 +39,8 @@ export type QueuedAction = Requester & {
   /** Why the change could not be made, and the HTTP status that describes it. */
   error?: string;
   errorStatus?: number;
+  /** Why an email moved out of spam could not also be reported as not spam. */
+  reportError?: string;
   /** Set by Cosmos DB. */
   _etag?: string;
 };
@@ -139,8 +141,10 @@ export interface Worker extends Dependencies {
  */
 export async function runAction(id: string, { queue, report, ...dependencies }: Worker) {
   const { now = new Date() } = dependencies;
-  const save = (action: QueuedAction, changes: { status: Status; itemId?: string; error?: string; errorStatus?: number }) =>
-    queue.replace({ ...action, ...changes, updatedAt: now.toISOString() });
+  const save = (
+    action: QueuedAction,
+    changes: { status: Status; itemId?: string; error?: string; errorStatus?: number; reportError?: string },
+  ) => queue.replace({ ...action, ...changes, updatedAt: now.toISOString() });
   const waiting = await queue.read(id);
   const claimed = waiting?.status === "approved" ? await save(waiting, { status: "running" }) : undefined;
   if (!claimed) return undefined;
@@ -152,7 +156,11 @@ export async function runAction(id: string, { queue, report, ...dependencies }: 
     const { message, status } = report(error);
     return save(claimed, { status: "failed", error: message, errorStatus: status });
   }
-  return save(claimed, { status: "done", ...("item" in result && { itemId: result.item.id }) });
+  return save(claimed, {
+    status: "done",
+    ...("item" in result && { itemId: result.item.id }),
+    ...("unreported" in result && { reportError: report(result.unreported).message }),
+  });
 }
 
 /** Runs the approved changes the change feed reports. Immediate ones are left to the request that added them. */

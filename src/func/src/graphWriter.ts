@@ -111,6 +111,9 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     async notSpam(id) {
       await send("POST", `${message(id)}/move`, { destinationId: "inbox" });
     },
+    async reportNotSpam(id) {
+      await send("POST", `${message(id)}/reportMessage`, { ReportAction: "notJunk", IsMessageMoveRequested: false });
+    },
     async reportPhishing(id) {
       await send("POST", `${message(id)}/reportMessage`, { ReportAction: "phish", IsMessageMoveRequested: false });
     },
