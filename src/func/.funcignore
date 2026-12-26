@@ -1,0 +1,8 @@
+.git*
+.vscode
+/src
+/test
+*.map
+*.d.ts
+/tsconfig.json
+/local.settings*.json

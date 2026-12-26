@@ -1,0 +1,26 @@
+{
+  "name": "my-agenda",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/functions.js",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "start": "npm run build && func start",
+    "connect": "npm run build && node dist/connect.js"
+  },
+  "dependencies": {
+    "@azure/functions": "^4.17.1",
+    "@azure/identity": "^4.14.1",
+    "@azure/msal-node": "^7.2.5",
+    "@azure/storage-blob": "^12.34.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
