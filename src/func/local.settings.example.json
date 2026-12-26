@@ -3,7 +3,6 @@
   "Values": {
     "AzureWebJobsStorage": "UseDevelopmentStorage=true",
     "FUNCTIONS_WORKER_RUNTIME": "node",
-    "HOTMAIL_CLIENT_ID": "19fd09cb-658a-4970-9dc5-be437333d7d0",
-    "AzureWebJobs.hotmailScheduledPull.Disabled": "true"
+    "AzureWebJobs.mailScheduledPull.Disabled": "true"
   }
 }

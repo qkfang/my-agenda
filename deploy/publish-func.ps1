@@ -38,7 +38,7 @@ $app = Join-Path $work 'app'
 $package = Join-Path $work 'app.zip'
 try {
   New-Item -ItemType Directory -Path $app | Out-Null
-  foreach ($item in 'src', 'host.json', 'package.json', 'package-lock.json', 'tsconfig.json') {
+  foreach ($item in 'src', 'data', 'host.json', 'package.json', 'package-lock.json', 'tsconfig.json') {
     Copy-Item (Join-Path $source $item) $app -Recurse
   }
 

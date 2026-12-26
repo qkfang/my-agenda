@@ -75,5 +75,5 @@ export function itemStore(): ItemStore | undefined {
   };
 }
 
-export const tokenFile = blobFile("hotmail-auth", "token-cache.json");
-export const snapshotFile = blobFile("hotmail-snapshots", "latest.json");
+export const tokenFile = (account: string) => blobFile("mail-auth", `${account}.json`);
+export const snapshotFile = (account: string) => blobFile("mail-snapshots", `${account}.json`);

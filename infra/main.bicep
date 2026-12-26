@@ -1,12 +1,12 @@
-@description('Application (client) ID printed by register-app.ps1.')
+@description('Client ID of the web app sign-in registration, printed by register-web.ps1.')
 @minLength(36)
 @maxLength(36)
-param hotmailClientId string
+param webClientId string
 
 @description('Region for all resources.')
 param location string = resourceGroup().location
 
-@description('Entra object ID of the person who runs "npm run connect". Defaults to whoever deploys.')
+@description('Entra object ID of the person who runs "npm run connect" and may use the web app. Defaults to whoever deploys.')
 param connectUserObjectId string = deployer().objectId
 
 var deploymentContainer = 'app-package'
@@ -116,7 +116,6 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
       appSettings: [
         { name: 'AzureWebJobsStorage__accountName', value: storage.name }
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
-        { name: 'HOTMAIL_CLIENT_ID', value: hotmailClientId }
         { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_DATABASE', value: cosmos::database.name }
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
@@ -157,6 +156,7 @@ resource connectUserStorageAccess 'Microsoft.Authorization/roleAssignments@2022-
 
 // Cosmos DB data access has its own roles; this is the built-in Data Contributor.
 var cosmosDataContributor = '${cosmos.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002'
+var cosmosDataReader = '${cosmos.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000001'
 
 resource appCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
   parent: cosmos
@@ -178,6 +178,78 @@ resource connectUserCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleA
   }
 }
 
+// The web app shows mail, so only one signed-in Entra user can reach it.
+resource webPlan 'Microsoft.Web/serverfarms@2024-04-01' = {
+  name: 'plan-web-myag'
+  location: location
+  kind: 'linux'
+  sku: { tier: 'Free', name: 'F1' }
+  properties: { reserved: true }
+}
+
+resource webApp 'Microsoft.Web/sites@2024-04-01' = {
+  name: 'web-myag'
+  location: location
+  kind: 'app,linux'
+  identity: { type: 'SystemAssigned' }
+  properties: {
+    serverFarmId: webPlan.id
+    httpsOnly: true
+    siteConfig: {
+      linuxFxVersion: 'NODE|24-lts'
+      appCommandLine: 'node dist/server.js'
+      minTlsVersion: '1.2'
+      ftpsState: 'Disabled'
+      appSettings: [
+        { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
+        { name: 'COSMOS_DATABASE', value: cosmos::database.name }
+        { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
+        { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
+        { name: 'SCM_DO_BUILD_DURING_DEPLOYMENT', value: 'false' }
+      ]
+    }
+  }
+
+  resource auth 'config' = {
+    name: 'authsettingsV2'
+    properties: {
+      platform: { enabled: true }
+      globalValidation: {
+        requireAuthentication: true
+        unauthenticatedClientAction: 'RedirectToLoginPage'
+        redirectToProvider: 'azureactivedirectory'
+      }
+      identityProviders: {
+        azureActiveDirectory: {
+          enabled: true
+          registration: {
+            clientId: webClientId
+            openIdIssuer: '${environment().authentication.loginEndpoint}${tenant().tenantId}/v2.0'
+          }
+          validation: {
+            defaultAuthorizationPolicy: {
+              allowedPrincipals: { identities: [connectUserObjectId] }
+            }
+          }
+        }
+      }
+      login: { tokenStore: { enabled: false } }
+      httpSettings: { requireHttps: true }
+    }
+  }
+}
+
+resource webCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
+  parent: cosmos
+  name: guid(cosmos.id, webApp.id, cosmosDataReader)
+  properties: {
+    principalId: webApp.identity.principalId
+    roleDefinitionId: cosmosDataReader
+    scope: cosmos.id
+  }
+}
+
+output webAppName string = webApp.name
 output functionAppName string = functionApp.name
 output storageAccountName string = storage.name
 output cosmosAccountName string = cosmos.name

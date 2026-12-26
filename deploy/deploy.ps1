@@ -67,7 +67,7 @@ $outputs = Invoke-Az deployment group show @target --query properties.outputs --
   Out-String | ConvertFrom-Json
 
 [pscustomobject]@{
-  clientId = $parameters.hotmailClientId.value
+  webAppName = $outputs.webAppName.value
   functionAppName = $outputs.functionAppName.value
   storageAccountName = $outputs.storageAccountName.value
 }

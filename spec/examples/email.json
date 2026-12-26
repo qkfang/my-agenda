@@ -1,0 +1,25 @@
+{
+  "id": "7c0a290c79a820d3a0886a706cc781f12e02b2048f170951aa535880cfdbb2e4",
+  "type": "email",
+  "source": "outlook",
+  "mailbox": { "name": "hotmail", "provider": "outlook", "address": "me@example.com" },
+  "sourceId": "AAkALgAAexample-email",
+  "dateTime": "2026-12-25T10:00:00Z",
+  "fetchedAt": "2026-12-26T01:00:00.000Z",
+  "updatedAt": "2026-12-26T01:00:00.000Z",
+  "contentHash": "ef8d10dabf232ef0435774299bc19cc4195e5149aefab97ed08fdbfa3736103a",
+  "data": {
+    "internetMessageId": "<123@example.com>",
+    "conversationId": "AAQkexample",
+    "subject": "Booking confirmed",
+    "from": { "name": "Ann Lee", "address": "ann@example.com" },
+    "to": [{ "name": "Me", "address": "me@example.com" }],
+    "cc": [],
+    "receivedAt": "2026-12-25T10:00:00Z",
+    "isRead": false,
+    "hasAttachments": false,
+    "preview": "Your booking is confirmed.",
+    "webLink": "https://outlook.live.com/owa/?ItemID=example",
+    "body": "Your booking is confirmed.\nSee you soon."
+  }
+}

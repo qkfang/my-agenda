@@ -81,26 +81,26 @@ test("reuses a valid token, and refreshes and saves an expired one", async () =>
   const valid = memoryFile();
   await signIn(valid, 3600);
   const idle = msal(() => assert.fail("must not refresh"));
-  assert.equal(await getAccessToken(idle.client, valid), "access-1");
+  assert.deepEqual(await getAccessToken(idle.client, valid, "home"), { token: "access-1", address: "me@hotmail.com" });
   assert.equal(valid.writes, 1);
 
   const expired = memoryFile();
   await signIn(expired, 1);
   const { client, requests } = msal(() => tokens("2", 3600));
-  assert.equal(await getAccessToken(client, expired), "access-2");
+  assert.equal((await getAccessToken(client, expired, "home")).token, "access-2");
   assert.equal(requests[0].form.get("refresh_token"), "refresh-1");
   assert.ok(expired.text.includes("refresh-2"));
 });
 
 test("asks for a new sign-in when there is none or Microsoft rejects the refresh token", async () => {
-  await assert.rejects(getAccessToken(createClient(clientId), memoryFile()),
-    (error) => error.status === 409 && /npm run connect/.test(error.message));
+  await assert.rejects(getAccessToken(createClient({ clientId, provider: "outlook" }), memoryFile(), "home"),
+    (error) => error.status === 409 && /npm run connect -- home/.test(error.message));
   const file = memoryFile();
   await signIn(file, 1);
   const before = file.text;
   const { client } = msal(() => ({ status: 400, body: {
     error: "invalid_grant", error_description: "AADSTS70000: The grant is expired.", error_codes: [70000] } }));
-  await assert.rejects(getAccessToken(client, file),
+  await assert.rejects(getAccessToken(client, file, "home"),
     (error) => error.status === 409 && /expired or was revoked/.test(error.message));
   assert.equal(file.text, before);
 });

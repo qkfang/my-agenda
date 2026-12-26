@@ -1,0 +1,13 @@
+# Cosmos DB records
+
+| File | Contents |
+| --- | --- |
+| [agenda-item.schema.json](agenda-item.schema.json) | JSON Schema for every item in the `events` container |
+| [examples/email.json](examples/email.json) | An email item |
+| [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
+
+- Database `myag`, container `events`, partition key `/type`.
+- The writer is `src/func/src/items.ts`; the reader is `src/web`.
+- Optional fields are left out when the mail service does not return them.
+- An item's identity is its mailbox name, type and `sourceId`. Renaming a mailbox
+  in `data/accounts.json` therefore creates new items.

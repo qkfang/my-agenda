@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/qkfang/my-agenda/spec/agenda-item.schema.json",
+  "title": "Agenda item",
+  "description": "One email or calendar event in the Cosmos DB \"events\" container (partition key /type).",
+  "type": "object",
+  "required": ["id", "type", "source", "mailbox", "sourceId", "dateTime", "fetchedAt", "updatedAt", "contentHash", "data"],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^_": { "description": "System properties added by Cosmos DB, such as _ts and _etag." }
+  },
+  "properties": {
+    "id": {
+      "$ref": "#/$defs/hash",
+      "description": "SHA-256 of \"<mailbox.name>|<type>|<sourceId>\"."
+    },
+    "type": { "enum": ["email", "calendar"] },
+    "source": { "$ref": "#/$defs/provider", "description": "Same as mailbox.provider." },
+    "mailbox": {
+      "description": "The mailbox the item came from.",
+      "type": "object",
+      "required": ["name", "provider", "address"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$", "description": "Name in data/accounts.json." },
+        "provider": { "$ref": "#/$defs/provider" },
+        "address": { "type": "string", "description": "Address that signed in." }
+      }
+    },
+    "sourceId": {
+      "type": "string",
+      "description": "Microsoft Graph immutable ID, Gmail message ID, or \"<calendar ID>/<event ID>\" for Google Calendar."
+    },
+    "dateTime": { "$ref": "#/$defs/time", "description": "When the email was received or the event starts." },
+    "fetchedAt": { "$ref": "#/$defs/time", "description": "When the item was first saved." },
+    "updatedAt": { "$ref": "#/$defs/time", "description": "When the saved content last changed." },
+    "contentHash": { "$ref": "#/$defs/hash", "description": "SHA-256 of the mailbox and data, to detect changes." },
+    "data": { "type": "object" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "email" } } },
+      "then": { "properties": { "data": { "$ref": "#/$defs/email" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "calendar" } } },
+      "then": { "properties": { "data": { "$ref": "#/$defs/calendarEvent" } } }
+    }
+  ],
+  "$defs": {
+    "hash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "provider": { "enum": ["outlook", "microsoft365", "gmail"] },
+    "time": { "type": "string", "format": "date-time", "description": "UTC." },
+    "address": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": { "name": { "type": "string" }, "address": { "type": "string" } }
+    },
+    "email": {
+      "type": "object",
+      "required": ["receivedAt"],
+      "additionalProperties": false,
+      "properties": {
+        "internetMessageId": { "type": "string" },
+        "conversationId": { "type": "string" },
+        "subject": { "type": ["string", "null"] },
+        "from": { "$ref": "#/$defs/address" },
+        "to": { "type": "array", "items": { "$ref": "#/$defs/address" } },
+        "cc": { "type": "array", "items": { "$ref": "#/$defs/address" } },
+        "receivedAt": { "$ref": "#/$defs/time" },
+        "isRead": { "type": "boolean" },
+        "hasAttachments": { "type": "boolean" },
+        "preview": { "type": "string" },
+        "body": { "type": "string", "maxLength": 400000, "description": "Plain text." },
+        "webLink": { "type": "string" }
+      }
+    },
+    "calendarEvent": {
+      "type": "object",
+      "required": ["start", "end", "calendar"],
+      "additionalProperties": false,
+      "properties": {
+        "iCalUId": { "type": "string" },
+        "seriesMasterId": { "type": ["string", "null"] },
+        "subject": { "type": ["string", "null"] },
+        "start": { "$ref": "#/$defs/time" },
+        "end": { "$ref": "#/$defs/time" },
+        "isAllDay": { "type": "boolean" },
+        "isCancelled": { "type": "boolean" },
+        "location": { "type": "string" },
+        "organizer": { "$ref": "#/$defs/address" },
+        "showAs": { "type": "string" },
+        "response": { "type": "string" },
+        "webLink": { "type": "string" },
+        "calendar": {
+          "type": "object",
+          "required": ["id", "name"],
+          "additionalProperties": false,
+          "properties": { "id": { "type": "string" }, "name": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

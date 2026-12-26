@@ -1,7 +1,8 @@
 using './main.bicep'
 
-// Application (client) ID of the existing Entra app registration.
-param hotmailClientId = '19fd09cb-658a-4970-9dc5-be437333d7d0'
+// Client ID of the web app sign-in registration (infra/register-web.ps1).
+// Mailbox client IDs are in src/func/data/accounts.json.
+param webClientId = '2e82ee1d-2000-4f36-8e85-37db5d0c508b'
 
 // Also used by deploy.ps1 when it creates the resource group.
 param location = 'australiaeast'

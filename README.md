@@ -1,155 +1,165 @@
 # my-agenda
 
-An Azure Function App that pulls emails and calendar events from a personal
-Hotmail / Outlook.com account through Microsoft Graph, with read-only access.
+Pulls emails and calendar events from several mailboxes into Azure Cosmos DB, with
+read-only access, and shows them in a private web app. Mailboxes can be personal
+Outlook / Hotmail, Microsoft 365 work or school, or Gmail.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  U[You, once:<br/>npm run connect] -- Hotmail sign-in --> A[(Private blob<br/>sign-in tokens)]
+  U[You, once per mailbox:<br/>register-app.ps1] -- sign-in --> A[(Private blobs<br/>sign-in tokens)]
   T[Hourly timer / POST pull] --> F[Function App]
   A <--> F
-  F -- Mail.Read, Calendars.Read --> G[Microsoft Graph]
-  F --> B[(Private blob<br/>latest.json)]
+  F -- read only --> G[Microsoft Graph<br/>Gmail and Google Calendar]
+  F --> B[(Private blobs<br/>snapshots)]
   F --> C[(Cosmos DB<br/>events)]
+  C -- read only --> W[Web app]
+  Y[You, signed in with Entra ID] --> W
 ```
 
-| Setting | Value |
-| --- | --- |
-| Account type | Personal Microsoft accounts only |
-| Authority | `https://login.microsoftonline.com/consumers` |
-| Flow | Authorization code + PKCE, no client secret |
-| Permissions | Delegated `Mail.Read` and `Calendars.Read`, plus `offline_access` |
-
-You sign in once from your own computer. The Function App then refreshes the
-sign-in by itself on every pull.
-
-Two different accounts are involved:
-
-| Where | Account |
-| --- | --- |
-| `az login` and the Azure portal | Your Azure **work** account |
-| The browser page opened by `npm run connect` | Your **Hotmail** account |
-
-The app registration belongs to your Azure tenant. Nothing is registered in Hotmail.
-
-### Layout
+You sign in to each mailbox once from your own computer. The Function App then
+refreshes the sign-in by itself on every pull.
 
 | Path | Contents |
 | --- | --- |
-| `src/func` | The Function App: code, tests and its Node.js and host configuration |
-| `infra` | App registration script, Bicep template and parameter file |
-| `deploy` | Scripts that create the Azure resources and publish the Function App |
+| `src/func` | The Function App. `data/accounts.json` lists the mailboxes |
+| `src/web` | The web app that shows the saved records |
+| `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
+| `infra` | Bicep template, parameter file and registration scripts |
+| `deploy` | Scripts that create the Azure resources and publish both apps |
 
 ## Set up
 
-Needs PowerShell 7, the Azure CLI and Node.js 24+. Running locally also needs
-Azure Functions Core Tools v4.
-Your Azure account needs permission to create role assignments in the resource
-group (for example, Owner). Use one PowerShell window, starting in the repository
-root.
+Needs PowerShell 7, the Azure CLI and Node.js 24+. Running the Function App locally
+also needs Azure Functions Core Tools v4. Your Azure account needs permission to
+create role assignments in the resource group (for example, Owner) and to register
+applications. Run everything from the repository root.
 
-You also need an Entra app registration for personal Microsoft accounts only, with
-the public client redirect URI `http://localhost` and the delegated permissions
-listed above. Its client ID goes in `infra/main.bicepparam`. To create one, run
-`az login` and then `.\infra\register-app.ps1`, which prints the client ID. If a
-registration named `my-agenda-hotmail` already exists, it prints that one's ID.
-
-`register-app.ps1` only registers the app in your Azure tenant. It does **not** sign
-you in to Hotmail; `npm run connect` in step 2 does that.
-
-| Command | What it does | When to run it |
-| --- | --- | --- |
-| `.\infra\register-app.ps1` | Creates the app registration | Once; skip it if you already have a client ID |
-| `npm run connect` | Signs you in to Hotmail and saves the tokens | After creating the storage account, or when a pull returns HTTP 409 |
-
-**1. Create the Azure resources**
+**1. Register the web app sign-in** (once)
 
 ```powershell
 az login
-$out = .\deploy\deploy.ps1
-$clientId = $out.clientId
-$app = $out.functionAppName
+.\infra\register-web.ps1
 ```
 
-The script deploys `infra/main.bicep` with the parameters in `infra/main.bicepparam`
-to `rg-my-agenda` in the active Azure subscription, creating the group if needed,
-and prints each resource's status while it runs.
-Change the client ID or region in the parameter file.
+Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 
-The template includes a serverless Cosmos DB account with a `myag` database
-and an `events` container (partition key `/type`). The Function App and the person
-who deployed can read and write its data with Entra ID; account keys are disabled.
-The app gets the address and names in `COSMOS_ENDPOINT`, `COSMOS_DATABASE` and
-`COSMOS_CONTAINER`.
-
-**2. Sign in to Hotmail**
-
-This opens your browser. Sign in with your Hotmail account and approve read access
-to mail and calendars. The tokens are saved to the `hotmail-auth` blob container,
-and the Function App refreshes them itself, so publishing or redeploying to the same
-storage account does not need another sign-in.
+**2. Create the Azure resources**
 
 ```powershell
-Set-Location .\src\func
+.\deploy\deploy.ps1
+```
+
+This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
+creating the group if needed, and prints each resource's status while it runs.
+
+It includes a serverless Cosmos DB account (`myag` database, `events` container,
+account keys disabled) and a web app on the Free (F1) App Service plan.
+
+**3. Add mailboxes** (see below)
+
+**4. Publish**
+
+```powershell
+.\deploy\publish-func.ps1
+.\deploy\publish-web.ps1
+```
+
+## Mailboxes
+
+`register-app.ps1` adds a mailbox to `src/func/data/accounts.json`, registers its
+app and opens the browser to sign in:
+
+```powershell
+.\infra\register-app.ps1 -Name hotmail
+.\infra\register-app.ps1 -Name work -Provider microsoft365
+.\infra\register-app.ps1 -Name gmail -Provider gmail -ClientId <Google client ID>
+.\deploy\publish-func.ps1   # the Function App reads the list it was published with
+```
+
+| Provider | Account | App registration |
+| --- | --- | --- |
+| `outlook` (default) | Personal Outlook / Hotmail | `sp-my-agenda-<name>` in your tenant, no secret |
+| `microsoft365` | Work or school | `sp-my-agenda-<name>` in your tenant, multi-tenant, no secret |
+| `gmail` | Google | OAuth client you create in Google Cloud Console |
+
+Names use lowercase letters, digits and hyphens. To sign in again, run the same
+command again. To remove a mailbox, delete its entry from `accounts.json` and
+publish. Its saved items and sign-in stay until you delete them.
+
+**Microsoft 365:** if the account belongs to another organization, its
+administrator will usually need to grant consent before you can sign in.
+
+**Gmail:** in the [Google Cloud Console](https://console.cloud.google.com/):
+
+1. Create a project and enable the **Gmail API** and **Google Calendar API**.
+2. Configure the OAuth consent screen (external), with the scopes `gmail.readonly`
+   and `calendar.readonly`. **Publish it to production**: in testing mode, Google
+   expires the sign-in after 7 days. For your own use, you can continue past the
+   "unverified app" warning.
+3. Create an OAuth client of type **Desktop app**. Pass its ID to
+   `register-app.ps1`, and enter its secret when asked.
+
+The secret is stored with the sign-in in private blob storage, not in this
+repository or the app settings.
+
+## Web app
+
+Open <https://web-myag.azurewebsites.net> and sign in with the account you deployed
+with. Only that account is allowed. You can filter by type, mailbox and upcoming
+dates, search, and open any record to see all its fields and JSON.
+
+The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
+it has a daily CPU limit.
+
+To run it on your computer against the deployed database (uses your `az login`):
+
+```powershell
+Set-Location .\src\web
 npm ci
-$env:HOTMAIL_CLIENT_ID = $clientId
-$env:AzureWebJobsStorage__accountName = $out.storageAccountName
-npm run connect
+$env:COSMOS_ENDPOINT = az cosmosdb show -g rg-my-agenda -n cosmos-myag --query documentEndpoint -o tsv
+$env:COSMOS_DATABASE = "myag"
+$env:COSMOS_CONTAINER = "events"
+npm start   # http://localhost:8080, reachable only from this computer
 ```
 
-If this reports an authorization error, wait a few minutes for the new storage
-permission to take effect and try again.
-
-To sign in again from a new window, `$clientId` and `$out` are gone: use the client
-ID in `infra/main.bicepparam` and the name of the storage account in `rg-my-agenda`.
-
-**3. Publish**
+## Function App
 
 ```powershell
-Set-Location ..\..
-.\deploy\publish-func.ps1 -FunctionAppName $app
-```
-
-The script builds a copy of `src/func` with production dependencies only and zip
-deploys it. Without `-FunctionAppName`, it uses the only Function App in
-`rg-my-agenda`.
-
-## Use
-
-```powershell
-$base = "https://$app.azurewebsites.net/api/hotmail"
-$key = az functionapp keys list -g rg-my-agenda -n $app --query functionKeys.default -o tsv
+$base = "https://func-myag.azurewebsites.net/api"
+$key = az functionapp keys list -g rg-my-agenda -n func-myag --query functionKeys.default -o tsv
 Invoke-RestMethod -Method Post "$base/pull" -Headers @{ "x-functions-key" = $key }
-Invoke-RestMethod "$base/snapshot" -Headers @{ "x-functions-key" = $key }
+Invoke-RestMethod "$base/snapshot?account=hotmail" -Headers @{ "x-functions-key" = $key }
 ```
 
 | Function | Purpose |
 | --- | --- |
-| `POST /api/hotmail/pull` | Pull now; returns counts |
-| `GET /api/hotmail/snapshot` | Return the last successful snapshot |
-| `hotmailScheduledPull` | Pull every hour |
+| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts |
+| `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
+| `mailScheduledPull` | Pull all mailboxes every hour |
 
-Each snapshot replaces the previous one and contains:
+A mailbox that fails does not stop the others: its entry in the response has an
+`error`. The request itself fails only if every mailbox fails.
+
+Each pull reads:
 
 - **Emails:** all Inbox mail from the last 7 days, with bodies as plain text.
   Attachments are not downloaded.
 - **Calendars:** events in every calendar for the next 30 days, with recurring
   events expanded. Times are in UTC.
 
-A failed pull leaves the previous snapshot in place.
+## Cosmos DB items
 
-### Cosmos DB items
-
-Each pull also saves every email and calendar event as its own item in `events`:
+Every email and calendar event is one item. See [the schema](spec/README.md).
 
 | Field | Value |
 | --- | --- |
-| `id` | Hash of the source, type and `sourceId` |
+| `id` | Hash of the mailbox name, type and `sourceId` |
 | `type` | `email` or `calendar` (the partition key) |
-| `source` | `hotmail` |
-| `sourceId` | Microsoft Graph immutable ID, which stays the same when mail moves folders |
+| `source` | `outlook`, `microsoft365` or `gmail` |
+| `mailbox` | Name, provider and address of the mailbox |
+| `sourceId` | The mail service's ID, which stays the same when mail moves folders |
 | `dateTime` | When the email was received or the event starts (UTC) |
 | `fetchedAt` | When the item was first saved |
 | `updatedAt` | When its content last changed |
@@ -157,38 +167,38 @@ Each pull also saves every email and calendar event as its own item in `events`:
 | `data` | The email or event; email bodies are cut at 400,000 characters |
 
 A pull creates new items, rewrites changed ones and leaves the rest untouched.
-The response counts them as `items.created`, `items.updated` and `items.unchanged`.
-Items are never deleted, so an event removed from the calendar stays in Cosmos DB.
+Items are never deleted, so an event removed from a calendar stays in Cosmos DB.
 A failed pull can leave some items saved; the next pull completes them.
 
-Without `COSMOS_ENDPOINT`, as when running locally, only the snapshot is saved.
-
-## Run locally
+## Run the Function App locally
 
 Start [Azurite](https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite),
 then in `src/func`:
 
 ```powershell
-Copy-Item .\local.settings.example.json .\local.settings.json   # then set HOTMAIL_CLIENT_ID in it
-$env:HOTMAIL_CLIENT_ID = "<client ID>"
+Copy-Item .\local.settings.example.json .\local.settings.json
 $env:AzureWebJobsStorage = "UseDevelopmentStorage=true"
-npm run connect
+npm run connect -- hotmail
 npm start
 ```
 
-This needs only the app registration, not the other Azure resources. `npm test`
-needs only `npm ci`.
+This needs only the mailbox's app registration. Without `COSMOS_ENDPOINT`, only
+snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 
 ## Good to know
 
 - **Signing in again:** if you change your password, revoke access or leave the app
-  stopped for months, pulls return HTTP 409. Run step 2 again.
-- **Tokens:** the `hotmail-auth` blob container holds the sign-in, which can read the
-  mailbox. Only the Function App and the person who deployed get access to it. Azurite
-  stores it unencrypted on your computer.
-- **Revoking access:** remove the app at <https://account.live.com/consent/Manage>.
+  stopped for months, that mailbox returns HTTP 409. Register it again.
+- **Tokens:** the `mail-auth` blob container holds the sign-ins, which can read your
+  mailboxes. Only the Function App and the person who deployed get access to it.
+  Azurite stores it unencrypted on your computer.
+- **Revoking access:** remove the app at
+  <https://account.live.com/consent/Manage> (personal Microsoft),
+  <https://myapps.microsoft.com> (work) or
+  <https://myaccount.google.com/permissions> (Google).
 
 References: [register an app](https://learn.microsoft.com/en-us/graph/auth-register-app-v2),
 [authorization code flow](https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-auth-code-flow),
-[list messages](https://learn.microsoft.com/en-us/graph/api/user-list-messages?view=graph-rest-1.0),
-[calendar view](https://learn.microsoft.com/en-us/graph/api/calendar-list-calendarview?view=graph-rest-1.0).
+[immutable IDs](https://learn.microsoft.com/en-us/graph/outlook-immutable-id),
+[Google sign-in for desktop apps](https://developers.google.com/identity/protocols/oauth2/native-app),
+[App Service authentication](https://learn.microsoft.com/en-us/azure/app-service/overview-authentication-authorization).

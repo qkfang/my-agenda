@@ -1,0 +1,26 @@
+{
+  "id": "6781be326b14e3abea017f2c50c0a3aacf5d3e147021c569ce150e87b1cc6626",
+  "type": "calendar",
+  "source": "outlook",
+  "mailbox": { "name": "hotmail", "provider": "outlook", "address": "me@example.com" },
+  "sourceId": "AAkALgAAexample-event",
+  "dateTime": "2026-12-27T01:00:00Z",
+  "fetchedAt": "2026-12-26T01:00:00.000Z",
+  "updatedAt": "2026-12-26T01:00:00.000Z",
+  "contentHash": "be2793a08b14707fe72546a9349c7c493bd1e731706c2a041ee71862bf3c67a8",
+  "data": {
+    "iCalUId": "040000008200E00074C5B7101A82E008example",
+    "seriesMasterId": null,
+    "subject": "Lunch",
+    "start": "2026-12-27T01:00:00Z",
+    "end": "2026-12-27T02:00:00Z",
+    "isAllDay": false,
+    "isCancelled": false,
+    "location": "Cafe",
+    "organizer": { "name": "Ann Lee", "address": "ann@example.com" },
+    "showAs": "busy",
+    "response": "accepted",
+    "webLink": "https://outlook.live.com/owa/?itemid=example",
+    "calendar": { "id": "AQMkexample-calendar", "name": "Calendar" }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "my-agenda-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "start": "npm run build && node dist/server.js"
+  },
+  "dependencies": {
+    "@azure/cosmos": "^4.10.4",
+    "@azure/identity": "^4.14.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}

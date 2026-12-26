@@ -1,0 +1,265 @@
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { reconnect } from "./auth.js";
+import { IntegrationError } from "./errors.js";
+import { pullWindow } from "./graph.js";
+import type { AgendaEvent, Email, Snapshot } from "./graph.js";
+import { getJson } from "./http.js";
+import type { RequestOptions } from "./http.js";
+import type { TextFile } from "./storage.js";
+
+export const GOOGLE_SCOPES = [
+  "https://www.googleapis.com/auth/gmail.readonly",
+  "https://www.googleapis.com/auth/calendar.readonly",
+];
+const AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN = "https://oauth2.googleapis.com/token";
+const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
+const CALENDAR = "https://www.googleapis.com/calendar/v3/";
+const MAX_PAGES = 100;
+const PARALLEL = 5;
+
+// Google's desktop clients have a secret; it is kept with the tokens, never in code or settings.
+interface SavedSignIn { address: string; clientSecret: string; refreshToken: string }
+interface TokenResponse { access_token?: string; refresh_token?: string; error?: string }
+
+/** Signs in through the browser with authorization code + PKCE and stores the refresh token. */
+export async function connectGoogle(
+  clientId: string,
+  clientSecret: string,
+  file: TextFile,
+  openBrowser: (url: string) => Promise<void>,
+  options: RequestOptions = {},
+): Promise<string> {
+  const verifier = randomBytes(48).toString("base64url");
+  const state = randomBytes(24).toString("base64url");
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const redirectUri = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  let timeout: NodeJS.Timeout | undefined;
+  let code: string;
+  try {
+    const redirected = new Promise<string>((resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error("The sign-in was not finished in 5 minutes.")), 300_000);
+      server.on("request", (request, response) => {
+        const query = new URL(request.url ?? "/", redirectUri).searchParams;
+        if (query.get("state") !== state) {
+          response.writeHead(400).end("Unexpected request.");
+          return;
+        }
+        const received = query.get("code");
+        response.writeHead(200, { "Content-Type": "text/plain" })
+          .end(received ? "Sign-in finished. You can close this tab." : "Sign-in failed.");
+        if (received) resolve(received);
+        else reject(new Error("Google did not allow the sign-in."));
+      });
+    });
+    await openBrowser(`${AUTHORIZE}?${new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      response_type: "code",
+      scope: GOOGLE_SCOPES.join(" "),
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+      code_challenge_method: "S256",
+      access_type: "offline",
+      prompt: "consent select_account",
+      state,
+    })}`);
+    code = await redirected;
+  } finally {
+    clearTimeout(timeout);
+    server.close();
+    server.closeAllConnections();
+  }
+
+  const tokens = await requestToken({
+    client_id: clientId, client_secret: clientSecret, code, code_verifier: verifier,
+    grant_type: "authorization_code", redirect_uri: redirectUri,
+  }, options);
+  if (!tokens.access_token || !tokens.refresh_token) throw new Error("Google did not return a refresh token.");
+  const profile = await getJson("Gmail", `${GMAIL}profile`,
+    { Authorization: `Bearer ${tokens.access_token}` }, options) as { emailAddress: string };
+  const saved: SavedSignIn = { address: profile.emailAddress, clientSecret, refreshToken: tokens.refresh_token };
+  await file.write(JSON.stringify(saved));
+  return saved.address;
+}
+
+export async function getGoogleToken(
+  clientId: string, file: TextFile, name: string, options: RequestOptions = {},
+): Promise<{ token: string; address: string }> {
+  const text = await file.read();
+  if (!text) throw reconnect(name, "is not connected yet");
+  const saved = JSON.parse(text) as SavedSignIn;
+  const tokens = await requestToken({
+    client_id: clientId, client_secret: saved.clientSecret,
+    refresh_token: saved.refreshToken, grant_type: "refresh_token",
+  }, options);
+  if (tokens.error === "invalid_grant") throw reconnect(name, "has a sign-in that expired or was revoked");
+  if (!tokens.access_token) throw new IntegrationError("Google sign-in failed; check the client ID and secret.", 502);
+  return { token: tokens.access_token, address: saved.address };
+}
+
+async function requestToken(body: Record<string, string>, options: RequestOptions): Promise<TokenResponse> {
+  const response = await (options.fetch ?? fetch)(TOKEN, {
+    method: "POST", body: new URLSearchParams(body), redirect: "error", signal: AbortSignal.timeout(60_000),
+  });
+  return await response.json() as TokenResponse;
+}
+
+interface Part {
+  mimeType?: string;
+  filename?: string;
+  headers?: { name: string; value: string }[];
+  body?: { data?: string };
+  parts?: Part[];
+}
+interface GmailMessage {
+  id: string;
+  threadId?: string;
+  labelIds?: string[];
+  snippet?: string;
+  internalDate: string;
+  payload?: Part;
+}
+interface GoogleTime { date?: string; dateTime?: string }
+interface GoogleEvent {
+  id: string;
+  iCalUID?: string;
+  recurringEventId?: string;
+  summary?: string;
+  start: GoogleTime;
+  end: GoogleTime;
+  status?: string;
+  location?: string;
+  organizer?: { email?: string; displayName?: string };
+  transparency?: string;
+  attendees?: { self?: boolean; responseStatus?: string }[];
+  htmlLink?: string;
+}
+
+export async function pullGoogle(token: string, options: RequestOptions = {}): Promise<Snapshot> {
+  const { pulledAt, mailStart, calendarEnd } = pullWindow(options.now);
+  const headers = { Authorization: `Bearer ${token}` };
+
+  async function list<T>(service: string, url: string, query: Record<string, string>, key: string): Promise<T[]> {
+    const items: T[] = [];
+    let pageToken: string | undefined;
+    let page = 0;
+    do {
+      if (page++ >= MAX_PAGES) throw new IntegrationError("Too many results; the snapshot was not saved.", 502);
+      const search = new URLSearchParams({ ...query, ...(pageToken && { pageToken }) });
+      const body = await getJson(service, `${url}?${search}`, headers, options) as
+        Record<string, unknown> & { nextPageToken?: string };
+      items.push(...(body[key] as T[] | undefined) ?? []);
+      pageToken = body.nextPageToken;
+    } while (pageToken);
+    return items;
+  }
+
+  const ids = await list<{ id: string }>("Gmail", `${GMAIL}messages`, {
+    q: `after:${Math.floor(Date.parse(mailStart) / 1000)}`, labelIds: "INBOX", maxResults: "100",
+  }, "messages");
+  const emails: Email[] = [];
+  for (let start = 0; start < ids.length; start += PARALLEL) {
+    emails.push(...await Promise.all(ids.slice(start, start + PARALLEL).map(async ({ id }) =>
+      toEmail(await getJson("Gmail", `${GMAIL}messages/${encodeURIComponent(id)}?format=full`,
+        headers, options) as GmailMessage))));
+  }
+
+  const calendars: Snapshot["calendars"] = [];
+  for (const { id, summary } of await list<{ id: string; summary?: string }>(
+    "Google Calendar", `${CALENDAR}users/me/calendarList`, { maxResults: "250" }, "items")) {
+    const events = await list<GoogleEvent>("Google Calendar", `${CALENDAR}calendars/${encodeURIComponent(id)}/events`, {
+      timeMin: pulledAt, timeMax: calendarEnd, singleEvents: "true", orderBy: "startTime", maxResults: "250",
+    }, "items");
+    calendars.push({ id, name: summary ?? "", events: events.map((event) => toEvent(id, event)) });
+  }
+
+  return {
+    schemaVersion: 1,
+    pulledAt,
+    window: { mailStart, calendarStart: pulledAt, calendarEnd },
+    emails,
+    calendars,
+  };
+}
+
+function toEmail(message: GmailMessage): Email {
+  const header = (name: string) =>
+    message.payload?.headers?.find((item) => item.name.toLowerCase() === name)?.value;
+  const parts = flatten(message.payload);
+  const text = (type: string) => {
+    const data = parts.find((part) => part.mimeType === type && !part.filename && part.body?.data)?.body?.data;
+    return data === undefined ? undefined : Buffer.from(data, "base64url").toString("utf8");
+  };
+  const html = text("text/html");
+  return {
+    id: message.id,
+    internetMessageId: header("message-id"),
+    conversationId: message.threadId,
+    subject: header("subject"),
+    from: addresses(header("from"))[0],
+    to: addresses(header("to")),
+    cc: addresses(header("cc")),
+    receivedAt: seconds(new Date(Number(message.internalDate))),
+    isRead: !message.labelIds?.includes("UNREAD"),
+    hasAttachments: parts.some((part) => Boolean(part.filename)),
+    preview: message.snippet,
+    body: text("text/plain") ?? (html === undefined ? undefined : plainText(html)),
+    webLink: `https://mail.google.com/mail/u/0/#all/${message.id}`,
+  };
+}
+
+function toEvent(calendarId: string, event: GoogleEvent): AgendaEvent {
+  const response = event.attendees?.find((attendee) => attendee.self)?.responseStatus;
+  return {
+    // One event can appear in several calendars with the same ID.
+    id: `${calendarId}/${event.id}`,
+    iCalUId: event.iCalUID,
+    seriesMasterId: event.recurringEventId,
+    subject: event.summary,
+    start: eventTime(event.start),
+    end: eventTime(event.end),
+    isAllDay: event.start.date !== undefined,
+    isCancelled: event.status === "cancelled",
+    location: event.location,
+    organizer: event.organizer && { name: event.organizer.displayName, address: event.organizer.email },
+    showAs: event.transparency === "transparent" ? "free" : "busy",
+    response,
+    webLink: event.htmlLink,
+  };
+}
+
+function flatten(part?: Part): Part[] {
+  return part ? [part, ...(part.parts ?? []).flatMap(flatten)] : [];
+}
+
+// Handles lists such as: "Lee, Ann" <ann@example.com>, bob@example.com
+function addresses(value = "") {
+  return (value.match(/(?:"(?:\\.|[^"\\])*"|[^,"])+/g) ?? []).map((entry) => {
+    const match = /^(.*)<([^<>]*)>\s*$/.exec(entry.trim());
+    const address = (match?.[2] ?? entry).trim();
+    const name = match?.[1]?.trim().replace(/^"(.*)"$/, "$1") || address;
+    return { name, address };
+  }).filter((entry) => entry.address);
+}
+
+function plainText(html: string): string {
+  const entities: Record<string, string> = { nbsp: " ", amp: "&", lt: "<", gt: ">", quot: "\"", "#39": "'" };
+  return html
+    .replace(/<(style|script|head)\b[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(br|\/p|\/div|\/tr|\/li|\/h[1-6])\b[^>]*>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(nbsp|amp|lt|gt|quot|#39);/g, (_match, entity: string) => entities[entity]!)
+    .replace(/\n\s*\n\s*\n+/g, "\n\n")
+    .trim();
+}
+
+function eventTime({ date, dateTime }: GoogleTime): string {
+  return date ? `${date}T00:00:00Z` : seconds(new Date(dateTime!));
+}
+
+function seconds(date: Date): string {
+  return `${date.toISOString().slice(0, 19)}Z`;
+}

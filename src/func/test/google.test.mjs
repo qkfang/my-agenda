@@ -1,0 +1,80 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { connectGoogle, getGoogleToken, pullGoogle } from "../dist/google.js";
+
+const now = new Date("2026-12-26T00:00:00Z");
+const encode = (text) => Buffer.from(text).toString("base64url");
+
+function memoryFile(text) {
+  return { text, async read() { return this.text; }, async write(value) { this.text = value; } };
+}
+
+test("signs in with PKCE and read-only scopes, then refreshes with the saved secret", async () => {
+  const file = memoryFile();
+  const forms = [];
+  const fakeFetch = async (url, init) => {
+    if (!String(url).includes("/token")) return Response.json({ emailAddress: "me@gmail.com" });
+    forms.push(init.body);
+    return Response.json({ access_token: `access-${forms.length}`, refresh_token: "refresh" });
+  };
+  let authorize;
+  const address = await connectGoogle("client", "secret", file, async (url) => {
+    authorize = new URL(url);
+    const redirect = new URL(authorize.searchParams.get("redirect_uri"));
+    redirect.search = new URLSearchParams({ code: "code", state: authorize.searchParams.get("state") });
+    setTimeout(() => fetch(redirect).catch(() => {}), 20);
+  }, { fetch: fakeFetch });
+
+  assert.equal(address, "me@gmail.com");
+  assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
+  assert.ok(authorize.searchParams.get("scope").split(" ").every((scope) => scope.endsWith(".readonly")));
+  assert.ok(forms[0].get("code_verifier"));
+  assert.deepEqual(await getGoogleToken("client", file, "mail", { fetch: fakeFetch }),
+    { token: "access-2", address: "me@gmail.com" });
+  assert.deepEqual([forms[1].get("refresh_token"), forms[1].get("client_secret")], ["refresh", "secret"]);
+});
+
+test("asks to connect again when there is no sign-in or Google rejects it", async () => {
+  await assert.rejects(getGoogleToken("client", memoryFile(), "mail"), (error) => error.status === 409);
+  const file = memoryFile(JSON.stringify({ address: "a", clientSecret: "s", refreshToken: "r" }));
+  await assert.rejects(getGoogleToken("client", file, "mail",
+    { fetch: async () => Response.json({ error: "invalid_grant" }, { status: 400 }) }),
+  (error) => error.status === 409 && /npm run connect -- mail/.test(error.message));
+});
+
+test("maps Gmail messages and Google Calendar events to the shared snapshot shape", async () => {
+  const headers = (values) => Object.entries(values).map(([name, value]) => ({ name, value }));
+  const snapshot = await pullGoogle("token", { now, fetch: async (input) => {
+    const url = new URL(input);
+    if (url.pathname.endsWith("/messages")) {
+      return url.searchParams.has("pageToken")
+        ? Response.json({ messages: [{ id: "m2" }] })
+        : Response.json({ messages: [{ id: "m1" }], nextPageToken: "2" });
+    }
+    if (url.pathname.endsWith("/messages/m1")) {
+      return Response.json({ id: "m1", internalDate: "1798192800000", labelIds: ["INBOX", "UNREAD"], payload: {
+        headers: headers({ Subject: "Hi", From: '"Lee, Ann" <ann@example.com>', To: "bob@example.com, Cat <c@x.com>" }),
+        parts: [{ mimeType: "text/html", body: { data: encode("<p>Hello &amp; bye</p><style>p{}</style>") } },
+          { mimeType: "application/pdf", filename: "a.pdf" }],
+      } });
+    }
+    if (url.pathname.endsWith("/messages/m2")) {
+      return Response.json({ id: "m2", internalDate: "1798192800000",
+        payload: { mimeType: "text/plain", body: { data: encode("Plain") } } });
+    }
+    if (url.pathname.endsWith("/calendarList")) return Response.json({ items: [{ id: "c1", summary: "Home" }] });
+    return Response.json({ items: [
+      { id: "e1", summary: "Trip", start: { date: "2026-12-28" }, end: { date: "2026-12-29" } },
+      { id: "e2", start: { dateTime: "2026-12-27T11:00:00+11:00" }, end: { dateTime: "2026-12-27T12:00:00+11:00" } },
+    ] });
+  } });
+
+  const [first, second] = snapshot.emails;
+  assert.deepEqual(first.from, { name: "Lee, Ann", address: "ann@example.com" });
+  assert.deepEqual(first.to.map((entry) => entry.address), ["bob@example.com", "c@x.com"]);
+  assert.deepEqual([first.body, first.isRead, first.hasAttachments], ["Hello & bye", false, true]);
+  assert.equal(second.body, "Plain");
+  const [trip, meeting] = snapshot.calendars[0].events;
+  assert.deepEqual([trip.id, trip.start, trip.isAllDay], ["c1/e1", "2026-12-28T00:00:00Z", true]);
+  assert.equal(meeting.start, "2026-12-27T00:00:00Z");
+});

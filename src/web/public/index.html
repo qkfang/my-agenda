@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>My Agenda</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>My Agenda</h1>
+    <form id="filters">
+      <select name="type" aria-label="Type">
+        <option value="">Everything</option>
+        <option value="calendar">Calendar events</option>
+        <option value="email">Emails</option>
+      </select>
+      <select name="mailbox" aria-label="Mailbox">
+        <option value="">All mailboxes</option>
+      </select>
+      <input name="q" type="search" placeholder="Search subject, sender, place" aria-label="Search">
+      <select name="order" aria-label="Order">
+        <option value="newest">Latest first</option>
+        <option value="oldest">Earliest first</option>
+      </select>
+      <label><input name="upcoming" type="checkbox" value="true"> From now on</label>
+    </form>
+  </header>
+  <main>
+    <section id="list" aria-label="Items">
+      <p id="status" role="status"></p>
+      <ul id="items"></ul>
+      <button id="more" type="button" hidden>Load more</button>
+    </section>
+    <article id="detail" aria-label="Record" hidden></article>
+  </main>
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

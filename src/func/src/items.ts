@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { Provider } from "./accounts.js";
 import type { Snapshot } from "./graph.js";
 
 // Cosmos DB rejects items over 2 MB, so very long email bodies are cut.
@@ -6,11 +7,20 @@ const MAX_BODY = 400_000;
 
 export type ItemType = "email" | "calendar";
 
+export type Mailbox = {
+  /** The account name in data/accounts.json. */
+  name: string;
+  provider: Provider;
+  /** The address that signed in. */
+  address: string;
+};
+
 export type AgendaItem = {
   id: string;
   type: ItemType;
-  source: "hotmail";
-  /** Microsoft Graph immutable ID. */
+  source: Provider;
+  mailbox: Mailbox;
+  /** Microsoft Graph immutable ID, or Gmail message ID or calendar and event ID. */
   sourceId: string;
   /** When the email was received or the calendar event starts, in UTC. */
   dateTime: string;
@@ -29,17 +39,18 @@ export interface ItemStore {
   replace(item: AgendaItem): Promise<void>;
 }
 
-export function toItems(snapshot: Snapshot): AgendaItem[] {
+export function toItems(snapshot: Snapshot, mailbox: Mailbox): AgendaItem[] {
   const item = (type: ItemType, sourceId: string, dateTime: string, data: object): AgendaItem => ({
-    // Graph IDs can contain characters that Cosmos DB does not allow in an ID.
-    id: hash(`hotmail|${type}|${sourceId}`),
+    // Source IDs can contain characters that Cosmos DB does not allow in an ID.
+    id: hash(`${mailbox.name}|${type}|${sourceId}`),
     type,
-    source: "hotmail",
+    source: mailbox.provider,
+    mailbox,
     sourceId,
     dateTime,
     fetchedAt: snapshot.pulledAt,
     updatedAt: snapshot.pulledAt,
-    contentHash: hash(JSON.stringify(data)),
+    contentHash: hash(JSON.stringify([mailbox, data])),
     data,
   });
   return [
