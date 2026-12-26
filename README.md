@@ -38,7 +38,7 @@ The app registration belongs to your Azure tenant. Nothing is registered in Hotm
 | Path | Contents |
 | --- | --- |
 | `src/func` | The Function App: code, tests and its Node.js and host configuration |
-| `infra` | Deployment script, Bicep template and parameter file |
+| `infra` | Deployment and app registration scripts, Bicep template and parameter file |
 | `deploy` | Script that publishes the Function App |
 
 ## Set up
@@ -51,7 +51,8 @@ root.
 
 You also need an Entra app registration for personal Microsoft accounts only, with
 the public client redirect URI `http://localhost` and the delegated permissions
-listed above. Its client ID goes in `infra/main.bicepparam`.
+listed above. Its client ID goes in `infra/main.bicepparam`. To create one, run
+`.\infra\register-app.ps1`, which prints the client ID.
 
 **1. Create the Azure resources**
 
@@ -65,6 +66,11 @@ $app = $out.functionAppName
 The script deploys `infra/main.bicep` with the parameters in `infra/main.bicepparam`
 to `rg-my-agenda` in the active Azure subscription, creating the group if needed.
 Change the client ID or region in the parameter file.
+
+The template includes a serverless Cosmos DB account with a `myag` database
+and an `items` container (partition key `/id`). The Function App and the person
+who deployed can read and write its data with Entra ID; account keys are disabled.
+The app gets the address in `COSMOS_ENDPOINT` but does not use it yet.
 
 **2. Sign in to Hotmail**
 

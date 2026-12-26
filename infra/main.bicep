@@ -1,4 +1,4 @@
-@description('Application (client) ID of the Entra app registration.')
+@description('Application (client) ID printed by register-app.ps1.')
 @minLength(36)
 @maxLength(36)
 param hotmailClientId string
@@ -18,7 +18,7 @@ var appStorageRoles = {
 }
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: 'stagenda'
+  name: 'stmyag'
   location: location
   sku: { name: 'Standard_LRS' }
   kind: 'StorageV2'
@@ -38,8 +38,39 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
   }
 }
 
+resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
+  name: 'cosmos-myag'
+  location: location
+  kind: 'GlobalDocumentDB'
+  properties: {
+    databaseAccountOfferType: 'Standard'
+    capabilities: [{ name: 'EnableServerless' }]
+    locations: [{ locationName: location, failoverPriority: 0 }]
+    consistencyPolicy: { defaultConsistencyLevel: 'Session' }
+    disableLocalAuth: true
+    minimalTlsVersion: 'Tls12'
+  }
+
+  resource database 'sqlDatabases' = {
+    name: 'myag'
+    properties: {
+      resource: { id: 'myag' }
+    }
+
+    resource items 'containers' = {
+      name: 'items'
+      properties: {
+        resource: {
+          id: 'items'
+          partitionKey: { paths: ['/id'], kind: 'Hash' }
+        }
+      }
+    }
+  }
+}
+
 resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
-  name: 'log-agenda'
+  name: 'log-myag'
   location: location
   properties: {
     sku: { name: 'PerGB2018' }
@@ -48,7 +79,7 @@ resource logs 'Microsoft.OperationalInsights/workspaces@2023-09-01' = {
 }
 
 resource insights 'Microsoft.Insights/components@2020-02-02' = {
-  name: 'appi-agenda'
+  name: 'appi-myag'
   location: location
   kind: 'web'
   properties: {
@@ -58,7 +89,7 @@ resource insights 'Microsoft.Insights/components@2020-02-02' = {
 }
 
 resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
-  name: 'plan-agenda'
+  name: 'plan-myag'
   location: location
   kind: 'functionapp'
   sku: { tier: 'FlexConsumption', name: 'FC1' }
@@ -66,7 +97,7 @@ resource plan 'Microsoft.Web/serverfarms@2024-04-01' = {
 }
 
 resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
-  name: 'func-agenda'
+  name: 'func-myag'
   location: location
   kind: 'functionapp,linux'
   identity: { type: 'SystemAssigned' }
@@ -79,6 +110,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'AzureWebJobsStorage__accountName', value: storage.name }
         { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: insights.properties.ConnectionString }
         { name: 'HOTMAIL_CLIENT_ID', value: hotmailClientId }
+        { name: 'COSMOS_ENDPOINT', value: cosmos.properties.documentEndpoint }
       ]
     }
     functionAppConfig: {
@@ -114,5 +146,29 @@ resource connectUserStorageAccess 'Microsoft.Authorization/roleAssignments@2022-
   }
 }
 
+// Cosmos DB data access has its own roles; this is the built-in Data Contributor.
+var cosmosDataContributor = '${cosmos.id}/sqlRoleDefinitions/00000000-0000-0000-0000-000000000002'
+
+resource appCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
+  parent: cosmos
+  name: guid(cosmos.id, functionApp.id, cosmosDataContributor)
+  properties: {
+    principalId: functionApp.identity.principalId
+    roleDefinitionId: cosmosDataContributor
+    scope: cosmos.id
+  }
+}
+
+resource connectUserCosmosAccess 'Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments@2024-11-15' = {
+  parent: cosmos
+  name: guid(cosmos.id, connectUserObjectId, cosmosDataContributor)
+  properties: {
+    principalId: connectUserObjectId
+    roleDefinitionId: cosmosDataContributor
+    scope: cosmos.id
+  }
+}
+
 output functionAppName string = functionApp.name
 output storageAccountName string = storage.name
+output cosmosAccountName string = cosmos.name
