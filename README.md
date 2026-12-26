@@ -249,12 +249,13 @@ Email and Calendar you can filter by mailbox (the tray icon), search, and open a
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
 an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
 icon at the start of the second row and tick any of **Action**, **Info** and **Clean** to show only emails with
-those [triage labels](#triage). **No Drawer**, ticked to begin with, leaves out emails in
-the Drawer folder or label; untick it to see them. The Home page's **Show all** button
-unticks it, to match its count. The date range shows **Today**, **3 days**, **7 days** or
+those [triage labels](#triage). The drawer icon beside it, **No Drawer**, is on to begin
+with: it leaves out emails in the Drawer folder or label, and its icon is struck through.
+Click it to see them. The Home page's **Show all** button turns it off, to match its
+count. The date range shows **Today**, **3 days**, **7 days** or
 **Custom dates**: Email looks at the last days and Calendar at the next ones, both
 including today. **Reset filters** (the circular arrow) puts the filters back to all mailboxes,
-no search, no categories, **No Drawer** ticked, any date and latest first. In Email, each email starts with a tag
+no search, no categories, **No Drawer** on, any date and latest first. In Email, each email starts with a tag
 naming its folder or label, such as **Inbox**. Folder tags and mailbox tags each have their
 own background colors. To save space, lists show addresses without their domain; point at one
 to see it whole.

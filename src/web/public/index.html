@@ -98,8 +98,9 @@
       <button id="new-event" type="button" data-only="calendar" disabled>New event</button>
     </form>
     <div class="toolbar">
-    <!-- A filter, so it is kept apart from the actions. Its boxes belong to the filter form. -->
-    <div class="hover-menu" data-only="email">
+    <!-- Filters, so they are kept apart from the actions. Their boxes belong to the filter form. -->
+    <div class="toolbar-filters" data-only="email">
+    <div class="hover-menu">
       <button id="category-filter" type="button" popovertarget="menu-category-filter" popovertargetaction="show" aria-label="Filter by category">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 8.5V19l-4 2v-8.5z" /></svg> ▾
       </button>
@@ -109,9 +110,13 @@
           <label><input name="category" type="checkbox" value="Action" form="filters" autocomplete="off"> Action</label>
           <label><input name="category" type="checkbox" value="Info" form="filters" autocomplete="off"> Info</label>
           <label><input name="category" type="checkbox" value="Clean" form="filters" autocomplete="off"> Clean</label>
-          <label class="apart"><input name="noDrawer" type="checkbox" value="true" form="filters" autocomplete="off" checked> No Drawer</label>
         </fieldset>
       </div>
+    </div>
+    <button id="drawer-filter" type="button" aria-pressed="true" aria-label="No Drawer" title="No Drawer: hide emails in Drawer">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M4 12h16M10 7.5h4M10 16.5h4" /><path class="slash" d="m2 2 20 20" /></svg>
+    </button>
+    <input name="noDrawer" type="checkbox" value="true" form="filters" autocomplete="off" checked hidden>
     </div>
     <div id="bulk" role="group" aria-label="Actions for selected items">
       <button type="button" class="menu-button" popovertarget="menu-agent" data-only="email" title="Process with agent" aria-label="Process with agent" disabled>

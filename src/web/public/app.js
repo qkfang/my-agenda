@@ -23,6 +23,7 @@ const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
 const agentStatus = document.querySelector("#agent-status");
 const categoryButton = document.querySelector("#category-filter");
+const drawerButton = document.querySelector("#drawer-filter");
 const categoryList = document.querySelector("#menu-category-filter");
 const mailboxButton = document.querySelector("#mailbox-filter");
 const mailboxList = document.querySelector("#menu-mailbox-filter");
@@ -1482,6 +1483,7 @@ function showType(type) {
   for (const node of agendaPage.querySelectorAll("[data-only]")) node.hidden = node.dataset.only !== type;
   // A disabled field is left out of the query.
   filters.elements.categories.disabled = type !== "email";
+  filters.elements.noDrawer.disabled = type !== "email";
   filters.elements.upcoming.disabled = type !== "calendar";
   filters.elements.q.placeholder = `Search subject, ${type === "email" ? "sender" : "place"}`;
   for (const option of filters.elements.range.options) {
@@ -1557,10 +1559,16 @@ function renderCategoryFilter() {
   categoryButton.classList.toggle("active", ticked.length > 0);
 }
 
+// The button stands for a hidden box in the filter form, so resetting the form covers it.
+function renderDrawerFilter() {
+  drawerButton.setAttribute("aria-pressed", filters.elements.noDrawer.checked);
+}
+
 // Never act on items chosen under a different filter.
 function filtersChanged(delay) {
   renderMailboxFilter();
   renderCategoryFilter();
+  renderDrawerFilter();
   showDates(filters);
   selected.clear();
   anchor = null;
@@ -1575,6 +1583,10 @@ filters.addEventListener("input", () => filtersChanged(250));
 
 // The boxes are outside the filter form's element, so its listener does not hear them.
 categoryList.addEventListener("input", () => filtersChanged(250));
+drawerButton.addEventListener("click", () => {
+  filters.elements.noDrawer.checked = !filters.elements.noDrawer.checked;
+  filtersChanged(0);
+});
 // The filter lists also open on hover, and stay open while the pointer is on them.
 for (const menu of document.querySelectorAll(".hover-menu")) {
   const popover = menu.querySelector("[popover]");
@@ -1717,6 +1729,7 @@ document.querySelector("#sign-out").hidden = ["localhost", "127.0.0.1"].includes
 // Before navigating, as a return from Microsoft carries its reply in the address.
 finishSignIn();
 renderCategoryFilter();
+renderDrawerFilter();
 navigate();
 loadMailboxes();
 // For the number waiting in the navigation; the Approvals page has already asked for it.
