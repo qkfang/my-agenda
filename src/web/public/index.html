@@ -13,6 +13,7 @@
     <a href="#calendar">Calendar</a>
     <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
+    <a id="sign-out" href="/.auth/logout?post_logout_redirect_uri=/" hidden>Sign out</a>
   </nav>
   <div id="agenda-page" class="page">
   <header>
@@ -27,22 +28,41 @@
         <option value="newest">Latest first</option>
         <option value="oldest">Earliest first</option>
       </select>
+      <fieldset class="categories" name="categories" aria-label="Category" data-only="email">
+        <span>Category:</span>
+        <label><input name="category" type="checkbox" value="Action"> Action</label>
+        <label><input name="category" type="checkbox" value="Info"> Info</label>
+        <label><input name="category" type="checkbox" value="Clean"> Clean</label>
+      </fieldset>
       <label data-only="calendar"><input name="upcoming" type="checkbox" value="true"> From now on</label>
       <button id="reset-filters" type="button">Reset filters</button>
       <button id="new-event" type="button" data-only="calendar" disabled>New event</button>
     </form>
     <div id="bulk" role="group" aria-label="Actions for selected items">
-      <label><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled>
-        <span id="selected-count">Select all</span></label>
       <button id="bulk-agent" type="button" data-only="email" disabled>Process with agent</button>
-      <button type="button" data-only="email" data-action="read" data-value="true" disabled>Mark read</button>
-      <button type="button" data-only="email" data-action="read" data-value="false" disabled>Mark unread</button>
-      <button type="button" data-only="email" data-action="flag" data-value="true" disabled>Flag</button>
-      <button type="button" data-only="email" data-action="flag" data-value="false" disabled>Remove flag</button>
-      <form id="bulk-category" data-only="email">
-        <input name="category" placeholder="Category" aria-label="Category to add to selected emails" maxlength="100" required disabled>
-        <button disabled>Add category</button>
-      </form>
+      <button type="button" class="menu-button" popovertarget="menu-read" data-only="email" title="Mark read or unread" aria-label="Mark read or unread" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" /><path d="m3 7 9 6 9-6" /></svg> ▾
+      </button>
+      <div id="menu-read" class="options" popover>
+        <button type="button" data-action="read" data-value="true">Mark read</button>
+        <button type="button" data-action="read" data-value="false">Mark unread</button>
+      </div>
+      <button type="button" class="menu-button" popovertarget="menu-flag" data-only="email" title="Flag or remove flag" aria-label="Flag or remove flag" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4h13l-3 4.5 3 4.5H5" /></svg> ▾
+      </button>
+      <div id="menu-flag" class="options" popover>
+        <button type="button" data-action="flag" data-value="true">Flag</button>
+        <button type="button" data-action="flag" data-value="false">Remove flag</button>
+      </div>
+      <button type="button" class="menu-button" popovertarget="menu-category" data-only="email" title="Set category" aria-label="Set category" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h8l10 10-8 8L3 11z" /><circle cx="7.5" cy="7.5" r="1" /></svg> ▾
+      </button>
+      <div id="menu-category" class="options" popover>
+        <button type="button" data-action="category" data-value="Action">Action</button>
+        <button type="button" data-action="category" data-value="Info">Info</button>
+        <button type="button" data-action="category" data-value="Clean">Clean</button>
+        <button type="button" data-action="category" data-value="">None</button>
+      </div>
       <form id="bulk-move" data-only="email">
         <select name="folder" aria-label="Folder for selected emails" required disabled>
           <option value="">Move to…</option>
@@ -56,7 +76,11 @@
   </header>
   <main>
     <section id="list" aria-label="Items">
-      <p id="status" role="status"></p>
+      <div class="summary">
+        <label class="check"><input id="select-all" type="checkbox" aria-label="Select all shown items" disabled></label>
+        <p id="status" role="status"></p>
+        <span id="selected-count"></span>
+      </div>
       <ul id="items"></ul>
       <button id="more" type="button" hidden>Load more</button>
     </section>

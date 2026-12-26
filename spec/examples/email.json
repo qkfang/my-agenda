@@ -30,7 +30,8 @@
     "decision": "Info",
     "reasoning": "A booking confirmation with nothing to do.",
     "label": "Info",
-    "model": "gpt-5.4",
+    "model": "gpt-5.6-sol",
+    "sessionId": "3f9c1a7b5d2e4f60a8b1c4d7e9f0a2b3",
     "decidedAt": "2026-12-26T01:00:00.000Z"
   }
 }

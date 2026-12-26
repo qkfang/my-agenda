@@ -22,8 +22,9 @@ flowchart LR
   Y[You, signed in with Entra ID] --> W
 ```
 
-You sign in to each mailbox once from your own computer. The Function App then
-refreshes the sign-in by itself on every pull.
+You sign in to each mailbox once, from the app's [Control plane](#control-plane) or
+your own computer. The Function App then refreshes the sign-in by itself on every
+pull.
 
 | Path | Contents |
 | --- | --- |
@@ -221,13 +222,20 @@ app settings.
 
 ## Web app
 
-Open <https://web-myag.azurewebsites.net> and sign in with the account you deployed
-with. Only that account is allowed. The bar at the top switches between **Email**,
+Open <https://web-myag.azurewebsites.net>. When no one is signed in it shows a login
+screen: choose **Sign in with Microsoft** and use the account you deployed with. Only
+that account is allowed. **Sign out**, at the right of the top bar, returns you to the
+login screen; a local server has no sign-in, so it shows neither. After updating from a
+version without the login screen, run `deploy.ps1` and publish the web app.
+
+The bar at the top switches between **Email**,
 **Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
 Email and Calendar you can filter by mailbox, search, and open any record to see all
-its fields and JSON. Calendar can also show only upcoming events. **Reset filters**
-puts the filters back to all mailboxes, no search and latest first. In Email, each
-mailbox's tag has its own background color.
+its fields and JSON. Calendar can also show only upcoming events. In Email, tick
+**Action**, **Info** or **Clean** to show only emails with any of those
+[triage labels](#triage). **Reset filters** puts the filters back to all mailboxes,
+no search, no categories and latest first. In Email, each mailbox's tag has its own
+background color.
 
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
@@ -238,6 +246,19 @@ Lists every mailbox in `accounts.json` with when it was last fetched and whether
 latest pull worked. **Pull now** fetches one mailbox straight away, and **Pull all**
 does each in turn. A mailbox shows **Never** until it is pulled successfully.
 
+**Sign in** connects an Outlook or Microsoft 365 mailbox, or renews its sign-in: it
+opens Microsoft's sign-in page, returns to the Control plane and pulls the mailbox.
+The Function App saves the tokens in Key Vault. Signing in to a different account
+from the one the mailbox was pulled from changes nothing.
+
+- The app registration needs `http://localhost` and
+  `https://web-myag.azurewebsites.net/` as public client redirect URIs. The register
+  scripts add them to apps they create. For an older app, run
+  `az ad app update --id <client ID> --public-client-redirect-uris http://localhost https://web-myag.azurewebsites.net/`.
+- On your computer, open the app as `http://localhost`, not `127.0.0.1`.
+- Gmail mailboxes are still signed in with `register-gmail.ps1`, as Google's desktop
+  sign-in cannot return to a hosted page.
+- A new mailbox is still added with its [register script](#mailboxes).
 **Triage with agent** starts a session of the [email agent](#email-agent) for that
 mailbox. It labels up to 20 of the newest emails that have no `Action`, `Info` or
 `Clean` label, and the row shows how many got each.
@@ -258,8 +279,11 @@ agent buttons also need the [agent deployed](#deploy-it).
 | Email | Mark read or unread, flag (Gmail star), add or remove categories, move to a folder, delete |
 | Calendar | Create, edit and delete events |
 
-To change several items at once, tick their checkboxes in the list, or **Select all**
-for those shown, then use the actions below the search bar. Ctrl-click (Cmd-click on a
+To change several items at once, tick their checkboxes in the list, or the one beside
+the shown count to select all of those shown (the count of ticked items appears there
+too), then use the actions below the search bar. The envelope, flag and tag icons open
+the read, flag and category choices. Choosing a category replaces any other of
+**Action**, **Info** and **Clean**, and **None** removes all three. Ctrl-click (Cmd-click on a
 Mac) an item to add or remove just that one without opening it. Shift-click a checkbox
 or an item to select everything from the last one you clicked to it; Shift-clicking a
 ticked checkbox unticks the range instead. **Move** needs all selected emails to be in
@@ -281,8 +305,9 @@ Nothing sends mail or invitations:
   later changes to it are not picked up.
 
 A mailbox must allow changes first. Sign-ins made before this feature, or a
-"Sign in to this mailbox again" message, are fixed by registering it again with the
-script for its type and its name in `accounts.json`:
+"Sign in to this mailbox again" message, are fixed with **Sign in** on the
+[Control plane](#control-plane), or by registering it again with the script for its
+type and its name in `accounts.json`:
 
 ```powershell
 .\script\register-outlook.ps1 -Name hotmail-qkfang
@@ -393,6 +418,7 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
 | `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |
+| `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
 | `POST /api/triage` | Start an [agent session](#agent-input) that triages emails; returns its run ID at once |
 | `GET /api/triage/<id>` | The run's `status`, and its `report` when completed |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
@@ -441,7 +467,10 @@ triage label.
 
 To check its work, open an email in the web app and expand **Full record (JSON)**,
 or query Cosmos DB. The [`agent` node](spec/README.md) holds the decision, the
-reasoning, the label, the model and the time.
+reasoning, the label, the model, the time and the `sessionId` of the hosted agent
+session that did the review. To read that session's logs, run
+`azd ai agent monitor --session-id <sessionId>`; Foundry deletes a session after
+30 days without use.
 
 - It reviews 20 emails at a time (ask for up to 50) and says how many remain. Ask it
   to continue for the rest. Each email is one model request from your Copilot plan.
@@ -599,8 +628,8 @@ snapshots are saved. `npm test` in `src/func` or `src/web` needs only `npm ci`.
 ## Good to know
 
 - **Signing in again:** if you change your password, revoke access or leave the app
-  stopped for months, that mailbox returns HTTP 409. Register it again under the same
-  name.
+  stopped for months, that mailbox returns HTTP 409. Choose **Sign in** on the
+  Control plane (for Gmail, register it again under the same name).
 - **Tokens:** the Key Vault `kv-myag` holds the sign-ins, which can read and
   change your mailboxes, and the email agent's GitHub token. The template gives the
   Function App, the person in `connectUserObjectId` and whoever deploys it, including

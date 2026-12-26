@@ -73,7 +73,8 @@ class TriageTest(unittest.IsolatedAsyncioTestCase):
         app = web.Application()
         app.router.add_post("/api/actions", actions)
         async with TestServer(app) as server:
-            settings = {"FUNCTION_URL": str(server.make_url("/")), "FUNCTION_KEY": "key"}
+            settings = {"FUNCTION_URL": str(server.make_url("/")), "FUNCTION_KEY": "key",
+                        "FOUNDRY_AGENT_SESSION_ID": "vm-1"}
             with mock.patch.dict(os.environ, settings), mock.patch.object(triage, "container", lambda *_: emails):
                 return await triage.triage(model, model, limit, EmailFilter(unlabelled_only=True)), posted
 
@@ -81,7 +82,7 @@ class TriageTest(unittest.IsolatedAsyncioTestCase):
         model = Model(reply='{"label": "clean", "reason": "An advert.\\nFor shoes."}')
         report, posted = await self.run_triage(Emails(("a", "home"), ("b", "home"), ("c", "home")), model, limit=2)
 
-        note = {"name": "email-agent", "reasoning": "An advert. For shoes.", "model": "gpt-x"}
+        note = {"name": "email-agent", "reasoning": "An advert. For shoes.", "model": "gpt-x", "sessionId": "vm-1"}
         self.assertEqual(
             posted[0],
             ("key", {"type": "email", "action": "addCategory", "id": "a", "category": "Clean", "agent": note}),

@@ -6,6 +6,8 @@ export interface Filter {
   type?: "email" | "calendar";
   mailbox?: string;
   search?: string;
+  /** Only emails with at least one of these categories, ignoring case. */
+  categories?: string[];
   /** Only items at or after this UTC time. */
   from?: string;
   order: "newest" | "oldest";
@@ -34,6 +36,13 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   if (filter.type) add("c.type = @type", "@type", filter.type);
   if (filter.mailbox) add("c.mailbox.name = @mailbox", "@mailbox", filter.mailbox);
   if (filter.from) add("c.dateTime >= @from", "@from", filter.from);
+  if (filter.categories) {
+    const any = filter.categories.map((value, index) => {
+      parameters.push({ name: `@category${index}`, value });
+      return `STRINGEQUALS(label, @category${index}, true)`;
+    });
+    where.push(`EXISTS(SELECT VALUE label FROM label IN c.data.categories WHERE ${any.join(" OR ")})`);
+  }
   if (filter.search) {
     const fields = ['c.data.subject', 'c.data.preview', 'c.data.location', 'c.data["from"].name',
       'c.data["from"].address'];

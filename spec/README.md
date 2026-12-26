@@ -15,7 +15,7 @@
   in `src/func/src/queue.ts`.
 - A completed action updates the item. Deleting an email or event removes its item.
 - `agent` is added to an email when the [email agent](../src/email-agent) labels it,
-  with its decision, reasoning and the label. The Function App writes it
+  with its decision, reasoning, the label and the hosted agent session. The Function App writes it
   (`src/func/src/actions.ts`); pulls keep it. It stays if you later change the
   email's labels, and a new review replaces it.
 - Optional fields are left out when the mail service does not return them.

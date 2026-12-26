@@ -23,13 +23,30 @@ async function start(options) {
 test("when hosted, only the allowed signed-in user gets the page or data", async () => {
   const base = await start({ hosted: true, allowedUserId: "me" });
   for (const path of ["/", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals"]) {
-    for (const headers of [{}, { "x-ms-client-principal-id": "someone" }]) {
-      assert.equal((await fetch(base + path, { headers })).status, 403, path);
-    }
+    const other = { "x-ms-client-principal-id": "someone" };
+    assert.equal((await fetch(base + path, { headers: other })).status, 403, path);
     assert.equal((await fetch(base + path, { headers: { "x-ms-client-principal-id": "me" } })).status, 200, path);
   }
   const unconfigured = await start({ hosted: true });
-  assert.equal((await fetch(unconfigured, { headers: { "x-ms-client-principal-id": "" } })).status, 403);
+  assert.equal((await fetch(unconfigured, { headers: { "x-ms-client-principal-id": "someone" } })).status, 403);
+});
+
+test("when hosted, visitors who are not signed in get only the login screen", async () => {
+  const functionApp = { url: "https://func.example", key: "secret", fetch: async () => assert.fail("must not call") };
+  const base = await start({ hosted: true, allowedUserId: "me", functionApp });
+
+  const login = await fetch(base);
+  assert.equal(login.status, 200);
+  assert.match(await login.text(), /href="\/\.auth\/login\/aad\?/);
+  assert.equal((await fetch(`${base}/style.css`)).status, 200);
+
+  for (const path of ["/app.js", "/api/items", `/api/items/email/${id}`, "/api/mailboxes", "/api/approvals",
+    "/api/control/mailboxes", "/api/options?mailbox=home", "/constructor"]) {
+    assert.equal((await fetch(base + path)).status, 401, path);
+  }
+  const post = await fetch(`${base}/api/actions`,
+    { method: "POST", headers: { "Content-Type": "application/json", Origin: base }, body: "{}" });
+  assert.equal(post.status, 401);
 });
 
 test("serves only the listed files and well-formed record requests", async () => {
@@ -153,4 +170,8 @@ test("filters are passed to Cosmos DB as parameters", () => {
     "@from": "2026-12-26T01:02:03Z", "@search": "x' OR 1=1",
   });
   assert.ok(!listQuery(parseFilter(new URLSearchParams({ type: "bad" }))).query.includes("WHERE"));
+
+  const labelled = listQuery(parseFilter(new URLSearchParams("category=Clean&category=Action&category=Other")));
+  assert.match(labelled.query, /FROM label IN c\.data\.categories WHERE [^)]*@category0, true\) OR [^)]*@category1, true\)\)/);
+  assert.deepEqual(labelled.parameters.slice(2).map(({ value }) => value), ["Action", "Clean"]);
 });

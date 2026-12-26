@@ -68,6 +68,10 @@
           "description": "The category or Gmail label added to the email. An existing Gmail label keeps its capitalisation."
         },
         "model": { "type": "string", "description": "Copilot model that decided, when reported." },
+        "sessionId": {
+          "type": "string",
+          "description": "Foundry hosted agent session (agent_session_id) whose sandbox VM made the decision. Absent for local runs."
+        },
         "decidedAt": { "$ref": "#/$defs/time", "description": "When the label was added." }
       }
     },

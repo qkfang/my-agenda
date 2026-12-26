@@ -84,6 +84,10 @@ async def _classify(classifier: GitHubCopilotAgent, client: CopilotClient, email
     # The mail service rejects control characters and very long values.
     reasoning = " ".join("".join(c if c.isprintable() else " " for c in reason).split())[:500]
     note = {"name": "email-agent", "reasoning": reasoning}
+    # The hosted session's sandbox, for finding its logs and files. Foundry sets it, so local runs have none.
+    session_id = os.environ.get("FOUNDRY_AGENT_SESSION_ID")
+    if session_id:
+        note["sessionId"] = session_id
     model = (response.additional_properties or {}).get("model")
     if model:
         note["model"] = model

@@ -17,6 +17,8 @@ export type AgentReview = {
   /** The category as it was added to the email. */
   label: string;
   model?: string;
+  /** The hosted agent session, and so the sandbox VM, that made the decision. */
+  sessionId?: string;
   decidedAt: string;
 };
 

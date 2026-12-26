@@ -163,10 +163,10 @@ test("records an agent's decision on the item, with the label as the mailbox has
     ["GET", /messages\/m1$/, { labelIds: ["INBOX", "Label_1"] }],
   );
   const request = { type: "email", action: "addCategory", id: store.email.id, category: "Clean",
-    agent: { name: "email-agent", reasoning: "An advert.", model: "gpt-x" } };
+    agent: { name: "email-agent", reasoning: "An advert.", model: "gpt-x", sessionId: "s1" } };
 
   const { item } = await run(store, googleWriter("token", options), request);
-  assert.deepEqual(item.agent, { name: "email-agent", reasoning: "An advert.", model: "gpt-x",
+  assert.deepEqual(item.agent, { name: "email-agent", reasoning: "An advert.", model: "gpt-x", sessionId: "s1",
     decision: "Clean", label: "clean", decidedAt: "2026-12-26T05:00:00.000Z" });
   assert.deepEqual(store.saved.get(store.email.id).agent, item.agent);
   assert.throws(() => parseAction({ ...request, category: "Travel" }), (error) => error.status === 400);

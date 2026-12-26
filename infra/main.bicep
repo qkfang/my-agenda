@@ -276,10 +276,10 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
     name: 'authsettingsV2'
     properties: {
       platform: { enabled: true }
+      // Visitors who are not signed in reach the server, which shows them only the login screen.
       globalValidation: {
-        requireAuthentication: true
-        unauthenticatedClientAction: 'RedirectToLoginPage'
-        redirectToProvider: 'azureactivedirectory'
+        requireAuthentication: false
+        unauthenticatedClientAction: 'AllowAnonymous'
       }
       identityProviders: {
         azureActiveDirectory: {

@@ -4,7 +4,7 @@ import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox } from "./it
 import type { EventInput, Place, Writer } from "./writer.js";
 
 /** Sent by an agent with the category it chose. */
-export type AgentNote = Pick<AgentReview, "name" | "reasoning" | "model">;
+export type AgentNote = Pick<AgentReview, "name" | "reasoning" | "model" | "sessionId">;
 
 export type Action =
   | { type: "email"; action: "read" | "flag"; id: string; value: boolean }
@@ -59,12 +59,13 @@ function eventInput(value: unknown): EventInput {
 }
 
 function agentNote(value: unknown, category: string): AgentNote {
-  const { name, reasoning, model } = (value ?? {}) as Record<string, unknown>;
+  const { name, reasoning, model, sessionId } = (value ?? {}) as Record<string, unknown>;
   if (!TRIAGE_LABELS.includes(category)) throw invalid(`an agent's "category" is one of ${TRIAGE_LABELS.join(", ")}`);
   return {
     name: text(name, "agent.name", 60),
     reasoning: text(reasoning, "agent.reasoning", 1000, 0),
     ...(model !== undefined && { model: text(model, "agent.model", 100) }),
+    ...(sessionId !== undefined && { sessionId: text(sessionId, "agent.sessionId", 200) }),
   };
 }
 

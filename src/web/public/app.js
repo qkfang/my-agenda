@@ -14,7 +14,6 @@ const pullAll = document.querySelector("#pull-all");
 const bulk = document.querySelector("#bulk");
 const selectAll = document.querySelector("#select-all");
 const selectedCount = document.querySelector("#selected-count");
-const bulkCategory = document.querySelector("#bulk-category");
 const bulkMove = document.querySelector("#bulk-move");
 const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
@@ -24,6 +23,7 @@ const agentStatus = document.querySelector("#agent-status");
 const AGENT_BATCH = 50;
 const POLL_EVERY = 3_000;
 const POLL_FOR = 20 * 60_000;
+const TRIAGE_LABELS = ["Action", "Info", "Clean"];
 // The latest agent run started for each mailbox from this page.
 const agentRuns = new Map();
 let agentBusy = false;
@@ -95,7 +95,11 @@ async function api(path, body) {
   const response = await fetch(path, body === undefined
     ? { headers: { Accept: "application/json" } }
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  if (response.status === 401) throw new Error("Signed out. Reload the page.");
+  if (response.status === 401) {
+    // The session has ended, and reloading shows the login screen.
+    location.reload();
+    throw new Error("Signed out.");
+  }
   const value = await response.json().catch(() => undefined);
   // A failed pull reports its reason per mailbox.
   if (!response.ok) throw new Error(value?.error ?? value?.accounts?.[0]?.error ?? `HTTP ${response.status}`);
@@ -231,8 +235,8 @@ function renderBulk() {
   selectAll.disabled = items.size === 0;
   selectAll.checked = chosen > 0 && chosen === items.size;
   selectAll.indeterminate = chosen > 0 && chosen < items.size;
-  selectedCount.textContent = chosen ? `${chosen} selected` : "Select all";
-  for (const control of [...bulk.querySelectorAll("[data-action]"), ...bulkCategory.elements]) {
+  selectedCount.textContent = chosen ? `${chosen} selected` : "";
+  for (const control of bulk.querySelectorAll("[data-action], .menu-button")) {
     control.disabled = bulkBusy || emails.length === 0;
   }
   bulkDelete.disabled = bulkBusy || chosen === 0;
@@ -340,20 +344,35 @@ function removeRow(id) {
   status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
 }
 
-/** Sends one change for each target in turn, so one failure does not stop the others. */
+/** An email has one triage label, so choosing one removes the others. "" removes them all. */
+function categoryChanges(item, category) {
+  const others = (item.categories ?? []).filter((name) => name.toLowerCase() !== category.toLowerCase() &&
+    TRIAGE_LABELS.some((label) => label.toLowerCase() === name.toLowerCase()));
+  return [
+    ...(category ? [{ action: "addCategory", category }] : []),
+    ...others.map((name) => ({ action: "removeCategory", category: name })),
+  ];
+}
+
+/** Sends each target's changes in turn, so one failure does not stop the others. */
 async function bulkAct(targets, change) {
   if (bulkBusy || targets.length === 0) return;
   bulkBusy = true;
   renderBulk();
   const failures = [];
   let queued = 0;
-  for (const [index, { id, type }] of targets.entries()) {
+  for (const [index, target] of targets.entries()) {
+    const { id, type } = target;
     bulkStatus.textContent = `Saving ${index + 1} of ${targets.length}…`;
     try {
-      const result = await api("/api/actions", { type, id, ...change });
-      if (result.item) replaceRow(result.item);
-      else if (result.deleted) removeRow(id);
-      else queued++;
+      let waiting = false;
+      for (const each of typeof change === "function" ? change(target) : [change]) {
+        const result = await api("/api/actions", { type, id, ...each });
+        if (result.item) replaceRow(result.item);
+        else if (result.deleted) removeRow(id);
+        else waiting = true;
+      }
+      if (waiting) queued++;
     } catch (error) {
       failures.push(error.message);
     }
@@ -1066,6 +1085,7 @@ function showType(type) {
   filters.elements.type.value = type;
   for (const node of agendaPage.querySelectorAll("[data-only]")) node.hidden = node.dataset.only !== type;
   // A disabled field is left out of the query.
+  filters.elements.categories.disabled = type !== "email";
   filters.elements.upcoming.disabled = type !== "calendar";
   filters.elements.q.placeholder = `Search subject, ${type === "email" ? "sender" : "place"}`;
   selected.clear();
@@ -1140,13 +1160,15 @@ selectAll.addEventListener("change", () => {
   renderBulk();
 });
 for (const control of bulk.querySelectorAll("[data-action]")) {
-  control.addEventListener("click", () => bulkAct(selection("email"),
-    { action: control.dataset.action, value: control.dataset.value === "true" }));
+  control.addEventListener("click", () => {
+    // Closed here, because a button disabled by its own click no longer closes a popover.
+    control.closest("[popover]").hidePopover();
+    const { action, value } = control.dataset;
+    bulkAct(selection("email"), action === "category"
+      ? (item) => categoryChanges(item, value)
+      : { action, value: value === "true" });
+  });
 }
-bulkCategory.addEventListener("submit", (event) => {
-  event.preventDefault();
-  bulkAct(selection("email"), { action: "addCategory", category: bulkCategory.elements.category.value });
-});
 bulkMove.addEventListener("submit", (event) => {
   event.preventDefault();
   bulkAct(selection("email"), { action: "move", folderId: bulkMove.elements.folder.value });
@@ -1178,6 +1200,9 @@ selectFailed.addEventListener("change", () => {
   renderFailed();
 });
 retrySelected.addEventListener("click", () => retry(failedEntries.filter(({ id }) => selectedFailed.has(id))));
+
+// A local server has no sign-in to leave.
+document.querySelector("#sign-out").hidden = ["localhost", "127.0.0.1"].includes(location.hostname);
 
 // Before navigating, as a return from Microsoft carries its reply in the address.
 finishSignIn();

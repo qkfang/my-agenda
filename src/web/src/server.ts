@@ -6,10 +6,17 @@ import { cosmosStore } from "./store.js";
 import type { Filter, Store } from "./store.js";
 
 const PAGE_SIZE = 50;
+// The labels that email triage adds.
+const CATEGORIES = ["Action", "Info", "Clean"];
 const FILES: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
+};
+// All that is served when no one is signed in.
+const LOGIN_FILES: typeof FILES = {
+  "/": ["login.html", "text/html; charset=utf-8"],
+  "/style.css": FILES["/style.css"]!,
 };
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
@@ -78,15 +85,21 @@ function json(response: ServerResponse, status: number, value: unknown) {
   send(response, status, JSON.stringify(value), "application/json; charset=utf-8");
 }
 
+async function sendFile(response: ServerResponse, [file, type]: [string, string]) {
+  send(response, 200, await readFile(new URL(`../public/${file}`, import.meta.url)), type);
+}
+
 export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
   const type = query.get("type");
   const mailbox = query.get("mailbox");
   const search = query.get("q")?.trim().slice(0, 100);
   const upcoming = query.get("upcoming") === "true";
+  const categories = CATEGORIES.filter((name) => query.getAll("category").includes(name));
   return {
     ...((type === "email" || type === "calendar") && { type }),
     ...(mailbox && { mailbox }),
     ...(search && { search }),
+    ...(categories.length > 0 && { categories }),
     ...(upcoming && { from: `${now.toISOString().slice(0, 19)}Z` }),
     order: query.get("order") === "oldest" ? "oldest" : "newest",
     offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
@@ -95,8 +108,13 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
 }
 
 async function handle(request: IncomingMessage, response: ServerResponse, store: Store, options: Options) {
-  if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const url = new URL(request.url ?? "/", "http://localhost");
+  // App Service lets visitors who are not signed in through, without this header.
+  if (options.hosted && !request.headers["x-ms-client-principal-id"]) {
+    const page = request.method === "GET" && Object.hasOwn(LOGIN_FILES, url.pathname) && LOGIN_FILES[url.pathname];
+    return page ? sendFile(response, page) : json(response, 401, { error: "Sign in to continue." });
+  }
+  if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
     "/api/control/connect", "/api/control/connect/finish"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
@@ -128,9 +146,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
   }
 
   const file = Object.hasOwn(FILES, url.pathname) ? FILES[url.pathname] : undefined;
-  if (file) {
-    return send(response, 200, await readFile(new URL(`../public/${file[0]}`, import.meta.url)), file[1]);
-  }
+  if (file) return sendFile(response, file);
   if (url.pathname === "/api/mailboxes") return json(response, 200, await store.mailboxes());
   if (url.pathname === "/api/approvals") return json(response, 200, await store.approvals());
   if (url.pathname === "/api/items") {
