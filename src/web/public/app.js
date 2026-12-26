@@ -241,10 +241,8 @@ function accountTag(item) {
   const full = item.mailbox.address || item.mailbox.name;
   const tag = element("span", shortAddress(full), "tag account");
   tag.title = full;
-  if (item.type === "email") {
-    tag.dataset.mailbox = item.mailbox.name;
-    colorMailbox(tag);
-  }
+  tag.dataset.mailbox = item.mailbox.name;
+  colorMailbox(tag);
   return tag;
 }
 

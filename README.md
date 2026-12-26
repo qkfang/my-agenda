@@ -272,12 +272,14 @@ Click it to see them. The Home page's **Show all** button turns it off, to match
 count. The date range (the calendar icon in the second row, after the funnel in Email) offers
 **Any date**, **Today**, **3 days**, **7 days**, **30 days** (the default) and **Custom
 dates**: Email looks at the last days and Calendar at the next ones, both including today.
+Calendar also has **From now on**, ticked by default, which hides events that have already
+started, including today's all-day ones; untick it to see them.
 **Reset filters** (the circular arrow) puts
 the filters back to all mailboxes, no search, no categories, **No Drawer** on, the last or
-next 30 days and, in Email, latest first. Calendar always lists events by start time, with
+next 30 days, **From now on** ticked and, in Email, latest first. Calendar always lists events by start time, with
 those furthest in the future last. In Email, each email starts with a tag
-naming its folder or label, such as **Inbox**. Folder tags and mailbox tags each have their
-own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
+naming its folder or label, such as **Inbox**. Folder tags, and the mailbox tags on emails and
+events, each have their own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
 
 ### Tag colors
