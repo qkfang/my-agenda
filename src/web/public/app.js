@@ -17,13 +17,14 @@ const selectedCount = document.querySelector("#selected-count");
 const bulkMove = document.querySelector("#bulk-move");
 const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
-const bulkAgent = document.querySelector("#bulk-agent");
 const agentStatus = document.querySelector("#agent-status");
 
 const AGENT_BATCH = 50;
 const POLL_EVERY = 3_000;
 const POLL_FOR = 20 * 60_000;
 const TRIAGE_LABELS = ["Action", "Info", "Clean"];
+// What each choice in the agent menu runs, for the emails matching a filter.
+const AGENTS = { email: runTriage };
 // The latest agent run started for each mailbox from this page.
 const agentRuns = new Map();
 let agentBusy = false;
@@ -240,7 +241,10 @@ function renderBulk() {
     control.disabled = bulkBusy || emails.length === 0;
   }
   bulkDelete.disabled = bulkBusy || chosen === 0;
-  bulkAgent.disabled = bulkBusy || agentBusy || emails.length === 0;
+  // One agent run at a time, whether started from the toolbar or the open email.
+  if (agentBusy) bulk.querySelector('[popovertarget="menu-agent"]').disabled = true;
+  const recordAgent = detail.querySelector('[popovertarget="record-menu-agent"]');
+  if (recordAgent) recordAgent.disabled = agentBusy;
   renderFolders(emails);
 }
 
@@ -275,29 +279,36 @@ function triageSummary({ matched, counts, failed, remaining, stopped }) {
   ].filter(Boolean).join(" ");
 }
 
-async function processSelected() {
-  const emails = selection("email");
-  if (agentBusy || emails.length === 0) return;
-  if (emails.length > AGENT_BATCH) {
+/** Shows how the agent is doing in the toolbar, and on the open email if the agent has it. */
+function agentSays(text, ids) {
+  agentStatus.textContent = text;
+  if (ids.includes(shownId)) detail.querySelector(".message").textContent = text;
+}
+
+async function processWithAgent(agent, ids) {
+  if (agentBusy || ids.length === 0) return;
+  if (ids.length > AGENT_BATCH) {
     agentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
     return;
   }
-  const ids = emails.map((item) => item.id);
   agentBusy = true;
   renderBulk();
-  agentStatus.textContent = `Agent is processing ${ids.length} email(s)…`;
+  agentSays(`Agent is processing ${ids.length} email(s)…`, ids);
+  let summary;
   try {
-    agentStatus.textContent = triageSummary(await runTriage({ ids }));
+    summary = triageSummary(await AGENTS[agent]({ ids }));
   } catch (error) {
-    agentStatus.textContent = `Agent: ${error.message}`;
+    summary = `Agent: ${error.message}`;
   }
+  agentSays(summary, ids);
   // Show the new labels, including any added before a failure.
-  for (const id of ids.filter((each) => items.has(each))) {
+  for (const id of ids.filter((each) => items.has(each) || each === shownId)) {
     try {
       const record = await api(`/api/items/email/${id}`);
       if (items.has(id)) replaceRow(record);
+      if (id === shownId && !detail.hidden) show(record, summary);
     } catch {
-      // The row keeps its old labels until the list is reloaded.
+      // The old labels stay until the list is reloaded.
     }
   }
   agentBusy = false;
@@ -494,11 +505,14 @@ function emailActions(record) {
     folder.replaceChildren(new Option("Move to…", ""), ...folders.map((item) => new Option(item.name, item.id)));
   }).catch((error) => folder.replaceChildren(new Option(`No folders: ${error.message}`, "")));
 
+  const agent = recordMenu("agent", (value) => processWithAgent(value, [id]));
+  agent[0].disabled = agentBusy;
   const flag = recordMenu("flag", (value) => change("flag", { value: value === "true" }));
   if (data.isFlagged) flag[0].classList.add("flag");
 
   const toolbar = element("div", undefined, "row");
   toolbar.append(
+    ...agent,
     ...recordMenu("read", (value) => change("read", { value: value === "true" })),
     ...flag,
     ...recordMenu("category", (value) => {
@@ -717,17 +731,29 @@ function tabs(entries) {
   return [bar, ...made.map(({ panel }) => panel)];
 }
 
-/** The saved text, replaced by the email's HTML from the mailbox when it has any. */
+/** The saved text, replaced by the email's HTML from the mailbox when it has any, with a bar while that loads. */
 function emailBody(record) {
+  const loading = element("progress", undefined, "loading");
+  loading.setAttribute("aria-label", "Loading the formatted email");
   const text = element("pre", record.data.body || record.data.preview || "", "body");
   const frame = element("iframe", undefined, "rich-body");
   // Without allow-scripts the sender's code never runs; the same origin lets this page size the frame.
   frame.setAttribute("sandbox", "allow-same-origin allow-popups allow-popups-to-escape-sandbox");
   frame.title = "Email body";
   frame.src = `/api/items/email/${record.id}/html`;
-  frame.addEventListener("load", () => {
+  // The frame's load event waits for the images too, so also watch for the HTML itself.
+  const watch = setInterval(reveal, 100);
+  function done() {
+    clearInterval(watch);
+    loading.remove();
+  }
+  function reveal() {
+    // Another record replaced this one.
+    if (!frame.isConnected) return done();
     const page = frame.contentDocument;
-    if (!page?.querySelector('meta[name="rich-email"]')) return frame.remove();
+    // Still the blank page, or the HTML is still arriving.
+    if (!page || page.readyState === "loading" || !page.querySelector('meta[name="rich-email"]')) return;
+    done();
     for (const link of page.querySelectorAll("a[href], area[href]")) {
       link.target = link.getAttribute("href").startsWith("#") ? "_self" : "_blank";
       link.rel = "noopener noreferrer";
@@ -739,8 +765,17 @@ function emailBody(record) {
     new ResizeObserver(() => {
       frame.style.height = `${root.offsetHeight + (root.scrollWidth > root.clientWidth ? 20 : 0)}px`;
     }).observe(root);
+  }
+  frame.addEventListener("load", () => {
+    if (frame.classList.contains("shown")) return;
+    reveal();
+    // There is no HTML to show, so the text stays.
+    if (!frame.classList.contains("shown")) {
+      done();
+      frame.remove();
+    }
   });
-  return [text, frame];
+  return [loading, text, frame];
 }
 
 function json(title, value) {
@@ -1256,7 +1291,12 @@ bulkMove.addEventListener("submit", (event) => {
   event.preventDefault();
   bulkAct(selection("email"), { action: "move", folderId: bulkMove.elements.folder.value });
 });
-bulkAgent.addEventListener("click", processSelected);
+for (const option of bulk.querySelectorAll("#menu-agent button")) {
+  option.addEventListener("click", () => {
+    option.closest("[popover]").hidePopover();
+    processWithAgent(option.dataset.value, selection("email").map((item) => item.id));
+  });
+}
 bulkDelete.addEventListener("click", async () => {
   // The Email and Calendar tabs each select one type.
   const targets = selection();

@@ -243,8 +243,9 @@ background color.
 The F1 plan is free but sleeps when idle, so the first visit can take a minute, and
 it has a daily CPU limit.
 
-An opened email first shows its saved text. If it has HTML, that replaces the text once
-the Function App has read it from the mailbox, with its formatting and images. Nothing
+An opened email first shows its saved text, under a loading bar. If it has HTML, that
+replaces the text once the Function App has read it from the mailbox, with its formatting
+and images. The bar does not wait for the images, which appear as they arrive. Nothing
 extra is saved, so this also works for emails pulled earlier.
 
 - The HTML is shown in a sandbox: its scripts and forms do not run, and links open in a
@@ -278,14 +279,14 @@ from the one the mailbox was pulled from changes nothing.
 mailbox. It labels up to 20 of the newest emails that have no `Action`, `Info` or
 `Clean` label, and the row shows how many got each.
 
-In **Email**, tick one or more emails and choose **Process with agent** to have the
-agent decide on exactly those, up to 50 at a time. Emails already labelled are
-reviewed again. The page follows the run; leaving or reloading it does not stop the
-agent.
+In **Email**, tick one or more emails, open the agent box (the robot icon) and choose
+**Email agent** to have it decide on exactly those, up to 50 at a time. An opened email
+has the same box, for that email only. Emails already labelled are reviewed again. The
+page follows the run; leaving or reloading it does not stop the agent.
 
 It needs the Function App, so it is not available with `run.ps1 -ReadOnly`. After
 updating from a version without it, run `deploy.ps1` and publish both apps. The
-agent buttons also need the [agent deployed](#deploy-it).
+agent boxes and buttons also need the [agent deployed](#deploy-it).
 
 ### Changes you can make
 
@@ -480,9 +481,9 @@ of these labels, newest first:
 As soon as it decides on an email, it adds the label through the Function App
 (`POST /api/actions`): an Outlook category or a Gmail label, also saved in Cosmos DB.
 No approval is asked, and nothing is moved or deleted. When unsure it picks `Action`
-over `Info`, and `Info` over `Clean`. To have an email reviewed again, select it and
-choose **Process with agent**, or remove its label. A new label replaces the earlier
-triage label.
+over `Info`, and `Info` over `Clean`. To have an email reviewed again, open or select it
+and choose **Email agent** from the agent box, or remove its label. A new label replaces
+the earlier triage label.
 
 To check its work, open an email in the web app and choose its **JSON** tab,
 or query Cosmos DB. The [`agent` node](spec/README.md) holds the decision, the
