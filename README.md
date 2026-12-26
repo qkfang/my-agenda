@@ -126,7 +126,7 @@ linked guide describes.
 
 | Workflow | Runs | On a push to `main` that changes |
 | --- | --- | --- |
-| `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam` |
+| `10-infra` | `deploy/deploy.ps1` | `infra/main.bicep`, `infra/main.bicepparam`, `infra/modules/` |
 | `20-func` | Tests, then `deploy/publish-func.ps1` | `src/func` |
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
 | `40-email-agent` | Tests, then `deploy/publish-agent.ps1 -Agent email-agent` | `src/email-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |

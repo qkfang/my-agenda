@@ -6,6 +6,7 @@ on:
     paths:
       - infra/main.bicep
       - infra/main.bicepparam
+      - infra/modules/**
       - deploy/deploy.ps1
       - .github/workflows/10-infra.yml
   workflow_dispatch:
