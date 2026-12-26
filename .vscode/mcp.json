@@ -1,12 +1,4 @@
 {
-  "inputs": [
-    {
-      "type": "promptString",
-      "id": "myag-mcp-key",
-      "description": "my-agenda MCP key: az functionapp keys list -g rg-my-agenda -n func-myag --query systemKeys.mcp_extension -o tsv",
-      "password": true
-    }
-  ],
   "servers": {
     "github": {
       "type": "http",
@@ -15,7 +7,7 @@
     "my-agenda": {
       "type": "http",
       "url": "https://func-myag.azurewebsites.net/runtime/webhooks/mcp",
-      "headers": { "x-functions-key": "${input:myag-mcp-key}" }
+      "headers": { "x-functions-key": "${env:MYAG_MCP_KEY}" }
     },
     "my-agenda-local": {
       "type": "http",

@@ -770,8 +770,17 @@ answers `{"error": "..."}`. Get the key with:
 az functionapp keys list -g rg-my-agenda -n func-myag --query systemKeys.mcp_extension -o tsv
 ```
 
-`.vscode/mcp.json` in this repository has it as the `my-agenda` server. Start it with
-**MCP: List Servers**; VS Code asks for the key, so the key is not saved in the file.
+`.vscode/mcp.json` in this repository has it as the `my-agenda` server, which reads the
+key from the `MYAG_MCP_KEY` environment variable, so the key is not saved in the file.
+On Windows, set the variable once, pasting the key when asked:
+
+```powershell
+.\script\set-mcp-key.ps1
+```
+
+Then close every VS Code window, open it again, and start the server with
+**MCP: List Servers**. Run the script again if the key changes. The variable is stored
+unencrypted, and any program running as you can read it.
 
 **The MCP key allows everything**, including `change_mailbox`, which changes your real
 mailboxes without review, and `decide_change`, which approves proposals. Email content
