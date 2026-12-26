@@ -391,7 +391,8 @@ key it needs.
 
 Lists the emails saved by **Pull spam** on the Control plane, newest first. You can
 filter by mailbox and label, and open one to read it. Spam is shown only as plain text,
-so nothing in it loads or runs.
+so nothing in it loads or runs. Ctrl-click and Shift-click select several emails, as in
+the [other lists](#changes-you-can-make).
 
 The [spam agent](src/spam-agent) labels each email `Spam` (scams, phishing or
 advertising) or `Normal` (a genuine email that landed there), with a short

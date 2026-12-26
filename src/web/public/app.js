@@ -323,17 +323,23 @@ function row(item) {
   return line;
 }
 
+/** Ticks or unticks a list's row, or with `from` every row from that one to it. */
+function tick(container, chosen, id, checked, from) {
+  const rows = [...container.querySelectorAll("[data-id]")];
+  const ids = rows.map((node) => node.dataset.id);
+  const to = ids.indexOf(id);
+  let start = ids.indexOf(from);
+  if (start < 0) start = to;
+  for (const node of rows.slice(Math.min(start, to), Math.max(start, to) + 1)) {
+    if (checked) chosen.add(node.dataset.id);
+    else chosen.delete(node.dataset.id);
+    node.parentElement.querySelector("input").checked = checked;
+  }
+}
+
 /** Ticks or unticks one item, or with `range` every item from the last one clicked to it. */
 function choose(id, checked, range) {
-  const ids = [...list.querySelectorAll("[data-id]")].map((node) => node.dataset.id);
-  const to = ids.indexOf(id);
-  let from = range ? ids.indexOf(anchor) : -1;
-  if (from < 0) from = to;
-  for (const each of ids.slice(Math.min(from, to), Math.max(from, to) + 1)) {
-    if (checked) selected.add(each);
-    else selected.delete(each);
-    rowFor(each).querySelector("input").checked = checked;
-  }
+  tick(list, selected, id, checked, range ? anchor : null);
   anchor = id;
   renderBulk();
 }
@@ -535,6 +541,8 @@ function mailboxAgentMenu(name) {
 // Spam is pulled apart from the agenda, so it has its own list, and is only ever shown as text.
 const spamItems = new Map();
 const spamSelected = new Set();
+// The last spam email clicked, which Shift-click selects from.
+let spamAnchor = null;
 let spamNext = null;
 let spamRequest = 0;
 let spamDetailRequest = 0;
@@ -577,7 +585,16 @@ function renderSpamControls() {
 
 function spamRow(item) {
   spamItems.set(item.id, item);
-  const entry = button(undefined, () => openSpam(item.id), "item");
+  const entry = button(undefined, (event) => {
+    if (event.shiftKey) {
+      chooseSpam(item.id, true, true);
+    } else if (event.ctrlKey || event.metaKey) {
+      chooseSpam(item.id, !spamSelected.has(item.id), false);
+    } else {
+      spamAnchor = item.id;
+      openSpam(item.id);
+    }
+  }, "item");
   entry.dataset.id = item.id;
   const tags = element("span", undefined, "tags");
   tags.append(verdictTag(item.label), accountTag({ mailbox: item.mailbox, type: "email" }), senderName(item));
@@ -590,16 +607,18 @@ function spamRow(item) {
   box.type = "checkbox";
   box.checked = spamSelected.has(item.id);
   box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
-  box.addEventListener("change", () => {
-    if (box.checked) spamSelected.add(item.id);
-    else spamSelected.delete(item.id);
-    renderSpamControls();
-  });
+  box.addEventListener("click", (event) => chooseSpam(item.id, box.checked, event.shiftKey));
   const check = element("label", undefined, "check");
   check.append(box);
   const line = element("li");
   line.append(check, entry);
   return line;
+}
+
+function chooseSpam(id, checked, range) {
+  tick(spamList, spamSelected, id, checked, range ? spamAnchor : null);
+  spamAnchor = id;
+  renderSpamControls();
 }
 
 function renderSpamMailboxes() {
@@ -2545,9 +2564,11 @@ bulkDelete.addEventListener("click", async () => {
 });
 narrow.addEventListener("change", placeDetail);
 // Shift-click selects items, not the text between them.
-list.addEventListener("mousedown", (event) => {
-  if (event.shiftKey) event.preventDefault();
-});
+for (const container of [list, spamList]) {
+  container.addEventListener("mousedown", (event) => {
+    if (event.shiftKey) event.preventDefault();
+  });
+}
 more.addEventListener("click", () => load(next));
 allAction.addEventListener("click", () => {
   location.hash = "#email";
@@ -2575,6 +2596,7 @@ newChat.addEventListener("click", () => showChat(null));
 spamFilters.addEventListener("input", () => {
   // Never act on emails chosen under a different filter.
   spamSelected.clear();
+  spamAnchor = null;
   spamAgentStatus.textContent = "";
   loadSpam();
 });
