@@ -232,8 +232,9 @@ version without the login screen, run `deploy.ps1` and publish the web app.
 
 The bar at the top switches between **Email**,
 **Calendar**, [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
-Email and Calendar you can filter by mailbox, search, and open any record to see all
-its fields and JSON. Calendar can also show only upcoming events. In Email, tick
+Email and Calendar you can filter by mailbox, search, and open any record. An email
+opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
+an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, tick
 **Action**, **Info** or **Clean** to show only emails with any of those
 [triage labels](#triage). **Reset filters** puts the filters back to all mailboxes,
 no search, no categories and latest first. In Email, each mailbox's tag has its own
@@ -483,7 +484,7 @@ over `Info`, and `Info` over `Clean`. To have an email reviewed again, select it
 choose **Process with agent**, or remove its label. A new label replaces the earlier
 triage label.
 
-To check its work, open an email in the web app and expand **Full record (JSON)**,
+To check its work, open an email in the web app and choose its **JSON** tab,
 or query Cosmos DB. The [`agent` node](spec/README.md) holds the decision, the
 reasoning, the label, the model, the time and the `sessionId` of the hosted agent
 session that did the review. To read that session's logs, run

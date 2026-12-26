@@ -675,19 +675,46 @@ function definitions(rows) {
   return table;
 }
 
-/** The whole saved record, below any controls. */
+/** The whole saved record, below any controls, in tabs: an email's content first, and the JSON last. */
 function recordDetails(record) {
-  const parts = [fields(record)];
+  const head = [fields(record)];
   if (record.data.webLink?.startsWith("https://")) {
     const link = element("a", "Open in mailbox");
     link.href = record.data.webLink;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
-    parts.push(link);
+    head.push(link);
   }
-  if (record.type === "email") parts.push(...emailBody(record));
-  parts.push(json("Full record (JSON)", record));
-  return parts;
+  return tabs([
+    ...(record.type === "email"
+      ? [["Content", () => emailBody(record)], ["Head", () => head]]
+      : [["Details", () => head]]),
+    ["JSON", () => [element("pre", JSON.stringify(record, null, 2))]],
+  ]);
+}
+
+/** A tab bar and its panels, the first one open. Each panel is only filled when first opened. */
+function tabs(entries) {
+  const bar = element("div", undefined, "tabs");
+  bar.setAttribute("role", "tablist");
+  const made = entries.map(([name, content]) => {
+    const panel = element("div");
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-label", name);
+    const tab = button(name, () => select(tab));
+    tab.setAttribute("role", "tab");
+    return { tab, panel, content };
+  });
+  function select(chosen) {
+    for (const { tab, panel, content } of made) {
+      tab.setAttribute("aria-selected", tab === chosen);
+      panel.hidden = tab !== chosen;
+      if (tab === chosen && !panel.hasChildNodes()) panel.append(...content());
+    }
+  }
+  bar.append(...made.map(({ tab }) => tab));
+  select(made[0].tab);
+  return [bar, ...made.map(({ panel }) => panel)];
 }
 
 /** The saved text, replaced by the email's HTML from the mailbox when it has any. */

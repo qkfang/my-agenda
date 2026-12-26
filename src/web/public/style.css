@@ -87,13 +87,16 @@ ul { list-style: none; margin: 0; padding: 0; }
 .flag { color: #dc2626; }
 .danger { color: #dc2626; }
 .message:empty { display: none; }
+.tabs { display: flex; gap: 4px; margin: 12px 0; border-bottom: 1px solid var(--line); }
+.tabs button { background: none; color: inherit; border: 0; border-bottom: 2px solid transparent; cursor: pointer; }
+.tabs button[aria-selected="true"] { border-bottom-color: var(--accent); font-weight: 600; }
 dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
 dt { opacity: 0.7; }
 dd { margin: 0; overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.body { font-family: inherit; border-top: 1px solid var(--line); padding-top: 12px; }
+.body { font-family: inherit; }
 /* Emails are designed for a white page, so it stays white in dark mode. */
-.rich-body { display: none; width: 100%; margin: 12px 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; color-scheme: light; }
+.rich-body { display: none; width: 100%; margin: 12px 0; border: 0; outline: 1px solid var(--line); background: #fff; color-scheme: light; }
 .rich-body.shown { display: block; }
 #control-page { overflow: auto; padding: 16px; }
 #control-page h2 { margin: 0 8px 0 0; }
