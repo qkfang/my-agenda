@@ -7,10 +7,10 @@ const MAX_EMAILS = 50;
 const TIME = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}:\d{2}Z)?$/;
 const TEXT_FIELDS = ["mailbox", "search", "since", "before", "category"] as const;
 const FLAG_FIELDS = ["unreadOnly", "flaggedOnly", "unlabelledOnly"] as const;
-/** The conditions each task's agent accepts: "triage" is the email agent, "junk" the junk agent. */
+/** The conditions each task's agent accepts: "triage" is the email agent, "spam" the spam agent. */
 const TASKS = {
   triage: ["ids", ...TEXT_FIELDS, ...FLAG_FIELDS],
-  junk: ["ids", "mailbox", "unlabelledOnly"],
+  spam: ["ids", "mailbox", "unlabelledOnly"],
 } as const;
 
 export type EmailFilter =
@@ -40,7 +40,7 @@ function object(value: unknown, field: string, allowed: readonly string[]): Reco
 
 export function parseTriage(value: unknown): TriageRequest {
   const body = object(value, "request", ["task", "filter", "limit"]);
-  if (body.task !== "triage" && body.task !== "junk") throw invalid("\"task\" must be triage or junk");
+  if (body.task !== "triage" && body.task !== "spam") throw invalid("\"task\" must be triage or spam");
   const { task } = body;
   const given = object(body.filter ?? {}, "filter", TASKS[task]);
   const filter: EmailFilter = {};

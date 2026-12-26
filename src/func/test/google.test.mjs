@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { connectGoogle, getGoogleToken, pullGoogle, pullGoogleJunk } from "../dist/google.js";
+import { connectGoogle, getGoogleToken, pullGoogle, pullGoogleSpam } from "../dist/google.js";
 import { googleWriter } from "../dist/googleWriter.js";
 
 const now = new Date("2026-12-26T00:00:00Z");
@@ -70,9 +70,9 @@ test("reads an email's HTML on demand, with its attached images embedded", async
   }
 });
 
-test("a Gmail junk pull asks for spam, which Gmail otherwise leaves out", async () => {
+test("a Gmail spam pull asks for spam, which Gmail otherwise leaves out", async () => {
   const lists = [];
-  const junk = await pullGoogleJunk("token", { now, fetch: async (input) => {
+  const spam = await pullGoogleSpam("token", { now, fetch: async (input) => {
     const url = new URL(input);
     if (url.pathname.endsWith("/labels")) return Response.json({ labels: [] });
     if (url.pathname.endsWith("/messages")) {
@@ -83,7 +83,7 @@ test("a Gmail junk pull asks for spam, which Gmail otherwise leaves out", async 
   } });
 
   assert.deepEqual(["labelIds", "includeSpamTrash"].map((name) => lists[0].searchParams.get(name)), ["SPAM", "true"]);
-  assert.deepEqual(junk.emails.map((email) => [email.id, email.folder.name]), [["s1", "Spam"]]);
+  assert.deepEqual(spam.emails.map((email) => [email.id, email.folder.name]), [["s1", "Spam"]]);
 });
 
 test("maps Gmail messages and Google Calendar events to the shared snapshot shape", async () => {

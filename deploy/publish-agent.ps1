@@ -1,7 +1,7 @@
 #Requires -Version 7
 <#
 .SYNOPSIS
-Deploys src/email-agent, src/assistant-agent and src/junk-agent to the Foundry
+Deploys src/email-agent, src/assistant-agent and src/spam-agent to the Foundry
 project as hosted agents, or the ones named by -Agent.
 
 .DESCRIPTION
@@ -20,8 +20,8 @@ model.
 #>
 [CmdletBinding()]
 param(
-  [ValidateSet('email-agent', 'assistant-agent', 'junk-agent')]
-  [string[]] $Agent = @('email-agent', 'assistant-agent', 'junk-agent'),
+  [ValidateSet('email-agent', 'assistant-agent', 'spam-agent')]
+  [string[]] $Agent = @('email-agent', 'assistant-agent', 'spam-agent'),
   [string] $ResourceGroupName = 'rg-my-agenda',
   [string] $FoundryAccountName = 'foundry-myag',
   [string] $ProjectName = 'proj-myag',
@@ -39,8 +39,8 @@ $access = @{
   'email-agent'     = @{ Connection = 'mail-service'; Function = 'mailActions'; Setting = 'FUNCTION_KEY' }
   # The assistant's key can only propose changes, for the user to approve.
   'assistant-agent' = @{ Connection = 'proposal-service'; Function = 'mailProposals'; Setting = 'PROPOSALS_KEY' }
-  # The junk agent's key can only label junk.
-  'junk-agent'      = @{ Connection = 'junk-service'; Function = 'mailJunkLabels'; Setting = 'JUNK_KEY' }
+  # The spam agent's key can only label spam.
+  'spam-agent'      = @{ Connection = 'spam-service'; Function = 'mailSpamLabels'; Setting = 'SPAM_KEY' }
 }
 
 $token = $env:COPILOT_GITHUB_TOKEN

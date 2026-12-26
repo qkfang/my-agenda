@@ -69,10 +69,10 @@ export function parseDecision(value: unknown): { id: string; decision: Decision 
   return { id, decision };
 }
 
-async function describe(action: Action, items: ItemStore): Promise<QueuedAction["target"]> {
+async function describe(action: Action, items: ItemStore, spam?: ItemStore): Promise<QueuedAction["target"]> {
   if (action.action === "create") return { mailbox: action.mailbox };
   if (action.action === "draft") return { mailbox: action.mailbox, subject: action.draft.subject };
-  const item = await items.read(action.id, action.type);
+  const item = await (action.action === "notSpam" ? spam : items)?.read(action.id, action.type);
   if (!item) throw new IntegrationError("That item is not saved.", 404);
   const data = item.data as {
     subject?: string; preview?: string; from?: { address?: string }; end?: string; isAllDay?: boolean; location?: string;
@@ -90,7 +90,8 @@ async function describe(action: Action, items: ItemStore): Promise<QueuedAction[
 }
 
 export async function enqueue(
-  action: Action, requester: Requester, stores: { queue: ActionStore; items: ItemStore }, now = new Date(),
+  action: Action, requester: Requester, stores: { queue: ActionStore; items: ItemStore; spam?: ItemStore | undefined },
+  now = new Date(),
 ) {
   const createdAt = now.toISOString();
   return stores.queue.create({
@@ -99,7 +100,7 @@ export async function enqueue(
     status: requester.source === "web" ? "approved" : "pending",
     immediate: requester.source === "web",
     action,
-    target: await describe(action, stores.items),
+    target: await describe(action, stores.items, stores.spam),
     createdAt,
     updatedAt: createdAt,
   });

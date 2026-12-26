@@ -202,7 +202,7 @@ async function labelEmails(
 }
 
 /** The Spam label, which a pull of the mailbox leaves out. */
-export async function pullGoogleJunk(token: string, options: RequestOptions = {}, range?: MailRange) {
+export async function pullGoogleSpam(token: string, options: RequestOptions = {}, range?: MailRange) {
   const window = pullWindow(options.now, range);
   const headers = { Authorization: `Bearer ${token}` };
   return {

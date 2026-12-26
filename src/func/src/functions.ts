@@ -9,16 +9,16 @@ import type { AgentService } from "./agent.js";
 import { parseChat, readChat, startChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
 import { IntegrationError } from "./errors.js";
-import { parseJunk, parseMailRange } from "./graph.js";
+import { parseMailRange, parseSpam } from "./graph.js";
 import type { MailRange } from "./graph.js";
-import { listMailboxes, recordJunkPull, recordPull } from "./mailboxes.js";
+import { listMailboxes, recordPull, recordSpamPull } from "./mailboxes.js";
 import type { StatusStore } from "./mailboxes.js";
-import { openMailbox, pullAccount, pullJunkAccount } from "./pull.js";
+import { openMailbox, pullAccount, pullSpamAccount } from "./pull.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
-import { accountStore, actionStore, itemStore, junkStore, snapshotFile, statusStore, tokenFile } from "./storage.js";
-import { labelJunk, parseJunkLabel } from "./junk.js";
+import { accountStore, actionStore, itemStore, snapshotFile, spamStore, statusStore, tokenFile } from "./storage.js";
+import { labelSpam, parseSpamLabel } from "./spam.js";
 
 const headers = { "Cache-Control": "no-store" };
 
@@ -47,14 +47,14 @@ async function allAccounts() {
 }
 
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
-async function pull(accounts: Account[], context: InvocationContext, range?: MailRange, junk = false) {
+async function pull(accounts: Account[], context: InvocationContext, range?: MailRange, spam = false) {
   const results: object[] = [];
   const failures: IntegrationError[] = [];
   for (const account of accounts) {
     try {
-      if (junk) {
-        const result = await pullJunkAccount(account, range);
-        await record(account, (store) => recordJunkPull(account, result, store), context);
+      if (spam) {
+        const result = await pullSpamAccount(account, range);
+        await record(account, (store) => recordSpamPull(account, result, store), context);
         results.push(result);
       } else {
         const result = await pullAccount(account, range);
@@ -64,7 +64,7 @@ async function pull(accounts: Account[], context: InvocationContext, range?: Mai
     } catch (error) {
       const safe = report(error, context, account.name);
       failures.push(safe);
-      const note = junk ? recordJunkPull : recordPull;
+      const note = spam ? recordSpamPull : recordPull;
       await record(account, (store) => note(account, { error: safe.message }, store), context);
       results.push({ account: account.name, error: safe.message });
     }
@@ -88,13 +88,13 @@ function stores() {
   const queue = actionStore();
   const items = itemStore();
   if (!queue || !items) throw new IntegrationError("Cosmos DB is not configured.", 500);
-  return { queue, items };
+  return { queue, items, spam: spamStore() };
 }
 
 function worker(context: InvocationContext): Worker {
-  const { queue, items } = stores();
+  const { queue, items, spam } = stores();
   const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), true);
-  return { queue, store: items, open, report: (error) => report(error, context) };
+  return { queue, store: items, spam, open, report: (error) => report(error, context) };
 }
 
 /** The result of an approved change for the web app, waiting briefly if a worker is still on it. */
@@ -120,10 +120,10 @@ app.http("mailPull", {
     // The body can say which emails to read; the hourly pull and an empty request read the latest.
     const body = await requestBody(request);
     const range = parseMailRange(body);
-    const junk = parseJunk(body);
+    const spam = parseSpam(body);
     const accounts = await allAccounts();
     const name = request.query.get("account");
-    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, junk);
+    const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, spam);
     const status = failures.length === results.length ? failures[0]!.status : 200;
     return { status, jsonBody: { accounts: results } };
   }),
@@ -279,7 +279,7 @@ function agentService(setting = "AGENT_ENDPOINT"): AgentService {
   return { endpoint, token: async () => (await azure.getToken("https://ai.azure.com/.default")).token };
 }
 
-const agentSetting = (task: string | null) => task === "junk" ? "JUNK_AGENT_ENDPOINT" : "AGENT_ENDPOINT";
+const agentSetting = (task: string | null) => task === "spam" ? "SPAM_AGENT_ENDPOINT" : "AGENT_ENDPOINT";
 
 app.http("mailTriage", {
   route: "triage",
@@ -302,16 +302,16 @@ app.http("mailTriageStatus", {
   })),
 });
 
-// Labels from the junk agent. It is given this function's own key, which can do nothing else.
-app.http("mailJunkLabels", {
-  route: "junk-labels",
+// Labels from the spam agent. It is given this function's own key, which can do nothing else.
+app.http("mailSpamLabels", {
+  route: "spam-labels",
   methods: ["POST"],
   authLevel: "function",
   handler: http(async (request) => {
-    const label = parseJunkLabel(await requestBody(request));
-    const store = junkStore();
-    if (!store) throw new IntegrationError("The junk container is not set up. Run deploy.ps1.", 500);
-    await labelJunk(label, store);
+    const label = parseSpamLabel(await requestBody(request));
+    const store = spamStore();
+    if (!store) throw new IntegrationError("The spam container is not set up. Run deploy.ps1.", 500);
+    await labelSpam(label, store);
     return { jsonBody: { id: label.id, label: label.label } };
   }),
 });

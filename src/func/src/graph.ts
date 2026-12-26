@@ -72,11 +72,11 @@ export function parseMailRange(value: unknown): MailRange {
   return range;
 }
 
-/** A pull request's "folder": the Inbox with the calendars by default, or only the junk. */
-export function parseJunk(value: unknown): boolean {
+/** A pull request's "folder": the Inbox with the calendars by default, or only the spam. */
+export function parseSpam(value: unknown): boolean {
   const { folder } = (value ?? {}) as Record<string, unknown>;
-  if (folder !== undefined && folder !== "inbox" && folder !== "junk") throw invalid("\"folder\" must be inbox or junk");
-  return folder === "junk";
+  if (folder !== undefined && folder !== "inbox" && folder !== "spam") throw invalid("\"folder\" must be inbox or spam");
+  return folder === "spam";
 }
 
 /** The mail and calendar period every provider reads. */
@@ -92,7 +92,8 @@ export function pullWindow(now = new Date(), { since, before }: MailRange = {}) 
 }
 
 export const INBOX = { id: "inbox", name: "Inbox" };
-const JUNK = { id: "junkemail", name: "Junk Email" };
+// Outlook's own name for its spam folder.
+const SPAM = { id: "junkemail", name: "Junk Email" };
 
 /** The messages of a well-known folder received in the window, newest first. */
 async function folderEmails(
@@ -110,10 +111,10 @@ async function folderEmails(
   return messages.map((message) => toEmail(message, folder));
 }
 
-/** The Junk Email folder, which a pull of the mailbox leaves out. */
-export async function pullJunk(token: string, options: RequestOptions = {}, range?: MailRange) {
+/** The spam folder, Junk Email in Outlook, which a pull of the mailbox leaves out. */
+export async function pullSpam(token: string, options: RequestOptions = {}, range?: MailRange) {
   const window = pullWindow(options.now, range);
-  return { pulledAt: window.pulledAt, emails: await folderEmails(JUNK, token, options, window) };
+  return { pulledAt: window.pulledAt, emails: await folderEmails(SPAM, token, options, window) };
 }
 
 export async function pullSnapshot(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {

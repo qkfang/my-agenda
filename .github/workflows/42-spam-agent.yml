@@ -1,21 +1,21 @@
-name: 42-junk-agent
+name: 42-spam-agent
 
 on:
   push:
     branches: [main]
     paths:
-      - src/junk-agent/**
+      - src/spam-agent/**
       - azure.yaml
       - deploy/publish-agent.ps1
       - script/register-email-agent.ps1
-      - .github/workflows/42-junk-agent.yml
+      - .github/workflows/42-spam-agent.yml
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: 42-junk-agent
+  group: 42-spam-agent
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +23,8 @@ jobs:
     # All agent workflows write the same token connection, so one waits for the others.
     concurrency:
       group: agent-deploy
+      # Without this, a third waiting workflow would cancel the second.
+      queue: max
     runs-on: ubuntu-latest
     environment: dev
     steps:
@@ -33,7 +35,7 @@ jobs:
           python-version: '3.13'
 
       - name: Test
-        working-directory: src/junk-agent
+        working-directory: src/spam-agent
         run: |
           pip install -r requirements.txt
           python -m unittest discover -s test
@@ -62,4 +64,4 @@ jobs:
         shell: pwsh
         env:
           GITHUB_COPILOT_MODEL: ${{ vars.COPILOT_MODEL }}
-        run: ./deploy/publish-agent.ps1 -Agent junk-agent
+        run: ./deploy/publish-agent.ps1 -Agent spam-agent

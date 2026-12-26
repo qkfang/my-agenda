@@ -38,17 +38,17 @@ export interface Summary {
   totals: Record<string, number>;
 }
 
-export interface JunkFilter {
+export interface SpamFilter {
   mailbox?: string;
-  /** The junk agent's label, or "none" for those not checked yet. */
-  label?: "Junk" | "Normal" | "none";
+  /** The spam agent's label, or "none" for those not checked yet. */
+  label?: "Spam" | "Normal" | "none";
   offset: number;
   limit: number;
 }
 
 export interface Store {
-  /** The junk pulled on request, kept apart from the agenda. Missing when there is no junk container. */
-  junk?: { list(filter: JunkFilter): Promise<object[]>; get(id: string): Promise<object | undefined> };
+  /** The spam pulled on request, kept apart from the agenda. Missing when there is no spam container. */
+  spam?: { list(filter: SpamFilter): Promise<object[]>; get(id: string): Promise<object | undefined> };
   summary(range: Range, labels: string[]): Promise<Summary>;
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
@@ -140,7 +140,7 @@ export function listQuery(filter: Filter): { query: string; parameters: SqlParam
   return { query, parameters };
 }
 
-export function junkQuery(filter: JunkFilter): { query: string; parameters: SqlParameter[] } {
+export function spamQuery(filter: SpamFilter): { query: string; parameters: SqlParameter[] } {
   const where = ["c.type = 'email'"];
   const parameters: SqlParameter[] = [
     { name: "@offset", value: filter.offset },
@@ -162,18 +162,18 @@ export function junkQuery(filter: JunkFilter): { query: string; parameters: SqlP
 }
 
 export function cosmosStore(
-  endpoint: string, database: string, name: string, actionsName: string, archiveName?: string, junkName?: string,
+  endpoint: string, database: string, name: string, actionsName: string, archiveName?: string, spamName?: string,
 ): Store {
   const db = new CosmosClient({ endpoint, aadCredentials: new DefaultAzureCredential() }).database(database);
   const container = db.container(name);
   const all = async <T = object>(spec: string | ReturnType<typeof listQuery>, from = container): Promise<T[]> =>
     (await from.items.query<T>(spec).fetchAll()).resources;
-  const junk = junkName ? db.container(junkName) : undefined;
+  const spam = spamName ? db.container(spamName) : undefined;
   return {
-    ...(junk && {
-      junk: {
-        list: (filter: JunkFilter) => all(junkQuery(filter), junk),
-        get: async (id: string) => (await junk.item(id, "email").read()).resource,
+    ...(spam && {
+      spam: {
+        list: (filter: SpamFilter) => all(spamQuery(filter), spam),
+        get: async (id: string) => (await spam.item(id, "email").read()).resource,
       },
     }),
     async summary(range, labels) {

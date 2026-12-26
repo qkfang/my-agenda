@@ -1,15 +1,15 @@
-"""Junk agent entry point, hosted on Microsoft Foundry with the Responses protocol.
+"""Spam agent entry point, hosted on Microsoft Foundry with the Responses protocol.
 
 Required environment variables:
     COPILOT_GITHUB_TOKEN:  GitHub token with Copilot access
-    COSMOS_ENDPOINT:       Cosmos DB account that holds the pulled junk
+    COSMOS_ENDPOINT:       Cosmos DB account that holds the pulled spam
     FUNCTION_URL:          Function App that saves the labels
-    JUNK_KEY:              Key of its mailJunkLabels function, which can only label junk
+    SPAM_KEY:              Key of its mailSpamLabels function, which can only label spam
 
 Optional environment variables:
     GITHUB_COPILOT_MODEL:     Copilot model, for example "gpt-5.6-sol"
     COPILOT_TIMEOUT_SECONDS:  Time limit for one reply, 1800 by default
-    COSMOS_DATABASE, COSMOS_JUNK_CONTAINER
+    COSMOS_DATABASE, COSMOS_SPAM_CONTAINER
 """
 
 import os

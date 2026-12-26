@@ -23,6 +23,8 @@ jobs:
     # Both agent workflows write the same token connection, so one waits for the other.
     concurrency:
       group: agent-deploy
+      # Without this, a third waiting workflow would cancel the second.
+      queue: max
     runs-on: ubuntu-latest
     environment: dev
     steps:

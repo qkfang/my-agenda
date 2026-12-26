@@ -115,12 +115,12 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       }
     }
 
-    // Spam and junk pulled on request, kept out of events so the agenda and the agent never see it.
-    resource junk 'containers' = {
-      name: 'junk'
+    // Spam pulled on request, kept out of events so the agenda and the agent never see it.
+    resource spam 'containers' = {
+      name: 'spam'
       properties: {
         resource: {
-          id: 'junk'
+          id: 'spam'
           partitionKey: { paths: ['/type'], kind: 'Hash' }
           indexingPolicy: {
             includedPaths: [{ path: '/*' }]
@@ -202,7 +202,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'COSMOS_CONFIG_CONTAINER', value: cosmos::database::config.name }
         { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmos::database::archive.name }
-        { name: 'COSMOS_JUNK_CONTAINER', value: cosmos::database::junk.name }
+        { name: 'COSMOS_SPAM_CONTAINER', value: cosmos::database::spam.name }
         // The change feed trigger signs in with the Function App's identity.
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmos.properties.documentEndpoint }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
@@ -210,7 +210,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         // The hosted agents, which azd deploys (deploy/publish-agent.ps1).
         { name: 'AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/email-agent/endpoint/protocols/openai' }
         { name: 'ASSISTANT_AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/assistant-agent/endpoint/protocols/openai' }
-        { name: 'JUNK_AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/junk-agent/endpoint/protocols/openai' }
+        { name: 'SPAM_AGENT_ENDPOINT', value: '${foundry::project.properties.endpoints['AI Foundry API']}/agents/spam-agent/endpoint/protocols/openai' }
       ]
     }
     functionAppConfig: {
@@ -298,7 +298,7 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONTAINER', value: cosmos::database::events.name }
         { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmos::database::archive.name }
         { name: 'COSMOS_ACTIONS_CONTAINER', value: cosmos::database::actions.name }
-        { name: 'COSMOS_JUNK_CONTAINER', value: cosmos::database::junk.name }
+        { name: 'COSMOS_SPAM_CONTAINER', value: cosmos::database::spam.name }
         { name: 'ALLOWED_USER_ID', value: connectUserObjectId }
         // The web app sends changes to the Function App, which holds the mailbox sign-ins.
         { name: 'FUNCTION_URL', value: 'https://${functionApp.properties.defaultHostName}' }

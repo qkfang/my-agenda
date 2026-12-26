@@ -32,7 +32,7 @@ pull.
 | `src/web` | The web app that shows the saved records |
 | `src/email-agent` | A [Foundry hosted agent](#email-agent) that labels emails `Action`, `Info` or `Clean`. `azure.yaml` deploys it |
 | `src/assistant-agent` | A Foundry hosted agent behind the [Assistant](#assistant) tab. `azure.yaml` deploys it |
-| `src/junk-agent` | A Foundry hosted agent that labels pulled junk `Junk` or `Normal`, behind the [Junk](#junk) tab. `azure.yaml` deploys it |
+| `src/spam-agent` | A Foundry hosted agent that labels pulled spam `Spam` or `Normal`, behind the [Spam](#spam) tab. `azure.yaml` deploys it |
 | `spec` | [JSON Schema and examples](spec/README.md) of the Cosmos DB records |
 | `infra` | Bicep template and parameter file |
 | `deploy` | Scripts that create the Azure resources and publish the apps and the agent |
@@ -64,7 +64,7 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events`, `junk`,
+It includes a serverless Cosmos DB account (`myag` database, `events`, `spam`,
 `archive`, `config`, `actions` and `leases` containers, account keys disabled) and a web
 app on the Free (F1) App Service plan.
 
@@ -131,7 +131,7 @@ linked guide describes.
 | `30-web` | Tests, then `deploy/publish-web.ps1` | `src/web` |
 | `40-email-agent` | Tests, then `deploy/publish-agent.ps1 -Agent email-agent` | `src/email-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
 | `41-assistant-agent` | Tests, then `deploy/publish-agent.ps1 -Agent assistant-agent` | `src/assistant-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
-| `42-junk-agent` | Tests, then `deploy/publish-agent.ps1 -Agent junk-agent` | `src/junk-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
+| `42-spam-agent` | Tests, then `deploy/publish-agent.ps1 -Agent spam-agent` | `src/spam-agent`, `azure.yaml`, `deploy/publish-agent.ps1`, `script/register-email-agent.ps1` |
 
 Each one also runs when its own workflow or script changes, and can be started from
 the **Actions** tab. A new run cancels any earlier run of the same workflow that has
@@ -171,7 +171,7 @@ use another, add an environment variable named `COPILOT_MODEL`.
 
 The workflows run independently. When one push changes more than the infrastructure,
 or on a first deployment, check that `10-infra` succeeded, then re-run `20-func`,
-`30-web`, `40-email-agent`, `41-assistant-agent` or `42-junk-agent` if it failed.
+`30-web`, `40-email-agent`, `41-assistant-agent` or `42-spam-agent` if it failed.
 
 ## Mailboxes
 
@@ -336,23 +336,29 @@ To run it on your computer, follow the email agent's
 [steps](#run-it-on-your-computer) in `src/assistant-agent`; its `.env.template` says which
 key it needs.
 
-### Junk
+### Spam
 
-Lists the emails saved by **Pull junk** on the Control plane, newest first. You can
-filter by mailbox and label, and open one to read it. Junk is shown only as plain text,
+Lists the emails saved by **Pull spam** on the Control plane, newest first. You can
+filter by mailbox and label, and open one to read it. Spam is shown only as plain text,
 so nothing in it loads or runs.
 
-The [junk agent](src/junk-agent) labels each email `Junk` (spam, scams,
-phishing or advertising) or `Normal` (a genuine email that landed there), with a short
-reason. **Check new with junk agent** checks up to 20 of the newest unchecked emails;
+The [spam agent](src/spam-agent) labels each email `Spam` (scams, phishing or
+advertising) or `Normal` (a genuine email that landed there), with a short
+reason. **Check new with spam agent** checks up to 20 of the newest unchecked emails;
 tick some, or open one, to check exactly those, which also replaces an earlier label.
-The label is saved in the `junk` container only: your mailbox is not changed, and
+The label is saved in the `spam` container only: your mailbox is not changed, and
 nothing is moved or deleted. Each email is one model request from your Copilot plan, and
 the content the agent reads is sent to GitHub Copilot.
 
-The agent holds only the key of `mailJunkLabels`, which can set `Junk` or `Normal` on
-saved junk and nothing else. Publish the Function App, then deploy it with
-`.\deploy\publish-agent.ps1 -Agent junk-agent`.
+**Not spam** moves an email from the spam folder to the Inbox in your mailbox (in Gmail
+it also removes the Spam label). Open an email to move that one, or tick several. Its
+saved copy moves from the `spam` container to `events`, so it then appears on the Email
+tab. Like your other [changes](#changes-you-can-make), it goes through the action queue.
+The agent cannot do this; a `Normal` label alone moves nothing.
+
+The agent holds only the key of `mailSpamLabels`, which can set `Spam` or `Normal` on
+saved spam and nothing else. Publish the Function App, then deploy it with
+`.\deploy\publish-agent.ps1 -Agent spam-agent`.
 
 ### Control plane
 
@@ -368,11 +374,11 @@ counts of its latest pull, and nothing already saved is removed by a shorter ran
 very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
 it in pieces.
 
-**Pull junk** reads a mailbox's Junk Email folder (Gmail: Spam) for the same dates and
-saves it to the `junk` container in Cosmos DB. It is kept apart, so junk never appears
-in Email or Home and the email agent does not read it; see it on the [Junk](#junk) tab.
-The hourly pull and **Pull all** leave junk alone. Outlook
-and Gmail delete old junk themselves (after about 30 days), but the saved copies stay.
+**Pull spam** reads a mailbox's spam folder (Outlook: Junk Email) for the same dates and
+saves it to the `spam` container in Cosmos DB. It is kept apart, so spam never appears
+in Email or Home and the email agent does not read it; see it on the [Spam](#spam) tab.
+The hourly pull and **Pull all** leave spam alone. Outlook
+and Gmail delete old spam themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
 **Connect new mailbox** adds an Outlook or Microsoft 365 account: choose the type, sign
@@ -410,7 +416,7 @@ agent boxes and buttons also need the [agent deployed](#deploy-it).
 
 | On | Actions |
 | --- | --- |
-| Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete |
+| Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete, and on the [Spam](#spam) tab, move to the Inbox |
 | Calendar | Create, edit and delete events |
 
 An opened email has the same read, flag, category and move icons as the toolbar, described
@@ -554,7 +560,7 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 
 | Function | Purpose |
 | --- | --- |
-| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), and `"folder":"junk"` pulls only junk |
+| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), and `"folder":"spam"` pulls only spam |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every hour |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
@@ -564,9 +570,9 @@ Invoke-RestMethod "$base/snapshot?account=hotmail-qkfang" -Headers @{ "x-functio
 | `POST /api/proposals` | Queue one change for review; used by agents |
 | `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |
 | `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
-| `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"junk"` checks junk; returns its run ID at once |
-| `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=junk` for a junk agent run |
-| `POST /api/junk-labels` | Save the junk agent's `Junk` or `Normal` label |
+| `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"spam"` checks spam; returns its run ID at once |
+| `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=spam` for a spam agent run |
+| `POST /api/spam-labels` | Save the spam agent's `Spam` or `Normal` label |
 | `POST /api/chat` | Send the [assistant](#assistant) a message (`message`, `timeZone`, and to continue, `previousResponseId` and `sessionId`); returns its run ID at once |
 | `GET /api/chat/<id>` | The run's `status`, and its `reply` when completed |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
@@ -681,7 +687,7 @@ az keyvault secret set --vault-name kv-myag --name copilot-github-token --value 
 
 Every agent workflow reads it as the service principal, which gets **Key Vault Secrets
 User** when `10-infra` deploys the template. When the token expires, set the secret
-again and run `40-email-agent`, `41-assistant-agent` and `42-junk-agent`.
+again and run `40-email-agent`, `41-assistant-agent` and `42-spam-agent`.
 
 ### Run it on your computer
 
@@ -711,7 +717,7 @@ before `python main.py`.
 
 ### Deploy it
 
-The [`40-email-agent`, `41-assistant-agent` and `42-junk-agent` workflows](#deploy-with-github-actions)
+The [`40-email-agent`, `41-assistant-agent` and `42-spam-agent` workflows](#deploy-with-github-actions)
 do this, one for each agent. To deploy from your computer instead, install the
 [Azure Developer CLI](https://learn.microsoft.com/en-us/azure/developer/azure-developer-cli/install-azd)
 1.37+, then run from the repository root:
@@ -724,9 +730,9 @@ azd ai agent invoke email-agent "Triage my emails"
 ```
 
 Publish the Function App first. The script deploys all the agents, or one with
-`-Agent email-agent`, `-Agent assistant-agent` or `-Agent junk-agent`. It reads the token
+`-Agent email-agent`, `-Agent assistant-agent` or `-Agent spam-agent`. It reads the token
 from Key Vault (or `$env:COPILOT_GITHUB_TOKEN`, if set) and each agent's function key
-(`mailActions` for email, `mailProposals` for the assistant, `mailJunkLabels` for junk),
+(`mailActions` for email, `mailProposals` for the assistant, `mailSpamLabels` for spam),
 stores them in connections of the `proj-myag` Foundry project, deploys the agents and
 lets them read Cosmos DB. `azd`
 also keeps them in `.azure/`, which Git ignores. The `mailActions` key allows any
@@ -763,7 +769,7 @@ A failed pull can leave some items saved; the next pull completes them.
 The `config` container holds one item per mailbox (`id` is its name, partition key
 `/type` is `mailbox`), updated by every pull: `provider`, `address`,
 `lastFetchedAt` (last successful pull), `lastAttemptAt`, `lastError`, and the
-`emails` and `events` counts, and a `junk` object with the same for the last junk pull.
+`emails` and `events` counts, and a `spam` object with the same for the last spam pull.
 It also holds one item of type `account` for each mailbox
 added from the Control plane: `provider`, `clientId`, `address` and `addedAt`.
 

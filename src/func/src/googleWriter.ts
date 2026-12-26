@@ -119,6 +119,9 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
       if (folder.id !== "INBOX") remove.push("INBOX");
       await modify(id, folder.id === "ARCHIVE" ? [] : [folder.id], remove);
     },
+    async notSpam(id) {
+      await modify(id, ["INBOX"], ["SPAM"]);
+    },
     async deleteMessage(id) {
       await gmail("POST", `messages/${encodeURIComponent(id)}/trash`);
     },

@@ -4,7 +4,7 @@ import { DefaultAzureCredential } from "@azure/identity";
 import { SecretClient } from "@azure/keyvault-secrets";
 import { BlobServiceClient } from "@azure/storage-blob";
 import type { AccountStore, AddedAccount } from "./accounts.js";
-import type { AgendaItem, ItemStore } from "./items.js";
+import type { AgendaItem, ItemStore, SpamStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
 
@@ -140,11 +140,21 @@ function containerStore(items: Container): ItemStore {
   };
 }
 
-/** Where pulled junk is kept, apart from the agenda. Returns undefined when it is not configured. */
-export function junkStore(): ItemStore | undefined {
-  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_JUNK_CONTAINER: name } = process.env;
+/** Where pulled spam is kept, apart from the agenda. Returns undefined when it is not configured. */
+export function spamStore(): SpamStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_SPAM_CONTAINER: name } = process.env;
   if (!endpoint || !database || !name) return undefined;
-  return containerStore(cosmosContainer(endpoint, database, name));
+  const spam = cosmosContainer(endpoint, database, name);
+  return {
+    ...containerStore(spam),
+    async remove(id, type) {
+      try {
+        await spam.item(id, type).delete();
+      } catch (error) {
+        if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
+      }
+    },
+  };
 }
 
 /** Returns undefined when Cosmos DB is not configured, as when running locally. */

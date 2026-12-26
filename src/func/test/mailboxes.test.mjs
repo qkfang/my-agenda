@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { listMailboxes, recordJunkPull, recordPull } from "../dist/mailboxes.js";
+import { listMailboxes, recordPull, recordSpamPull } from "../dist/mailboxes.js";
 
 const home = { name: "home", provider: "outlook", clientId: "c" };
 const work = { name: "work", provider: "microsoft365", clientId: "c" };
@@ -31,18 +31,18 @@ test("a failed pull keeps the last fetch, and a later success clears the error",
   assert.ok(!("lastError" in store.saved.get("home")));
 });
 
-test("junk and mailbox pulls keep each other's result", async () => {
+test("spam and mailbox pulls keep each other's result", async () => {
   const store = memoryStore();
   const success = { pulledAt: "2026-12-26T00:00:00.000Z", address: "me@hotmail.com", emails: 2, events: 3 };
 
   await recordPull(home, success, store);
-  await recordJunkPull(home, { pulledAt: "2026-12-26T01:00:00.000Z", emails: 9 }, store);
-  await recordJunkPull(home, { error: "Sign in again." }, store);
+  await recordSpamPull(home, { pulledAt: "2026-12-26T01:00:00.000Z", emails: 9 }, store);
+  await recordSpamPull(home, { error: "Sign in again." }, store);
   await recordPull(home, { ...success, emails: 4 }, store);
 
   const status = store.saved.get("home");
   assert.deepEqual([status.emails, status.lastFetchedAt], [4, success.pulledAt]);
-  assert.deepEqual(status.junk,
+  assert.deepEqual(status.spam,
     { lastFetchedAt: "2026-12-26T01:00:00.000Z", emails: 9, lastError: "Sign in again." });
   assert.ok(!("lastError" in status));
 });

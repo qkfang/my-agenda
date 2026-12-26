@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 import { pathToFileURL } from "node:url";
 import { cosmosStore } from "./store.js";
-import type { Filter, JunkFilter, Range, Store } from "./store.js";
+import type { Filter, Range, SpamFilter, Store } from "./store.js";
 
 const PAGE_SIZE = 50;
 // The labels that email triage adds.
@@ -152,12 +152,12 @@ export function parseFilter(query: URLSearchParams, now = new Date()): Filter {
   };
 }
 
-export function parseJunkFilter(query: URLSearchParams): JunkFilter {
+export function parseSpamFilter(query: URLSearchParams): SpamFilter {
   const mailbox = query.get("mailbox");
   const label = query.get("label");
   return {
     ...(mailbox && { mailbox }),
-    ...((label === "Junk" || label === "Normal" || label === "none") && { label }),
+    ...((label === "Spam" || label === "Normal" || label === "none") && { label }),
     offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
     limit: PAGE_SIZE,
   };
@@ -200,19 +200,19 @@ async function handle(request: IncomingMessage, response: ServerResponse, store:
     // The ID becomes part of the Function App's path.
     if (!/^[A-Za-z0-9_-]{1,200}$/.test(id)) return json(response, 400, { error: "Choose an agent run." });
     if (url.pathname === "/api/chat") return forward(response, options, `chat/${id}`);
-    // Only the junk agent knows its own runs.
-    const task = url.searchParams.get("task") === "junk" ? "?task=junk" : "";
+    // Only the spam agent knows its own runs.
+    const task = url.searchParams.get("task") === "spam" ? "?task=spam" : "";
     return forward(response, options, `triage/${id}${task}`);
   }
-  const junk = /^\/api\/junk(?:\/([0-9a-f]{64}))?$/.exec(url.pathname);
-  if (junk) {
-    if (!store.junk) return json(response, 501, { error: "Junk is not set up. Run deploy.ps1." });
-    if (junk[1]) {
-      const record = await store.junk.get(junk[1]);
+  const spam = /^\/api\/spam(?:\/([0-9a-f]{64}))?$/.exec(url.pathname);
+  if (spam) {
+    if (!store.spam) return json(response, 501, { error: "Spam is not set up. Run deploy.ps1." });
+    if (spam[1]) {
+      const record = await store.spam.get(spam[1]);
       return record ? json(response, 200, record) : json(response, 404, { error: "Not found." });
     }
-    const filter = parseJunkFilter(url.searchParams);
-    const items = await store.junk.list(filter);
+    const filter = parseSpamFilter(url.searchParams);
+    const items = await store.spam.list(filter);
     return json(response, 200, { items, next: items.length === filter.limit ? filter.offset + filter.limit : null });
   }
 
@@ -249,14 +249,14 @@ export function createWebServer(store: Store, options: Options): Server {
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const { COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER } = process.env;
-  const { COSMOS_ARCHIVE_CONTAINER, COSMOS_JUNK_CONTAINER, ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
+  const { COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER, ALLOWED_USER_ID, WEBSITE_SITE_NAME, PORT } = process.env;
   const { FUNCTION_URL: url, FUNCTION_KEY: key } = process.env;
   if (!COSMOS_ENDPOINT || !COSMOS_DATABASE || !COSMOS_CONTAINER || !COSMOS_ACTIONS_CONTAINER) {
     throw new Error("Set COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER and COSMOS_ACTIONS_CONTAINER.");
   }
   const hosted = Boolean(WEBSITE_SITE_NAME);
   const store = cosmosStore(COSMOS_ENDPOINT, COSMOS_DATABASE, COSMOS_CONTAINER, COSMOS_ACTIONS_CONTAINER,
-    COSMOS_ARCHIVE_CONTAINER, COSMOS_JUNK_CONTAINER);
+    COSMOS_ARCHIVE_CONTAINER, COSMOS_SPAM_CONTAINER);
   const server = createWebServer(store,
     { hosted, allowedUserId: ALLOWED_USER_ID, functionApp: url && key ? { url, key } : undefined });
   server.listen(Number(PORT ?? 8080), hosted ? "0.0.0.0" : "127.0.0.1", () => {

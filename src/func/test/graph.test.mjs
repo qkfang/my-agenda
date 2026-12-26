@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseJunk, parseMailRange, pullJunk, pullSnapshot, pullWindow } from "../dist/graph.js";
+import { parseMailRange, parseSpam, pullSnapshot, pullSpam, pullWindow } from "../dist/graph.js";
 import { graphWriter } from "../dist/graphWriter.js";
 
 const now = new Date("2026-12-26T00:00:00Z");
@@ -78,9 +78,9 @@ test("reads only the emails received in the dates asked for", async () => {
   }
 });
 
-test("a junk pull reads only the Junk Email folder, for the dates asked for", async () => {
+test("a spam pull reads only the Junk Email folder, for the dates asked for", async () => {
   const urls = [];
-  const junk = await pullJunk("token", { now, fetch: async (input) => {
+  const spam = await pullSpam("token", { now, fetch: async (input) => {
     urls.push(new URL(input));
     return page([message("j1")]);
   } }, { since: "2026-12-01T00:00:00Z" });
@@ -88,10 +88,10 @@ test("a junk pull reads only the Junk Email folder, for the dates asked for", as
   assert.equal(urls.length, 1);
   assert.equal(urls[0].pathname, "/v1.0/me/mailFolders/junkemail/messages");
   assert.equal(urls[0].searchParams.get("$filter"), "receivedDateTime ge 2026-12-01T00:00:00.000Z");
-  assert.deepEqual([junk.emails[0].id, junk.emails[0].folder], ["j1", { id: "junkemail", name: "Junk Email" }]);
-  assert.deepEqual([parseJunk({ folder: "junk" }), parseJunk({ folder: "inbox" }), parseJunk(undefined)],
+  assert.deepEqual([spam.emails[0].id, spam.emails[0].folder], ["j1", { id: "junkemail", name: "Junk Email" }]);
+  assert.deepEqual([parseSpam({ folder: "spam" }), parseSpam({ folder: "inbox" }), parseSpam(undefined)],
     [true, false, false]);
-  assert.throws(() => parseJunk({ folder: "drafts" }), (error) => error.status === 400);
+  assert.throws(() => parseSpam({ folder: "drafts" }), (error) => error.status === 400);
 });
 
 test("reads an email's HTML on demand, with its attached images embedded", async () => {

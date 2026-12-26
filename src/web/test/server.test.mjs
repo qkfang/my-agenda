@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { createWebServer, parseFilter } from "../dist/server.js";
-import { junkQuery, listQuery, summaryQueries } from "../dist/store.js";
+import { spamQuery, listQuery, summaryQueries } from "../dist/store.js";
 
 const id = "a".repeat(64);
 const store = {
@@ -243,10 +243,10 @@ test("a date range takes emails by time, and all-day events by date", () => {
   });
 });
 
-test("lists junk apart from the agenda, and follows junk agent runs with the junk agent", async () => {
+test("lists spam apart from the agenda, and follows spam agent runs with the spam agent", async () => {
   const asked = [];
   const sent = [];
-  const junkStore = { ...store, junk: {
+  const spamStore = { ...store, spam: {
     list: async (filter) => { asked.push(filter); return [{ id }]; },
     get: async (itemId) => (itemId === id ? { id, data: {} } : undefined),
   } };
@@ -254,26 +254,26 @@ test("lists junk apart from the agenda, and follows junk agent runs with the jun
     sent.push(url);
     return Response.json({ id: "r1", status: "queued" });
   } };
-  const server = createWebServer(junkStore, { hosted: false, functionApp });
+  const server = createWebServer(spamStore, { hosted: false, functionApp });
   servers.push(server);
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
 
-  assert.equal((await fetch(`${base}/api/junk?mailbox=home&label=none&offset=-1`)).status, 200);
-  assert.equal((await fetch(`${base}/api/junk?label=Clean`)).status, 200);
+  assert.equal((await fetch(`${base}/api/spam?mailbox=home&label=none&offset=-1`)).status, 200);
+  assert.equal((await fetch(`${base}/api/spam?label=Clean`)).status, 200);
   assert.deepEqual(asked, [{ mailbox: "home", label: "none", offset: 0, limit: 50 }, { offset: 0, limit: 50 }]);
-  assert.equal((await fetch(`${base}/api/junk/${id}`)).status, 200);
-  assert.equal((await fetch(`${base}/api/junk/${"b".repeat(64)}`)).status, 404);
-  const { query, parameters } = junkQuery({ mailbox: "x' OR 1=1", label: "Junk", offset: 0, limit: 50 });
+  assert.equal((await fetch(`${base}/api/spam/${id}`)).status, 200);
+  assert.equal((await fetch(`${base}/api/spam/${"b".repeat(64)}`)).status, 404);
+  const { query, parameters } = spamQuery({ mailbox: "x' OR 1=1", label: "Spam", offset: 0, limit: 50 });
   assert.ok(!query.includes("OR 1=1"));
   assert.deepEqual(parameters.map(({ name }) => name), ["@offset", "@limit", "@mailbox", "@label"]);
 
-  await fetch(`${base}/api/control/triage?id=r1&task=junk`);
+  await fetch(`${base}/api/control/triage?id=r1&task=spam`);
   await fetch(`${base}/api/control/triage?id=r1&task=other`);
-  assert.deepEqual(sent, ["https://func.example/api/triage/r1?task=junk", "https://func.example/api/triage/r1"]);
+  assert.deepEqual(sent, ["https://func.example/api/triage/r1?task=spam", "https://func.example/api/triage/r1"]);
 
   const without = await start({ hosted: false });
-  assert.equal((await fetch(`${without}/api/junk`)).status, 501);
+  assert.equal((await fetch(`${without}/api/spam`)).status, 501);
 });
 
 test("filters are passed to Cosmos DB as parameters", () => {

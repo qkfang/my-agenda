@@ -12,7 +12,7 @@
     <a href="#home">Home</a>
     <a href="#email">Email</a>
     <a href="#calendar">Calendar</a>
-    <a href="#junk">Junk</a>
+    <a href="#spam">Spam</a>
     <a href="#assistant">Assistant</a>
     <a href="#approvals">Approvals <span id="pending-count" class="tag" hidden></span></a>
     <a href="#control">Control plane</a>
@@ -179,12 +179,12 @@
     <article id="detail" aria-label="Record" hidden></article>
   </main>
   </div>
-  <section id="junk-page" class="page" aria-label="Junk" hidden>
+  <section id="spam-page" class="page" aria-label="Spam" hidden>
   <div class="split">
-    <section id="junk-list" aria-labelledby="junk-title">
+    <section id="spam-list" aria-labelledby="spam-title">
       <div class="row">
-        <h2 id="junk-title">Junk</h2>
-        <form id="junk-filters">
+        <h2 id="spam-title">Spam</h2>
+        <form id="spam-filters">
           <select name="mailbox" aria-label="Mailbox">
             <option value="">All mailboxes</option>
           </select>
@@ -192,20 +192,21 @@
             <option value="">Any label</option>
             <option value="none">Not checked</option>
             <option value="Normal">Normal</option>
-            <option value="Junk">Junk</option>
+            <option value="Spam">Spam</option>
           </select>
         </form>
       </div>
       <div class="row">
-        <label><input id="junk-select-all" type="checkbox" aria-label="Select all shown junk" disabled> Select all</label>
-        <button id="junk-check" type="button">Check new with junk agent</button>
+        <label><input id="spam-select-all" type="checkbox" aria-label="Select all shown spam" disabled> Select all</label>
+        <button id="spam-check" type="button">Check new with spam agent</button>
+        <button id="spam-not" type="button" disabled>Not spam</button>
       </div>
-      <p id="junk-agent-status" role="status"></p>
-      <p id="junk-status" role="status"></p>
-      <ul id="junk-items"></ul>
-      <button id="junk-more" type="button" hidden>Load more</button>
+      <p id="spam-agent-status" role="status"></p>
+      <p id="spam-status" role="status"></p>
+      <ul id="spam-items"></ul>
+      <button id="spam-more" type="button" hidden>Load more</button>
     </section>
-    <article id="junk-detail" aria-label="Junk email" hidden></article>
+    <article id="spam-detail" aria-label="Spam email" hidden></article>
   </div>
   </section>
   <section id="assistant-page" class="page" aria-labelledby="assistant-title" hidden>

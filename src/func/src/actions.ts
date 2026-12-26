@@ -1,6 +1,7 @@
 import { IntegrationError } from "./errors.js";
-import { changeItem, toEventItem, TRIAGE_LABELS } from "./items.js";
-import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox } from "./items.js";
+import { INBOX } from "./graph.js";
+import { changeItem, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
+import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox, SpamStore } from "./items.js";
 import type { DraftInput, EventInput, Place, Writer } from "./writer.js";
 
 /** Sent by an agent with the category it chose. */
@@ -11,6 +12,8 @@ export type Action =
   | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string; agent?: AgentNote }
   | { type: "email"; action: "move"; id: string; folderId: string }
   | { type: "email"; action: "delete"; id: string }
+  /** Moves an email pulled from the spam folder to the Inbox. The ID is of its copy in the spam container. */
+  | { type: "email"; action: "notSpam"; id: string }
   | { type: "email"; action: "draft"; mailbox: string; draft: DraftInput }
   | { type: "calendar"; action: "create"; mailbox: string; calendarId: string; event: EventInput }
   | { type: "calendar"; action: "update"; id: string; event: EventInput }
@@ -120,7 +123,7 @@ export function parseAction(value: unknown): Action {
       };
     }
     if (action === "move") return { type, action, id: id(), folderId: text(body.folderId, "folderId", 1024) };
-    if (action === "delete") return { type, action, id: id() };
+    if (action === "delete" || action === "notSpam") return { type, action, id: id() };
   }
   if (type === "calendar") {
     if (action === "create") {
@@ -152,13 +155,15 @@ export async function withCalendar(value: unknown, open: Dependencies["open"]): 
 
 export interface Dependencies {
   store: ItemStore;
+  /** The emails pulled from spam folders. Missing when there is no container for them. */
+  spam?: SpamStore | undefined;
   /** Signs in to the mailbox with permission to change it. */
   open(mailbox: string): Promise<{ writer: Writer; mailbox: Mailbox }>;
   now?: Date;
 }
 
 /** Changes the mailbox first, then the saved item, so the web app shows the result at once. */
-export async function applyAction(action: Action, { store, open, now = new Date() }: Dependencies) {
+export async function applyAction(action: Action, { store, spam, open, now = new Date() }: Dependencies) {
   const changedAt = now.toISOString();
   const find = (list: Place[], id: string, field: string) => {
     const place = list.find((item) => item.id === id);
@@ -179,6 +184,21 @@ export async function applyAction(action: Action, { store, open, now = new Date(
     const { writer } = await open(action.mailbox);
     await writer.createDraft(action.draft);
     return { drafted: true };
+  }
+
+  if (action.action === "notSpam") {
+    if (!spam) throw new IntegrationError("The spam container is not set up. Run deploy.ps1.", 500);
+    const saved = await spam.read(action.id, "email");
+    if (!saved) throw new IntegrationError("That spam email is not saved.", 404);
+    const { writer } = await open(saved.mailbox.name);
+    await writer.notSpam(saved.sourceId);
+    // Now an Inbox email, so it joins the others. The spam agent's note does not apply there.
+    const { agent: _, ...email } = saved;
+    const item = changeItem(email, { folder: INBOX }, changedAt);
+    await saveItems([item], store);
+    // Removed only once the copy is saved.
+    await spam.remove(saved.id, "email");
+    return { item };
   }
 
   const type: ItemType = action.type;

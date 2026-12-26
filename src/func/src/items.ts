@@ -60,6 +60,12 @@ export interface ItemStore {
   archive?(item: AgendaItem, deletedAt: string): Promise<void>;
 }
 
+/** The spam container, which an email leaves when it turns out not to be spam. */
+export interface SpamStore extends ItemStore {
+  /** Does nothing if the item has already gone. */
+  remove(id: string, type: ItemType): Promise<void>;
+}
+
 export function toItem(
   mailbox: Mailbox, type: ItemType, sourceId: string, dateTime: string, data: object, now: string,
 ): AgendaItem {

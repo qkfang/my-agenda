@@ -45,15 +45,16 @@ const chatLog = document.querySelector("#chat-log");
 const chatHint = document.querySelector("#chat-hint");
 const chatForm = document.querySelector("#chat-form");
 const newChat = document.querySelector("#new-chat");
-const junkPage = document.querySelector("#junk-page");
-const junkFilters = document.querySelector("#junk-filters");
-const junkList = document.querySelector("#junk-items");
-const junkMore = document.querySelector("#junk-more");
-const junkStatus = document.querySelector("#junk-status");
-const junkAgentStatus = document.querySelector("#junk-agent-status");
-const junkDetail = document.querySelector("#junk-detail");
-const junkSelectAll = document.querySelector("#junk-select-all");
-const junkCheck = document.querySelector("#junk-check");
+const spamPage = document.querySelector("#spam-page");
+const spamFilters = document.querySelector("#spam-filters");
+const spamList = document.querySelector("#spam-items");
+const spamMore = document.querySelector("#spam-more");
+const spamStatus = document.querySelector("#spam-status");
+const spamAgentStatus = document.querySelector("#spam-agent-status");
+const spamDetail = document.querySelector("#spam-detail");
+const spamSelectAll = document.querySelector("#spam-select-all");
+const spamCheck = document.querySelector("#spam-check");
+const spamNot = document.querySelector("#spam-not");
 
 const ASSISTANT = "assistant-agent";
 // The conversation, as the agent service knows it.
@@ -114,7 +115,7 @@ let statusRequest = 0;
 // The folder being pulled for each busy mailbox.
 const pulling = new Map();
 const pullErrors = new Map();
-const junkErrors = new Map();
+const spamErrors = new Map();
 let listRequest = 0;
 let detailRequest = 0;
 let typing;
@@ -401,7 +402,7 @@ async function followRun(run, path, late, params = {}) {
 
 /**
  * Starts a hosted agent session for the emails matching the filter, and waits for its report. The
- * task "triage" runs the email agent, and "junk" the junk agent.
+ * task "triage" runs the email agent, and "spam" the spam agent.
  */
 async function runAgent(task, filter) {
   const run = await followRun(await api("/api/control/triage", { task, filter }), "/api/control/triage",
@@ -475,31 +476,33 @@ async function triageMailbox(name) {
   load();
 }
 
-// Junk is pulled apart from the agenda, so it has its own list, and is only ever shown as text.
-const junkItems = new Map();
-const junkSelected = new Set();
-let junkNext = null;
-let junkRequest = 0;
-let junkDetailRequest = 0;
-let junkShown = null;
-let junkBusy = false;
+// Spam is pulled apart from the agenda, so it has its own list, and is only ever shown as text.
+const spamItems = new Map();
+const spamSelected = new Set();
+let spamNext = null;
+let spamRequest = 0;
+let spamDetailRequest = 0;
+let spamShown = null;
+let spamBusy = false;
 
 function verdictTag(label) {
   return element("span", label ?? "Not checked", `tag verdict ${label?.toLowerCase() ?? ""}`);
 }
 
-function renderJunkControls() {
-  const chosen = junkSelected.size;
-  junkSelectAll.disabled = junkItems.size === 0;
-  junkSelectAll.checked = chosen > 0 && chosen === junkItems.size;
-  junkSelectAll.indeterminate = chosen > 0 && chosen < junkItems.size;
-  junkCheck.textContent = chosen ? `Check ${chosen} with junk agent` : "Check new with junk agent";
-  junkCheck.disabled = junkBusy;
+function renderSpamControls() {
+  const chosen = spamSelected.size;
+  spamSelectAll.disabled = spamItems.size === 0;
+  spamSelectAll.checked = chosen > 0 && chosen === spamItems.size;
+  spamSelectAll.indeterminate = chosen > 0 && chosen < spamItems.size;
+  spamCheck.textContent = chosen ? `Check ${chosen} with spam agent` : "Check new with spam agent";
+  spamCheck.disabled = spamBusy;
+  spamNot.textContent = chosen ? `Not spam (${chosen})` : "Not spam";
+  spamNot.disabled = spamBusy || chosen === 0;
 }
 
-function junkRow(item) {
-  junkItems.set(item.id, item);
-  const entry = button(undefined, () => openJunk(item.id), "item");
+function spamRow(item) {
+  spamItems.set(item.id, item);
+  const entry = button(undefined, () => openSpam(item.id), "item");
   entry.dataset.id = item.id;
   const tags = element("span", undefined, "tags");
   tags.append(verdictTag(item.label), accountTag({ mailbox: item.mailbox, type: "email" }), senderName(item));
@@ -507,15 +510,15 @@ function junkRow(item) {
   meta.append(tags, element("time", when(item.dateTime)));
   entry.append(meta, element("strong", item.subject || "(no subject)"),
     ...(item.reason ? [element("span", item.reason, "about")] : []));
-  if (item.id === junkShown) entry.setAttribute("aria-current", "true");
+  if (item.id === spamShown) entry.setAttribute("aria-current", "true");
   const box = element("input");
   box.type = "checkbox";
-  box.checked = junkSelected.has(item.id);
+  box.checked = spamSelected.has(item.id);
   box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
   box.addEventListener("change", () => {
-    if (box.checked) junkSelected.add(item.id);
-    else junkSelected.delete(item.id);
-    renderJunkControls();
+    if (box.checked) spamSelected.add(item.id);
+    else spamSelected.delete(item.id);
+    renderSpamControls();
   });
   const check = element("label", undefined, "check");
   check.append(box);
@@ -524,8 +527,8 @@ function junkRow(item) {
   return line;
 }
 
-function renderJunkMailboxes() {
-  const select = junkFilters.elements.mailbox;
+function renderSpamMailboxes() {
+  const select = spamFilters.elements.mailbox;
   const chosen = select.value;
   select.replaceChildren(new Option("All mailboxes", ""),
     ...mailboxes.map(({ name, address }) => new Option(`${name} (${address})`, name)));
@@ -533,45 +536,51 @@ function renderJunkMailboxes() {
   if (select.selectedIndex < 0) select.value = "";
 }
 
-async function loadJunk(offset = 0) {
-  const request = ++junkRequest;
-  const query = new URLSearchParams(new FormData(junkFilters));
+async function loadSpam(offset = 0) {
+  const request = ++spamRequest;
+  const query = new URLSearchParams(new FormData(spamFilters));
   query.set("offset", offset);
-  junkStatus.textContent = "Loading…";
-  junkMore.hidden = true;
+  spamStatus.textContent = "Loading…";
+  spamMore.hidden = true;
   if (offset === 0) {
-    junkItems.clear();
-    junkList.replaceChildren();
+    spamItems.clear();
+    spamList.replaceChildren();
   }
   try {
-    const page = await api(`/api/junk?${query}`);
-    if (request !== junkRequest) return;
-    junkList.append(...page.items.map(junkRow));
+    const page = await api(`/api/spam?${query}`);
+    if (request !== spamRequest) return;
+    spamList.append(...page.items.map(spamRow));
     if (offset === 0) {
-      for (const id of junkSelected) if (!junkItems.has(id)) junkSelected.delete(id);
+      for (const id of spamSelected) if (!spamItems.has(id)) spamSelected.delete(id);
     }
-    junkNext = page.next;
-    junkMore.hidden = junkNext === null;
-    junkStatus.textContent = junkItems.size ? `${junkItems.size} shown`
-      : "No junk here. Use Pull junk on the Control plane to fetch some.";
+    spamNext = page.next;
+    spamMore.hidden = spamNext === null;
+    spamStatus.textContent = spamItems.size ? `${spamItems.size} shown`
+      : "No spam here. Use Pull spam on the Control plane to fetch some.";
   } catch (error) {
-    if (request !== junkRequest) return;
-    junkStatus.textContent = `Could not load: ${error.message}`;
+    if (request !== spamRequest) return;
+    spamStatus.textContent = `Could not load: ${error.message}`;
   }
-  renderJunkControls();
+  renderSpamControls();
 }
 
-function showJunk(record) {
+function closeSpam() {
+  spamShown = null;
+  spamDetail.hidden = true;
+  spamList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+}
+
+function showSpam(record) {
   const { data, agent } = record;
-  const close = closeButton(() => {
-    junkShown = null;
-    junkDetail.hidden = true;
-    junkList.querySelector("[aria-current]")?.removeAttribute("aria-current");
-  });
+  const close = closeButton(closeSpam);
   const verdict = element("p");
   verdict.append(verdictTag(agent?.label), ...(agent ? [` ${agent.reasoning}`] : []));
-  const check = button("Check with junk agent", () => checkJunk([record.id]));
-  check.disabled = junkBusy;
+  const move = button("Not spam", () => notSpam([record.id]));
+  move.title = "Move this email to your Inbox";
+  const check = button("Check with spam agent", () => checkSpam([record.id]));
+  move.disabled = check.disabled = spamBusy;
+  const actions = element("div", undefined, "row");
+  actions.append(move, check);
   const head = definitions([
     ["Mailbox", `${record.mailbox.name} (${record.mailbox.address})`],
     ["From", person(data.from)],
@@ -580,7 +589,7 @@ function showJunk(record) {
     ["Folder", data.folder?.name],
     ["Checked by", agent && [agent.name, agent.model, when(agent.decidedAt)].filter(Boolean).join(" · ")],
   ]);
-  const parts = [close, element("h2", data.subject || "(no subject)"), verdict, check, head];
+  const parts = [close, element("h2", data.subject || "(no subject)"), verdict, actions, head];
   if (data.webLink?.startsWith("https://")) {
     const link = element("a", "Open in mailbox");
     link.href = data.webLink;
@@ -589,49 +598,86 @@ function showJunk(record) {
     parts.push(link);
   }
   parts.push(element("pre", data.body || data.preview || "", "body"));
-  junkDetail.replaceChildren(...parts);
+  spamDetail.replaceChildren(...parts);
 }
 
-async function openJunk(id) {
-  const request = ++junkDetailRequest;
-  junkShown = id;
-  junkList.querySelector("[aria-current]")?.removeAttribute("aria-current");
-  junkList.querySelector(`[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
-  junkDetail.hidden = false;
-  junkDetail.replaceChildren(element("p", "Loading…"));
+async function openSpam(id) {
+  const request = ++spamDetailRequest;
+  spamShown = id;
+  spamList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  spamList.querySelector(`[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
+  spamDetail.hidden = false;
+  spamDetail.replaceChildren(element("p", "Loading…"));
   try {
-    const record = await api(`/api/junk/${id}`);
-    if (request !== junkDetailRequest || junkShown !== id) return;
-    showJunk(record);
+    const record = await api(`/api/spam/${id}`);
+    if (request !== spamDetailRequest || spamShown !== id) return;
+    showSpam(record);
   } catch (error) {
-    if (request !== junkDetailRequest) return;
-    junkDetail.replaceChildren(element("p", `Could not load: ${error.message}`));
+    if (request !== spamDetailRequest) return;
+    spamDetail.replaceChildren(element("p", `Could not load: ${error.message}`));
   }
 }
 
-/** Has the junk agent label the given emails, or without any, the chosen mailbox's unchecked ones. */
-async function checkJunk(ids) {
-  if (junkBusy) return;
+/** Keeps the Spam tab's buttons disabled while the agent checks emails or they are being moved. */
+function holdSpam(message) {
+  spamBusy = true;
+  renderSpamControls();
+  if (spamShown) spamDetail.querySelectorAll("button:not(.close)").forEach((node) => { node.disabled = true; });
+  spamAgentStatus.textContent = message;
+}
+
+async function releaseSpam() {
+  spamBusy = false;
+  spamSelected.clear();
+  // Show what changed, including anything done before a failure.
+  await loadSpam();
+  if (spamShown) openSpam(spamShown);
+}
+
+/** Has the spam agent label the given emails, or without any, the chosen mailbox's unchecked ones. */
+async function checkSpam(ids) {
+  if (spamBusy) return;
   if (ids.length > AGENT_BATCH) {
-    junkAgentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
+    spamAgentStatus.textContent = `Select up to ${AGENT_BATCH} emails for the agent.`;
     return;
   }
-  const mailbox = junkFilters.elements.mailbox.value;
-  junkBusy = true;
-  renderJunkControls();
-  if (junkShown) junkDetail.querySelectorAll("button:not(.close)").forEach((node) => { node.disabled = true; });
-  junkAgentStatus.textContent = "Junk agent is checking…";
+  const mailbox = spamFilters.elements.mailbox.value;
+  holdSpam("Spam agent is checking…");
   try {
     const filter = ids.length ? { ids } : { ...(mailbox && { mailbox }), unlabelledOnly: true };
-    junkAgentStatus.textContent = triageSummary(await runAgent("junk", filter));
+    spamAgentStatus.textContent = triageSummary(await runAgent("spam", filter));
   } catch (error) {
-    junkAgentStatus.textContent = `Agent: ${error.message}`;
+    spamAgentStatus.textContent = `Agent: ${error.message}`;
   }
-  junkBusy = false;
-  junkSelected.clear();
-  // Show the new labels, including any added before a failure.
-  await loadJunk();
-  if (junkShown) openJunk(junkShown);
+  await releaseSpam();
+}
+
+/** Moves emails to the Inbox in their mailboxes, one at a time, so one failure does not stop the others. */
+async function notSpam(ids) {
+  if (spamBusy) return;
+  holdSpam("Moving to Inbox…");
+  let moved = 0;
+  let queued = 0;
+  const failures = [];
+  for (const id of ids) {
+    try {
+      const result = await api("/api/actions", { type: "email", action: "notSpam", id });
+      if (!result.item) queued++;
+      else {
+        moved++;
+        if (spamShown === id) closeSpam();
+      }
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  spamAgentStatus.textContent = [
+    moved && `${moved} moved to Inbox.`,
+    queued && `${queued} queued; they will move shortly.`,
+    failures.length && `${failures.length} not moved: ${failures[0]}`,
+  ].filter(Boolean).join(" ");
+  await releaseSpam();
+  if (moved) load();
 }
 
 function rowFor(id) {
@@ -1169,7 +1215,7 @@ async function open(item) {
   }
 }
 
-function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events, junk }) {
+function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events, spam }) {
   const account = element("td");
   account.append(element("strong", address || name),
     element("span", [address ? name : "", provider].filter(Boolean).join(" · "), "about"));
@@ -1184,12 +1230,12 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
     : lastFetchedAt ? `OK · ${emails ?? 0} emails, ${events ?? 0} events` : "Not pulled yet";
   const result = element("td", state, failure && running !== "inbox" ? "failed" : undefined);
   result.dataset.label = "Status";
-  const junkFailure = junkErrors.get(name) ?? junk?.lastError;
-  const junkState = running === "junk" ? "Pulling…"
-    : junkFailure ? junkFailure
-    : junk?.lastFetchedAt ? `${junk.emails ?? 0} emails, pulled ${when(junk.lastFetchedAt)}` : "";
-  if (junkState) {
-    result.append(element("span", `Junk: ${junkState}`, junkFailure && running !== "junk" ? "about failed" : "about"));
+  const spamFailure = spamErrors.get(name) ?? spam?.lastError;
+  const spamState = running === "spam" ? "Pulling…"
+    : spamFailure ? spamFailure
+    : spam?.lastFetchedAt ? `${spam.emails ?? 0} emails, pulled ${when(spam.lastFetchedAt)}` : "";
+  if (spamState) {
+    result.append(element("span", `Spam: ${spamState}`, spamFailure && running !== "spam" ? "about failed" : "about"));
   }
   const agent = agentRuns.get(name);
   if (agent) result.append(element("span", agent.text, agent.failed ? "about failed" : "about"));
@@ -1199,15 +1245,15 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   const run = button("Pull now", () => pull(name));
   run.disabled = pulling.has(name);
   run.setAttribute("aria-label", `Pull ${name} now`);
-  const runJunk = button("Pull junk", () => pull(name, "junk"));
-  runJunk.disabled = pulling.has(name);
-  runJunk.title = "Read the junk or spam folder for the chosen dates, apart from your other email";
-  runJunk.setAttribute("aria-label", `Pull junk from ${name}`);
+  const runSpam = button("Pull spam", () => pull(name, "spam"));
+  runSpam.disabled = pulling.has(name);
+  runSpam.title = "Read the spam or junk folder for the chosen dates, apart from your other email";
+  runSpam.setAttribute("aria-label", `Pull spam from ${name}`);
   const triage = button("Triage with agent", () => triageMailbox(name));
   triage.disabled = Boolean(agent?.busy);
   triage.title = "Have the email agent label this mailbox's newest unlabelled emails";
   triage.setAttribute("aria-label", `Triage ${name} with the agent`);
-  buttons.append(run, runJunk, triage);
+  buttons.append(run, runSpam, triage);
   // Gmail only allows sign-ins made with the local script.
   if (provider !== "gmail") {
     const connect = button("Sign in", () => signIn({ account: name }));
@@ -1299,7 +1345,7 @@ async function finishSignIn() {
   }
 }
 
-/** Pulls one mailbox: its Inbox and calendars, or with "junk" only its junk folder. */
+/** Pulls one mailbox: its Inbox and calendars, or with "spam" only its spam folder. */
 async function pull(name, folder = "inbox") {
   if (pulling.has(name)) return;
   const days = chosenDays(pullRange, false);
@@ -1309,7 +1355,7 @@ async function pull(name, folder = "inbox") {
   }
   controlStatus.textContent = "";
   const { from: since, to: before } = rangeQuery(...days);
-  const errors = folder === "junk" ? junkErrors : pullErrors;
+  const errors = folder === "spam" ? spamErrors : pullErrors;
   pulling.set(name, folder);
   errors.delete(name);
   renderMailboxes();
@@ -1321,8 +1367,8 @@ async function pull(name, folder = "inbox") {
   await loadStatuses();
   pulling.delete(name);
   renderMailboxes();
-  // Junk is kept apart, so the lists do not change.
-  if (folder === "junk") return;
+  // Spam is kept apart, so the lists do not change.
+  if (folder === "spam") return;
   load();
   loadMailboxes();
 }
@@ -1337,6 +1383,7 @@ const ACTION_TITLES = {
   draft: () => "Draft email",
   update: () => "Change event",
   delete: ({ type }) => (type === "email" ? "Delete email" : "Delete event"),
+  notSpam: () => "Move to Inbox (not spam)",
 };
 const STATUS_TITLES = {
   pending: "Waiting for approval", approved: "Queued", running: "Running", done: "Done", failed: "Failed",
@@ -1505,7 +1552,9 @@ async function openAction(entry) {
   } else {
     record.append(element("p", "Loading…"));
     try {
-      const item = await api(`/api/items/${action.type}/${id}`);
+      // Until it has moved, an email that is not spam is still with the spam.
+      const unmoved = action.action === "notSpam" && !entry.itemId;
+      const item = await api(unmoved ? `/api/spam/${id}` : `/api/items/${action.type}/${id}`);
       if (request !== actionRequest) return;
       const archived = item.deletedAt
         ? [element("p", `Deleted ${when(item.deletedAt)}. This is the copy kept in the archive.`, "about")]
@@ -1867,12 +1916,12 @@ function showType(type) {
 }
 
 function navigate() {
-  const pages = ["#email", "#calendar", "#junk", "#assistant", "#approvals", "#control"];
+  const pages = ["#email", "#calendar", "#spam", "#assistant", "#approvals", "#control"];
   const page = pages.includes(location.hash) ? location.hash : "#home";
   const listing = page === "#email" || page === "#calendar";
   homePage.hidden = page !== "#home";
   agendaPage.hidden = !listing;
-  junkPage.hidden = page !== "#junk";
+  spamPage.hidden = page !== "#spam";
   assistantPage.hidden = page !== "#assistant";
   approvalsPage.hidden = page !== "#approvals";
   controlPage.hidden = page !== "#control";
@@ -1885,7 +1934,7 @@ function navigate() {
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
   if (page === "#home") loadSummary();
-  if (page === "#junk") loadJunk();
+  if (page === "#spam") loadSpam();
   if (page === "#assistant") {
     chatForm.elements.message.focus();
     // A proposal may have been decided on the Approvals tab.
@@ -1915,7 +1964,7 @@ async function loadMailboxes() {
   // The chosen mailbox may have been removed.
   if (!group.querySelector(":checked")) all.control.checked = true;
   renderMailboxFilter();
-  renderJunkMailboxes();
+  renderSpamMailboxes();
   newEvent.disabled = mailboxes.length === 0;
   // Rows listed before the mailboxes arrived have no color yet.
   document.querySelectorAll(".tag[data-mailbox]").forEach(colorMailbox);
@@ -2062,23 +2111,24 @@ newChat.addEventListener("click", () => {
   chatHint.hidden = false;
   chatForm.elements.message.focus();
 });
-junkFilters.addEventListener("input", () => {
+spamFilters.addEventListener("input", () => {
   // Never act on emails chosen under a different filter.
-  junkSelected.clear();
-  junkAgentStatus.textContent = "";
-  loadJunk();
+  spamSelected.clear();
+  spamAgentStatus.textContent = "";
+  loadSpam();
 });
-junkFilters.addEventListener("submit", (event) => event.preventDefault());
-junkSelectAll.addEventListener("change", () => {
-  for (const id of junkItems.keys()) {
-    if (junkSelectAll.checked) junkSelected.add(id);
-    else junkSelected.delete(id);
+spamFilters.addEventListener("submit", (event) => event.preventDefault());
+spamSelectAll.addEventListener("change", () => {
+  for (const id of spamItems.keys()) {
+    if (spamSelectAll.checked) spamSelected.add(id);
+    else spamSelected.delete(id);
   }
-  for (const box of junkList.querySelectorAll("input[type=checkbox]")) box.checked = junkSelectAll.checked;
-  renderJunkControls();
+  for (const box of spamList.querySelectorAll("input[type=checkbox]")) box.checked = spamSelectAll.checked;
+  renderSpamControls();
 });
-junkCheck.addEventListener("click", () => checkJunk([...junkSelected]));
-junkMore.addEventListener("click", () => loadJunk(junkNext));
+spamCheck.addEventListener("click", () => checkSpam([...spamSelected]));
+spamNot.addEventListener("click", () => notSpam([...spamSelected]));
+spamMore.addEventListener("click", () => loadSpam(spamNext));
 addMailbox.addEventListener("click", () => {
   addForm.hidden = !addForm.hidden;
   addMailbox.setAttribute("aria-expanded", String(!addForm.hidden));

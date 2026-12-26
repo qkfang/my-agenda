@@ -36,6 +36,8 @@ export interface Writer {
   /** Returns the categories the message has afterwards. */
   setCategory(messageId: string, category: string, add: boolean): Promise<string[]>;
   move(messageId: string, folder: Place, fromFolderId?: string): Promise<void>;
+  /** Moves a message from the spam folder to the Inbox. */
+  notSpam(messageId: string): Promise<void>;
   /** Moves the message to Deleted Items or Trash, so it can be recovered. */
   deleteMessage(messageId: string): Promise<void>;
   createEvent(calendarId: string, event: EventInput): Promise<AgendaEvent>;

@@ -188,6 +188,33 @@ test("records an agent's decision on the item, with the label as the mailbox has
   assert.throws(() => parseAction({ ...request, category: "Travel" }), (error) => error.status === 400);
 });
 
+test("an email that is not spam moves to the Inbox, in the mailbox and in the saved items", async () => {
+  const store = memoryStore();
+  const [junk] = toItems({
+    pulledAt: "2026-12-26T00:00:00Z", calendars: [],
+    emails: [{ id: "s1", receivedAt: "2026-12-25T10:00:00Z", folder: { id: "junkemail", name: "Junk Email" } }],
+  }, mailbox);
+  const kept = new Map([[junk.id, { ...junk, agent: { name: "spam-agent", decision: "Normal" } }]]);
+  const spam = { read: async (id) => kept.get(id), remove: async (id) => { kept.delete(id); } };
+  const act = (writer) => applyAction(parseAction({ type: "email", action: "notSpam", id: junk.id }),
+    { store, spam, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
+
+  const refused = server(["POST", /messages\/s1\/move$/, {}, 403]);
+  await assert.rejects(act(graphWriter("token", refused.options)), (error) => error.status === 409);
+  assert.deepEqual([kept.size, store.saved.has(junk.id)], [1, false]);
+
+  const outlook = server(["POST", /messages\/s1\/move$/, {}]);
+  const { item } = await act(graphWriter("token", outlook.options));
+  assert.deepEqual(outlook.requests[0].body, { destinationId: "inbox" });
+  assert.deepEqual([item.id, item.data.folder, item.agent], [junk.id, { id: "inbox", name: "Inbox" }, undefined]);
+  assert.deepEqual(store.saved.get(junk.id), item);
+  assert.equal(kept.size, 0);
+
+  const gmail = server(["POST", /messages\/s1\/modify$/, {}]);
+  await googleWriter("token", gmail.options).notSpam("s1");
+  assert.deepEqual(gmail.requests[0].body, { addLabelIds: ["INBOX"], removeLabelIds: ["SPAM"] });
+});
+
 test("explains a refused change without retrying it", async () => {
   const { requests, options } = server(["PATCH", /messages\/m1$/, { private: "detail" }, 403]);
   await assert.rejects(graphWriter("token", options).setRead("m1", true),

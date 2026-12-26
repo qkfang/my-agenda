@@ -108,6 +108,9 @@ export function graphWriter(token: string, options: RequestOptions = {}): Writer
     async move(id, folder) {
       await send("POST", `${message(id)}/move`, { destinationId: folder.id });
     },
+    async notSpam(id) {
+      await send("POST", `${message(id)}/move`, { destinationId: "inbox" });
+    },
     async deleteMessage(id) {
       // Graph's DELETE erases a message that is already in Deleted Items; a move never does.
       await send("POST", `${message(id)}/move`, { destinationId: "deleteditems" });

@@ -3,14 +3,14 @@
 | File | Contents |
 | --- | --- |
 | [agenda-item.schema.json](agenda-item.schema.json) | JSON Schema for every item in the `events` container |
-| [agent-input.schema.json](agent-input.schema.json) | JSON Schema of the [email agent's](../src/email-agent) and [junk agent's](../src/junk-agent) structured input, with their search filters |
+| [agent-input.schema.json](agent-input.schema.json) | JSON Schema of the [email agent's](../src/email-agent) and [spam agent's](../src/spam-agent) structured input, with their search filters |
 | [examples/email.json](examples/email.json) | An email item |
 | [examples/calendar-event.json](examples/calendar-event.json) | A calendar event item |
 
 - Database `myag`, container `events`, partition key `/type`.
-- The `junk` container holds email items of the same shape, pulled from the junk or
-  spam folder on request. Nothing reads them into the agenda. The
-  [junk agent](../src/junk-agent) adds `agent` with its `Junk` or `Normal` decision.
+- The `spam` container holds email items of the same shape, pulled from the spam
+  (Outlook: Junk Email) folder on request. Nothing reads them into the agenda. The
+  [spam agent](../src/spam-agent) adds `agent` with its `Spam` or `Normal` decision.
 - The separate `config` container holds mailbox pull status, and mailboxes added from
   the Control plane, not agenda items; see `src/func/src/mailboxes.ts` and
   `src/func/src/newMailbox.ts`.
