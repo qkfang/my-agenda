@@ -11,6 +11,10 @@
 - The `spam` container holds email items of the same shape, pulled from the spam
   (Outlook: Junk Email) folder on request. Nothing reads them into the agenda. The
   [spam agent](../src/spam-agent) adds `agent` with its `Spam` or `Normal` decision.
+- The `tasks` container (partition key `/type`) holds the Microsoft To Do tasks of Outlook
+  and Hotmail mailboxes, with the same fields and `type` `task`. `data` has `subject`, `list`
+  (`id`, `name`), `status`, `isCompleted`, `importance`, `body` (the notes) and, when set, the
+  dates `due` and `completed`; see `src/func/src/tasks.ts`.
 - The separate `config` container holds mailbox pull status, mailboxes added from the
   Control plane, and the web app's tag colors (`id` `colors`, `/type` `settings`), not
   agenda items; see `src/func/src/mailboxes.ts`, `src/func/src/newMailbox.ts` and
@@ -21,7 +25,7 @@
 - The `actions` container (partition key `/id`) is the action queue; see `QueuedAction`
   in `src/func/src/queue.ts`.
 - A completed action updates the item. Saving a draft adds none, as pulls read only the
-  Inbox. Deleting an email or event moves its item to the
+  Inbox. Deleting an email, event or task moves its item to the
   `archive` container (partition key `/type`): the same fields, plus `itemId` and
   `deletedAt`, with `id` made unique for each deletion.
 - `agent` is added to an email when the [email agent](../src/email-agent) labels it,

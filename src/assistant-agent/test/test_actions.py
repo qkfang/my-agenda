@@ -55,6 +55,18 @@ class ProposalTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(propose.await_args.args[0]["event"]["repeat"],
                          {"every": "week", "interval": 2, "timeZone": "Australia/Sydney"})
 
+    async def test_proposes_task_changes(self):
+        with patch.object(action_tools, "propose", AsyncMock(return_value={})) as propose:
+            await action_tools.change_task.func(action="create", mailbox="home", title="Milk", list_name="Shopping")
+            await action_tools.change_task.func(action="update", task_id="t1", due="none")
+            await action_tools.change_task.func(action="reopen", task_id="t1")
+            self.assertIn("error", await action_tools.change_task.func(action="send", task_id="t1"))
+        self.assertEqual([call.args[0] for call in propose.await_args_list], [
+            {"type": "task", "action": "create", "mailbox": "home", "task": {"title": "Milk"}, "list": "Shopping"},
+            {"type": "task", "id": "t1", "action": "update", "task": {"due": None}},
+            {"type": "task", "id": "t1", "action": "complete", "value": False},
+        ])
+
     async def test_proposes_with_the_proposals_key_and_reports_a_refusal(self):
         sent = {}
 

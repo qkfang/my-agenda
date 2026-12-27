@@ -84,6 +84,37 @@ async def create_calendar_event(
 
 
 @tool
+async def change_task(
+    action: Annotated[str, "create, update, complete, reopen or delete"],
+    task_id: Annotated[str, "id returned by list_tasks; not for create"] = "",
+    mailbox: Annotated[str, "Only for create: an Outlook or Hotmail mailbox name from list_mailboxes"] = "",
+    title: str = "",
+    due: Annotated[str, 'Due date, e.g. 2026-01-31; "none" to remove it'] = "",
+    notes: str = "",
+    importance: Annotated[str, "low, normal or high"] = "",
+    list_name: Annotated[str, "Only for create: a task list's name; empty for the default list"] = "",
+) -> dict:
+    """Propose creating, changing, completing, reopening or deleting a task, for the user to approve.
+
+    For update, give only what changes."""
+    task = {key: value for key, value in
+            {"title": title, "due": due, "notes": notes, "importance": importance}.items() if value}
+    if task.get("due", "").lower() == "none":
+        task["due"] = None
+    if action == "create":
+        return await propose({"type": "task", "action": "create", "mailbox": mailbox, "task": task,
+                              **({"list": list_name} if list_name else {})})
+    change = {"type": "task", "id": task_id}
+    if action == "update":
+        return await propose({**change, "action": "update", "task": task})
+    if action in ("complete", "reopen"):
+        return await propose({**change, "action": "complete", "value": action == "complete"})
+    if action == "delete":
+        return await propose({**change, "action": "delete"})
+    return {"error": "The action is create, update, complete, reopen or delete."}
+
+
+@tool
 async def draft_email(
     mailbox: Annotated[str, "Mailbox name from list_mailboxes to write from"],
     subject: str,
