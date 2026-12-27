@@ -1,5 +1,5 @@
 // Adds a mailbox from the Control plane: what it needs before the sign-in, and saving it after.
-import { PROVIDERS } from "./accounts.js";
+import { checkName, PROVIDERS } from "./accounts.js";
 import type { Account, AccountStore, Provider, SavedAccount } from "./accounts.js";
 import { IntegrationError } from "./errors.js";
 import type { MailboxStatus } from "./mailboxes.js";
@@ -24,9 +24,7 @@ export function newMailbox(
       : `Add the first mailbox of this type with .\\script\\${script}.`, 400);
   }
   if (name === undefined || name === "") return { provider, clientId };
-  if (typeof name !== "string" || !/^[a-z0-9-]{1,40}$/.test(name)) {
-    throw new IntegrationError("A name needs 1-40 lowercase letters, digits or hyphens.", 400);
-  }
+  checkName(name);
   if (accounts.some((account) => account.name === name)) {
     throw new IntegrationError(`There is already a mailbox named "${name}".`, 409);
   }

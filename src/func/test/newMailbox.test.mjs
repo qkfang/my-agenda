@@ -19,12 +19,14 @@ test("a mailbox added from the web reuses its type's app and needs a free name",
   assert.deepEqual(newMailbox({ provider: "outlook", name: "" }, [home]), { provider: "outlook", clientId: "a" });
   assert.deepEqual(newMailbox({ provider: "outlook", name: "second" }, [home]),
     { provider: "outlook", clientId: "a", name: "second" });
+  assert.equal(newMailbox({ provider: "outlook", name: "my_box" }, [home]).name, "my_box");
 
   assert.deepEqual(newMailbox({ provider: "gmail" }, [home], "google"), { provider: "gmail", clientId: "google" });
 
   for (const [request, status] of [[{ provider: "gmail" }, 400], [{ provider: "microsoft365" }, 400],
     [{ provider: "yahoo" }, 400],
-    [{ provider: "outlook", name: "../x" }, 400], [{ provider: "outlook", name: "hotmail-jo" }, 409]]) {
+    [{ provider: "outlook", name: "../x" }, 400], [{ provider: "outlook", name: "_telegram" }, 400],
+    [{ provider: "outlook", name: "a".repeat(41) }, 400], [{ provider: "outlook", name: "hotmail-jo" }, 409]]) {
     assert.throws(() => newMailbox(request, [home]), (error) => error.status === status, JSON.stringify(request));
   }
 });

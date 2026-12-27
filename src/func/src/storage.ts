@@ -381,8 +381,16 @@ function privateFile(secretName: string, blobName: string): TextFile {
   return url ? secretFile(url, secretName) : blobFile("mail-auth", blobName);
 }
 
+/**
+ * Key Vault does not allow "_" in a name, so a mailbox with one has its own prefix, with "_" written as
+ * "--" and "-" as "-0". No two mailboxes share a secret.
+ */
+const signInSecret = (account: string) => account.includes("_")
+  ? `mailbox-auth-${account.replace(/[-_]/g, (character) => character === "_" ? "--" : "-0")}`
+  : `mail-auth-${account}`;
+
 /** A mailbox's sign-in. */
-export const tokenFile = (account: string) => privateFile(`mail-auth-${account}`, `${account}.json`);
+export const tokenFile = (account: string) => privateFile(signInSecret(account), `${account}.json`);
 
 /** The Google OAuth client for sign-ins made in the web app. A mailbox name cannot take its blob name. */
 export const googleClientFile = () => privateFile("google-web-client", "_google-web-client.json");

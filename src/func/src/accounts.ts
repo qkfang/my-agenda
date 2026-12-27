@@ -21,11 +21,17 @@ export interface AccountStore {
   save(account: SavedAccount): Promise<void>;
 }
 
+/** Names starting with "_" are left for the app's own blobs. */
+export function checkName(name: unknown): asserts name is string {
+  if (typeof name !== "string" || !/^[a-z0-9-][a-z0-9_-]{0,39}$/.test(name)) {
+    throw new IntegrationError(
+      "A name needs 1-40 lowercase letters, digits, hyphens or underscores, and cannot start with an underscore.", 400);
+  }
+}
+
 /** Saves a mailbox from a register script, keeping what else is known about one already there. */
 export async function registerAccount(account: Account, store: AccountStore): Promise<void> {
-  if (!/^[a-z0-9-]{1,40}$/.test(account.name)) {
-    throw new IntegrationError("A name needs 1-40 lowercase letters, digits or hyphens.", 400);
-  }
+  checkName(account.name);
   if (!PROVIDERS.includes(account.provider)) {
     throw new IntegrationError(`A provider is one of: ${PROVIDERS.join(", ")}.`, 400);
   }

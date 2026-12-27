@@ -202,13 +202,16 @@ using **Use another account** if it is not offered. For a walkthrough, see
 
 Another mailbox of the same type reuses the client ID already saved for that type,
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
-JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`.
+JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`. Key Vault does not allow
+underscores, so a name with one uses `mailbox-auth-<name>` instead, with each `_` written
+as `--` and each `-` as `-0`: `my_box` is in `mailbox-auth-my--box`.
 
 Once an Outlook or Microsoft 365 type has a mailbox, you can add more of it with
 **Connect new mailbox** on the [Control plane](#control-plane);
 Gmail needs only its web client, below.
 
-Names use lowercase letters, digits and hyphens. Every mailbox is an item of type
+Names use lowercase letters, digits, hyphens and underscores, and cannot start with an
+underscore. Every mailbox is an item of type
 `account` in the `config` container. To remove one, delete that item (Data Explorer in
 the portal). Its saved items and sign-in stay until you
 delete them. A deleted secret keeps its name for 90 days: to sign in under that name
