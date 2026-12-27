@@ -3,7 +3,7 @@
 Pulls emails and calendar events from several mailboxes into Azure Cosmos DB and
 shows them in a private web app, where you can also organise mail and edit your
 calendar. Mailboxes can be personal Outlook / Hotmail, Microsoft 365 work or school,
-or Gmail.
+or Gmail. Outlook and Hotmail mailboxes also have [tasks](#tasks).
 
 ## How it works
 
@@ -68,7 +68,7 @@ Put the printed client ID in `webClientId` in `infra/main.bicepparam`.
 This deploys `infra/main.bicep` to `rg-my-agenda` in the active Azure subscription,
 creating the group if needed, and prints each resource's status while it runs.
 
-It includes a serverless Cosmos DB account (`myag` database, `events`, `spam`,
+It includes a serverless Cosmos DB account (`myag` database, `events`, `spam`, `tasks`,
 `archive`, `config`, `chats`, `actions` and `leases` containers, account keys disabled) and a web
 app on the Free (F1) App Service plan.
 
@@ -285,7 +285,7 @@ login screen; a local server has no sign-in, so it shows neither. After updating
 version without the login screen, run `deploy.ps1` and publish the web app.
 
 The bar at the top switches between [**Home**](#home), **Email**,
-**Calendar**, [**Assistant**](#assistant), [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
+**Calendar**, [**Tasks**](#tasks), [**Spam**](#spam), [**Assistant**](#assistant), [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
 Email and Calendar you can filter by mailbox (the tray icon), search, and open any record. An email
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
 an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
@@ -485,6 +485,21 @@ To run it on your computer, follow the email agent's
 [steps](#run-it-on-your-computer) in `src/assistant-agent`; its `.env.template` says which
 keys it needs.
 
+### Tasks
+
+Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes, from all their task
+lists. Filter by mailbox, status (open, completed or all) or words in the title and notes.
+Tick a task to complete it, open it to change or delete it, or add one with **New task**.
+Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (here or
+on the Control plane) reads them again, and the scheduled pull does too. A task that has gone
+from To Do moves to the `archive` container. Microsoft 365 and Gmail mailboxes have no tasks
+here.
+
+A mailbox signed in before tasks were added must be signed in again: choose **Sign in** on
+the [Control plane](#control-plane), which also asks for `Tasks.ReadWrite`. Until then, its
+mail and calendar work as before. After updating from a version without tasks, run
+`deploy.ps1`, publish both apps and deploy the assistant agent.
+
 ### Spam
 
 Lists the emails saved by **Pull spam** on the Control plane, newest first. You can
@@ -585,6 +600,7 @@ agent boxes and buttons also need the [agent deployed](#deploy-it).
 | --- | --- |
 | Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete, and on the [Spam](#spam) tab, move to the Inbox or report as phishing |
 | Calendar | Create, edit and delete events |
+| [Tasks](#tasks) | Create, edit, complete, reopen and delete |
 
 An opened email has the same read, flag, category and move icons as the toolbar, described
 below, and a **×** on each category to remove it.
@@ -772,11 +788,11 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 
 | Function | Purpose |
 | --- | --- |
-| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), and `"folder":"spam"` pulls only spam |
+| `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), `"folder":"spam"` pulls only spam and `"folder":"tasks"` only [tasks](#tasks) |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every 15 minutes, and send [alerts](#telegram) |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
-| `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
+| `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars, or with `&tasks=true` its task lists |
 | `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
@@ -827,6 +843,7 @@ Every query of the saved data, so that the web app and the agents never query Co
 | `POST /api/data/emails/search` | Emails matching an [agent filter](#agent-input), as summaries; `offset` and `limit` page them |
 | `GET /api/data/events` | Calendar events, by `since` (now by default), `before`, `search` and `limit` (up to 50) |
 | `GET /api/data/spam`, `GET /api/data/spam/<id>` | A page of pulled spam, filtered by `mailbox` and `label`; or one of them in full |
+| `GET /api/data/tasks`, `GET /api/data/tasks/<id>` | A page of tasks, filtered by `mailbox`, `status` (`open` by default, `completed` or `all`) and `q`; or one of them in full |
 | `POST /api/data/spam/search` | The ID and subject of all spam matching `ids`, `mailbox` and `unlabelledOnly` |
 | `GET /api/data/mailboxes` | The mailboxes that have saved items |
 | `GET /api/data/status` | Every mailbox with its last fetch and error |

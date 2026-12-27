@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline/promises";
 import { findAccount } from "./accounts.js";
-import { connect, createClient } from "./auth.js";
+import { connect, createClient, signInScopes } from "./auth.js";
 import { connectGoogle } from "./google.js";
 import { accountStore, tokenFile } from "./storage.js";
 
@@ -35,7 +35,7 @@ try {
   console.log(`Connecting mailbox "${account.name}" (${account.provider}).`);
   const address = account.provider === "gmail"
     ? await connectGoogle(account.clientId, await googleSecret(), file, openBrowser)
-    : await connect(createClient(account), file, openBrowser);
+    : await connect(createClient(account), file, openBrowser, signInScopes(account.provider));
   console.log(`Connected ${address} as "${account.name}".`);
 } catch (error) {
   console.error(`Could not connect: ${error instanceof Error ? error.message : "unknown error"}`);

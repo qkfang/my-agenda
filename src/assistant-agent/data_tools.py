@@ -1,4 +1,4 @@
-"""Tools that read the saved emails and events (see spec/agenda-item.schema.json)."""
+"""Tools that read the saved emails, events and tasks (see spec/README.md)."""
 
 import re
 from typing import Annotated
@@ -71,3 +71,17 @@ async def search_events(
     One with the category Orphan is no longer in its calendar."""
     query = _given({"since": since, "before": before, "search": search})
     return await _search("events", params={**query, "limit": str(min(max(limit, 1), _MAX_RESULTS))})
+
+
+@tool
+async def list_tasks(
+    mailbox: Annotated[str, "Mailbox name from list_mailboxes; empty for all"] = "",
+    status: Annotated[str, "open, completed or all"] = "open",
+    search: Annotated[str, "Word or phrase in the title or notes; empty for all"] = "",
+    offset: Annotated[int, "To read on, the number of tasks already returned"] = 0,
+) -> list[dict]:
+    """List saved Microsoft To Do tasks of Outlook and Hotmail mailboxes, a page at a time.
+
+    "due" is a date, and "preview" the start of the notes."""
+    query = _given({"mailbox": mailbox, "q": search, "offset": str(max(offset, 0))})
+    return await _search("tasks", params={**query, "status": status})

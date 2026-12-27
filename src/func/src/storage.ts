@@ -8,11 +8,12 @@ import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
 import type { DataStore } from "./data.js";
 import {
-  emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries,
+  emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries, taskQuery,
 } from "./queries.js";
 import type { AgendaItem, AgendaStore, ItemStore, SpamStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
+import type { TaskStore } from "./tasks.js";
 
 export interface TextFile {
   read(): Promise<string | undefined>;
@@ -190,6 +191,26 @@ export function spamStore(): SpamStore | undefined {
   };
 }
 
+/** Returns undefined when the tasks or archive container is not configured. */
+export function taskStore(): TaskStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_TASKS_CONTAINER: name,
+    COSMOS_ARCHIVE_CONTAINER: archiveName } = process.env;
+  if (!endpoint || !database || !name || !archiveName) return undefined;
+  const tasks = cosmosContainer(endpoint, database, name);
+  const archive = cosmosContainer(endpoint, database, archiveName);
+  return {
+    ...containerStore(tasks),
+    archive: archiveItem(tasks, archive),
+    async ofMailbox(mailbox) {
+      const query = {
+        query: "SELECT * FROM c WHERE c.type = 'task' AND c.mailbox.name = @mailbox",
+        parameters: [{ name: "@mailbox", value: mailbox }],
+      };
+      return (await tasks.items.query<AgendaItem>(query, { partitionKey: "task" }).fetchAll()).resources;
+    },
+  };
+}
+
 /** Returns undefined when Cosmos DB is not configured, as when running locally. */
 export function itemStore(): AgendaStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
@@ -207,18 +228,21 @@ export function itemStore(): AgendaStore | undefined {
       };
       return (await items.items.query<AgendaItem>(query, { partitionKey: "calendar" }).fetchAll()).resources;
     },
-    ...(archive && {
-      async archive(item: AgendaItem, deletedAt: string) {
-        // Each deletion has its own record, so restoring an item and deleting it again overwrites nothing.
-        await archive.items.upsert({ ...item, id: `${item.id}-${deletedAt}`, itemId: item.id, deletedAt });
-        // Removed only once the copy is saved.
-        try {
-          await items.item(item.id, item.type).delete();
-        } catch (error) {
-          if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
-        }
-      },
-    }),
+    ...(archive && { archive: archiveItem(items, archive) }),
+  };
+}
+
+/** Moves an item from its container to the archive. */
+function archiveItem(items: Container, archive: Container) {
+  return async (item: AgendaItem, deletedAt: string) => {
+    // Each deletion has its own record, so restoring an item and deleting it again overwrites nothing.
+    await archive.items.upsert({ ...item, id: `${item.id}-${deletedAt}`, itemId: item.id, deletedAt });
+    // Removed only once the copy is saved.
+    try {
+      await items.item(item.id, item.type).delete();
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
+    }
   };
 }
 
@@ -226,14 +250,21 @@ export function itemStore(): AgendaStore | undefined {
 export function dataStore(): DataStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name,
     COSMOS_ACTIONS_CONTAINER: actionsName, COSMOS_ARCHIVE_CONTAINER: archiveName,
-    COSMOS_SPAM_CONTAINER: spamName } = process.env;
+    COSMOS_SPAM_CONTAINER: spamName, COSMOS_TASKS_CONTAINER: tasksName } = process.env;
   if (!endpoint || !database || !name || !actionsName) return undefined;
   const open = (container: string) => cosmosContainer(endpoint, database, container);
   const items = open(name);
   const all = async <T = object>(spec: string | SqlQuerySpec, from = items): Promise<T[]> =>
     (await from.items.query<T>(spec).fetchAll()).resources;
   const spam = spamName ? open(spamName) : undefined;
+  const tasks = tasksName ? open(tasksName) : undefined;
   return {
+    ...(tasks && {
+      tasks: {
+        list: (filter) => all(taskQuery(filter), tasks),
+        get: async (id) => (await tasks.item(id, "task").read()).resource,
+      },
+    }),
     ...(spam && {
       spam: {
         list: (filter) => all(spamQuery(filter), spam),
