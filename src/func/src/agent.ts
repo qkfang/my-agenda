@@ -1,5 +1,6 @@
 // Starts email triage in a hosted agent session, and reports how it went.
 // The request structure is spec/agent-input.schema.json.
+import { setTimeout as delay } from "node:timers/promises";
 import { invalid, text } from "./actions.js";
 import { IntegrationError } from "./errors.js";
 
@@ -147,4 +148,22 @@ export function runId(value: unknown, field = "id"): string {
 export function readTriage(id: string, service: AgentService) {
   const path = `responses/${runId(id)}`;
   return callAgent(path, service).then(toRun);
+}
+
+// Leaves time for the scheduled pull itself within the function's time limit in host.json.
+const WAIT = 5 * 60_000;
+const POLL = 5000;
+
+/** Starts triage and waits for it to end. Returns the run as it is if that takes too long. */
+export async function runTriage(
+  request: TriageRequest, service: AgentService,
+  sleep: (ms: number) => Promise<unknown> = delay, now = Date.now,
+) {
+  const deadline = now() + WAIT;
+  let run = await startTriage(request, service);
+  while (["queued", "in_progress"].includes(run.status) && now() < deadline) {
+    await sleep(POLL);
+    run = await readTriage(run.id, service);
+  }
+  return run;
 }

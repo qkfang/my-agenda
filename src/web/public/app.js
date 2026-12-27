@@ -131,6 +131,7 @@ const failedSection = document.querySelector("#failed-section");
 const failedActions = document.querySelector("#failed-actions");
 const selectFailed = document.querySelector("#select-failed");
 const retrySelected = document.querySelector("#retry-selected");
+const clearSelected = document.querySelector("#clear-selected");
 const actionDetail = document.querySelector("#action-detail");
 const confirmDialog = document.querySelector("#confirm");
 const pendingCount = document.querySelector("#pending-count");
@@ -139,7 +140,7 @@ let next = null;
 let approvalsRequest = 0;
 let failedEntries = [];
 const selectedFailed = new Set();
-let retrying = false;
+let changingFailed = false;
 let shownAction = null;
 let actionRequest = 0;
 let statuses = [];
@@ -1713,7 +1714,7 @@ const ACTION_TITLES = {
 const DELETIONS = ["delete", "deleteSpam", "reportPhishing"];
 const STATUS_TITLES = {
   pending: "Waiting for approval", approved: "Queued", running: "Running", done: "Done", failed: "Failed",
-  rejected: "Rejected",
+  rejected: "Rejected", cleared: "Cleared",
 };
 
 /** For example "Repeats every 2 weeks on Monday, Friday, 10 times". */
@@ -1782,12 +1783,12 @@ function actionEntry(entry) {
     const box = element("input");
     box.type = "checkbox";
     box.checked = selectedFailed.has(entry.id);
-    box.disabled = retrying;
+    box.disabled = changingFailed;
     box.setAttribute("aria-label", `Select: ${title} ${target.subject ?? ""}`);
     box.addEventListener("change", () => {
       if (box.checked) selectedFailed.add(entry.id);
       else selectedFailed.delete(entry.id);
-      renderRetryControls();
+      renderFailedControls();
     });
     line.append(box);
   }
@@ -1835,7 +1836,7 @@ function entryControls(entry) {
   }
   if (status === "failed") {
     const again = control("Retry", () => retry([entry]));
-    again.disabled = retrying;
+    again.disabled = changingFailed;
     return again;
   }
   return element("span", STATUS_TITLES[status] ?? status, "about");
@@ -1846,7 +1847,7 @@ function closeAction() {
   shownAction = null;
   actionDetail.hidden = true;
   approvalsPage.querySelector(".info[aria-current]")?.removeAttribute("aria-current");
-  renderRetryControls();
+  renderFailedControls();
 }
 
 /** Shows an action beside the list, with the whole email or event it changes. */
@@ -1858,7 +1859,7 @@ async function openAction(entry) {
   actionDetail.hidden = false;
   approvalsPage.querySelector(".info[aria-current]")?.removeAttribute("aria-current");
   approvalsPage.querySelector(`.info[data-id="${CSS.escape(entry.id)}"]`)?.setAttribute("aria-current", "true");
-  renderRetryControls();
+  renderFailedControls();
 
   const controls = element("div", undefined, "actions row");
   controls.append(entryControls(entry));
@@ -1905,30 +1906,32 @@ async function openAction(entry) {
   }
 }
 
-function retryTargets() {
+function failedTargets() {
   const ids = targetIds(selectedFailed, shownAction);
   return failedEntries.filter(({ id }) => ids.includes(id));
 }
 
-function renderRetryControls() {
+function renderFailedControls() {
   const ticked = selectedFailed.size;
   selectFailed.checked = ticked > 0 && ticked === failedEntries.length;
   selectFailed.indeterminate = ticked > 0 && ticked < failedEntries.length;
-  selectFailed.disabled = retrying;
-  const count = retryTargets().length;
-  retrySelected.disabled = retrying || count === 0;
+  selectFailed.disabled = changingFailed;
+  const count = failedTargets().length;
+  retrySelected.disabled = changingFailed || count === 0;
   retrySelected.textContent = count ? `Retry selected (${count})` : "Retry selected";
+  clearSelected.disabled = changingFailed || count === 0;
+  clearSelected.textContent = count ? `Clear selected (${count})` : "Clear selected";
 }
 
 function renderFailed() {
   failedSection.hidden = failedEntries.length === 0;
   failedActions.replaceChildren(...failedEntries.map(actionEntry));
-  renderRetryControls();
+  renderFailedControls();
 }
 
 /** Retries failed changes one at a time, so one failure does not stop the others. */
 async function retry(entries) {
-  if (retrying || entries.length === 0) return;
+  if (changingFailed || entries.length === 0) return;
   // A change can fail after reaching the mailbox, and repeating a new event or draft would add it twice.
   const events = entries.filter(({ action }) => action.action === "create").length;
   const drafts = entries.filter(({ action }) => action.action === "draft").length;
@@ -1939,7 +1942,7 @@ async function retry(entries) {
     drafts && `Check your Drafts first: retrying could save ${drafts} draft(s) a second time.`,
   ].filter(Boolean);
   if (warnings.length && !await ask(`${warnings.join(" ")} Retry?`, "Retry")) return;
-  retrying = true;
+  changingFailed = true;
   renderFailed();
   const failures = [];
   let queued = 0;
@@ -1953,7 +1956,7 @@ async function retry(entries) {
       failures.push(error.message);
     }
   }
-  retrying = false;
+  changingFailed = false;
   const done = entries.length - failures.length - queued;
   await loadApprovals([
     done && `${done} done.`,
@@ -1961,6 +1964,31 @@ async function retry(entries) {
     failures.length && `${failures.length} failed: ${failures[0]}`,
   ].filter(Boolean).join(" "));
   load();
+}
+
+/** Takes failed changes off the list without making them. */
+async function clearFailed(entries) {
+  if (changingFailed || entries.length === 0) return;
+  changingFailed = true;
+  renderFailed();
+  const failures = [];
+  for (const [index, { id }] of entries.entries()) {
+    approvalsStatus.textContent = `Clearing ${index + 1} of ${entries.length}…`;
+    try {
+      const { action } = await api("/api/decisions", { id, decision: "clear" });
+      selectedFailed.delete(id);
+      if (id === shownAction) closeAction();
+      if (chatCards.has(id)) renderCard(action);
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  changingFailed = false;
+  const done = entries.length - failures.length;
+  await loadApprovals([
+    done && `${done} cleared.`,
+    failures.length && `${failures.length} could not be cleared: ${failures[0]}`,
+  ].filter(Boolean).join(" "));
 }
 
 async function loadApprovals(message = "") {
@@ -2748,7 +2776,8 @@ selectFailed.addEventListener("change", () => {
   if (selectFailed.checked) for (const { id } of failedEntries) selectedFailed.add(id);
   renderFailed();
 });
-retrySelected.addEventListener("click", () => retry(retryTargets()));
+retrySelected.addEventListener("click", () => retry(failedTargets()));
+clearSelected.addEventListener("click", () => clearFailed(failedTargets()));
 
 /** Gives the list this percentage of the width beside an open record, or with 0 the usual share. */
 function sizeList(share) {

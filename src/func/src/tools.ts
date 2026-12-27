@@ -112,8 +112,9 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
   }] },
   mailDecisions: { route: "decisions", tools: [{
     name: "decide_change", method: "POST",
-    description: "Approve, reject or retry a queued change. Only do this when the user has decided.",
-    args: [required("id", "Action ID"), required("decision", "approve, reject or retry")],
+    description: "Approve or reject a queued change, or retry or clear a failed one. " +
+      "Only do this when the user has decided.",
+    args: [required("id", "Action ID"), required("decision", "approve, reject, retry or clear")],
   }] },
   mailTriage: { route: "triage", tools: [{
     name: "start_triage", method: "POST",

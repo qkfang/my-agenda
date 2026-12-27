@@ -90,6 +90,7 @@ export function parseMessage(value: unknown): Notification {
 type EmailData = { subject?: string; from?: { name?: string; address?: string }; isRead?: boolean };
 
 const DAY = 86_400_000;
+const MAX_LISTED = 10;
 const cut = (text: string, length = 120) => text.length > length ? `${text.slice(0, length - 1)}…` : text;
 
 function line(item: AgendaItem): string {
@@ -102,17 +103,19 @@ export function isNews(item: AgendaItem, now = new Date()): boolean {
   return item.type === "email" && !(item.data as EmailData).isRead && now.getTime() - Date.parse(item.dateTime) < DAY;
 }
 
+/** One message for all of them. Those the email agent labelled Action come first, marked. */
 export function newEmails(items: AgendaItem[]): Notification {
-  const more = items.length - 4;
+  const urgent = (item: AgendaItem) => item.agent?.decision === "Action";
+  const sorted = [...items.filter(urgent), ...items.filter((item) => !urgent(item))];
+  const more = items.length - MAX_LISTED;
   return {
     title: items.length === 1 ? "📧 New email" : `📧 ${items.length} new emails`,
-    body: [...items.slice(0, 4).map(line), ...(more > 0 ? [`and ${more} more`] : [])].join("\n"),
+    body: [
+      ...sorted.slice(0, MAX_LISTED).map((item) => `• ${urgent(item) ? "❗ " : ""}${line(item)}`),
+      ...(more > 0 ? [`and ${more} more`] : []),
+    ].join("\n"),
     path: "/#email",
   };
-}
-
-export function needsAction(item: AgendaItem): Notification {
-  return { title: "❗ Action needed", body: line(item), path: "/#home" };
 }
 
 export function needsApproval(queued: QueuedAction): Notification {

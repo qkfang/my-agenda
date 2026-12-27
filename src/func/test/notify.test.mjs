@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { saveItems, toItem } from "../dist/items.js";
-import { isNews, needsAction, newEmails, notify, telegramSettings } from "../dist/notify.js";
+import { isNews, newEmails, notify, telegramSettings } from "../dist/notify.js";
 
 const mailbox = { name: "home", provider: "outlook", address: "me@example.com" };
 const now = new Date("2026-12-27T01:00:00Z");
@@ -28,14 +28,17 @@ test("only newly saved, unread and recent emails are news", async () => {
   assert.equal(isNews({ ...email("d"), type: "calendar" }, now), false);
 });
 
-test("sums up new emails, and cuts a long one", () => {
-  const one = newEmails([email("1")]);
-  assert.match(one.title, /New email$/);
-  assert.equal(one.body, "Sam: Subject 1");
-  const many = newEmails(["1", "2", "3", "4", "5", "6"].map((id) => email(id)));
-  assert.match(many.title, /6 new emails$/);
-  assert.match(many.body, /Subject 4\nand 2 more$/);
-  assert.equal(needsAction(email("x", { subject: "s".repeat(5000) })).body.length, 120);
+test("lists new emails in one message, those that need action first, and cuts a long one", () => {
+  const labelled = (id, decision) => ({ ...email(id), agent: { decision } });
+  const some = newEmails([email("1"), labelled("2", "Info"), labelled("3", "Action")]);
+  assert.match(some.title, /3 new emails$/);
+  assert.equal(some.body, "• ❗ Sam: Subject 3\n• Sam: Subject 1\n• Sam: Subject 2");
+
+  const many = newEmails(Array.from({ length: 12 }, (_, index) => email(`${index + 1}`)));
+  assert.match(many.body, /• Sam: Subject 10\nand 2 more$/);
+  const long = newEmails([email("x", { subject: "s".repeat(5000) })]);
+  assert.match(long.title, /New email$/);
+  assert.equal(long.body.length, 122);
 });
 
 test("sends a Telegram message with a button to the page, and no link preview", async () => {

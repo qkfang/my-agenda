@@ -270,7 +270,8 @@ export function dataStore(): DataStore | undefined {
       const [pending, failed, recent] = await Promise.all([
         all("SELECT * FROM c WHERE c.status = 'pending' ORDER BY c.createdAt", actions),
         all("SELECT TOP 50 * FROM c WHERE c.status = 'failed' ORDER BY c.updatedAt DESC", actions),
-        all("SELECT TOP 20 * FROM c WHERE c.status NOT IN ('pending', 'failed') ORDER BY c.updatedAt DESC", actions),
+        all("SELECT TOP 20 * FROM c WHERE c.status NOT IN ('pending', 'failed', 'cleared') ORDER BY c.updatedAt DESC",
+          actions),
       ]);
       return { pending, failed, recent };
     },

@@ -9,7 +9,7 @@ const STALE_AFTER = 15 * 60_000;
 // How long the request that added an immediate change has to start it, before the timer does.
 const IMMEDIATE_GRACE = 60_000;
 
-export type Status = "pending" | "approved" | "running" | "done" | "failed" | "rejected";
+export type Status = "pending" | "approved" | "running" | "done" | "failed" | "rejected" | "cleared";
 
 /** The web app's changes are approved at once; an agent's wait for review. */
 export type Requester = { source: "web" } | { source: "agent"; requestedBy: string; reason?: string };
@@ -62,15 +62,23 @@ export function parseRequester(value: unknown): Requester {
   return { source: "agent", requestedBy: text(body.requestedBy, "requestedBy", 60), ...(reason && { reason }) };
 }
 
-export type Decision = "approve" | "reject" | "retry";
+export type Decision = "approve" | "reject" | "retry" | "clear";
+
+const DECIDED = "That action has already been decided.";
+const DECISIONS: Record<Decision, { from: Status; to: Status; refused: string }> = {
+  approve: { from: "pending", to: "approved", refused: DECIDED },
+  reject: { from: "pending", to: "rejected", refused: DECIDED },
+  retry: { from: "failed", to: "approved", refused: "Only a failed action can be retried." },
+  clear: { from: "failed", to: "cleared", refused: "Only a failed action can be cleared." },
+};
 
 export function parseDecision(value: unknown): { id: string; decision: Decision } {
   const { id, decision } = (value ?? {}) as Record<string, unknown>;
   if (typeof id !== "string" || !/^[0-9a-f-]{36}$/.test(id)) throw invalid("\"id\" is not an action ID");
-  if (decision !== "approve" && decision !== "reject" && decision !== "retry") {
-    throw invalid("\"decision\" must be approve, reject or retry");
+  if (typeof decision !== "string" || !Object.hasOwn(DECISIONS, decision)) {
+    throw invalid("\"decision\" must be approve, reject, retry or clear");
   }
-  return { id, decision };
+  return { id, decision: decision as Decision };
 }
 
 async function describe(action: Action, items: ItemStore, spam?: ItemStore): Promise<QueuedAction["target"]> {
@@ -110,21 +118,20 @@ export async function enqueue(
   });
 }
 
-/** Approves or rejects a change waiting for review, or queues a failed one again. */
+/** Approves or rejects a change waiting for review, or queues a failed one again or clears it. */
 export async function decide(id: string, decision: Decision, queue: ActionStore, now = new Date()) {
   const action = await queue.read(id);
   if (!action) throw new IntegrationError("That action is not in the queue.", 404);
-  const retry = decision === "retry";
-  const expected: Status = retry ? "failed" : "pending";
-  const refused = retry ? "Only a failed action can be retried." : "That action has already been decided.";
-  if (action.status !== expected) throw new IntegrationError(refused, 409);
+  const { from, to, refused } = DECISIONS[decision];
+  if (action.status !== from) throw new IntegrationError(refused, 409);
 
   const { error: _, errorStatus: __, ...rest } = action;
   const decided = await queue.replace({
-    ...rest,
-    status: decision === "reject" ? "rejected" : "approved",
+    // A cleared action keeps the reason it failed.
+    ...(decision === "clear" ? action : rest),
+    status: to,
     // A retry is asked for in the web app, so like its other changes it runs at once.
-    ...(retry && { immediate: true }),
+    ...(decision === "retry" && { immediate: true }),
     updatedAt: now.toISOString(),
   });
   if (!decided) throw new IntegrationError(refused, 409);

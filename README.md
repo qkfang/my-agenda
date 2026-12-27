@@ -344,16 +344,16 @@ reads text messages only.
 
 | Message | When | Button opens |
 | --- | --- | --- |
-| New email | A scheduled pull saves unread emails received in the last day | Email |
-| Action needed | The [email agent](#email-agent) labels such an email `Action` | Home |
+| New emails | A scheduled pull saves unread emails received in the last day. One message lists them all, with ❗ on those the [email agent](#email-agent) labels `Action` | Email |
 | Approval needed | An agent [proposes a change](#propose-a-change-from-an-agent) | Approvals |
 | Message from your agent | You ask the assistant to send you something, or a client calls `POST /api/messages` | Home |
 
 While Telegram is connected, each scheduled pull that finds new emails starts the email
 agent on them, so it **adds `Action`, `Info` or `Clean` to them in your mailbox** and uses
 one model request from your Copilot plan for each. This needs the
-[agent deployed](#deploy-it). New emails are seen at the next pull, so an alert can be up to
-about 15 minutes late. Pulls you start yourself send none.
+[agent deployed](#deploy-it). The message is sent once the agent has finished, or after about
+5 minutes without its remaining labels. New emails are seen at the next pull, so an alert can
+be about 20 minutes late. No new emails, no message; pulls you start yourself send none.
 
 **Privacy and access.** Alerts hold senders and subjects, and your chat holds questions and
 answers about your mail. They pass through, and stay on, Telegram's servers; bot chats are
@@ -662,7 +662,8 @@ The Approvals tab also has a **Failed** section, with the latest 50 failed actio
 why each failed, and lists the 20 latest other actions. **Retry** runs a failed action
 again at once; tick several, or **Select all**, then **Retry selected**. A failed
 change may already have reached the mailbox, so a retry that creates an event or a draft
-asks you to check your calendar or Drafts first.
+asks you to check your calendar or Drafts first. **Clear selected** takes the ticked
+actions off the list without making them.
 
 Select a row to open it beside the list: the request, its status and any error, with
 the whole email or event it changes, and the same buttons.
@@ -675,6 +676,7 @@ the whole email or event it changes, and the same buttons.
 | `done` | The change was made |
 | `failed` | The change failed; `error` says why |
 | `rejected` | You rejected it; it never runs |
+| `cleared` | It failed and you cleared it; it never runs, and is no longer listed |
 
 The trigger (`mailActionFeed`) follows the Cosmos DB
 [change feed](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed) of the
@@ -778,7 +780,7 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
-| `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |
+| `POST /api/decisions` | Approve or reject a proposed change, or retry or clear a failed one (`id`, `decision`) |
 | `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
 | `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"spam"` checks spam; returns its run ID at once |
 | `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=spam` for a spam agent run |

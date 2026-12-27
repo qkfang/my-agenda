@@ -4,7 +4,7 @@ import { DefaultAzureCredential } from "@azure/identity";
 import { findAccount } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { parseAction, text, withCalendar } from "./actions.js";
-import { parseTriage, readTriage, startTriage } from "./agent.js";
+import { parseTriage, readTriage, runTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
 import { openChat, parseChat, sendChat } from "./assistant.js";
 import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
@@ -21,7 +21,7 @@ import { registerTool } from "./mcp.js";
 import { openMailbox, pullAccount, pullSpamAccount } from "./pull.js";
 import type { AgendaItem } from "./items.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
-import { isNews, needsAction, needsApproval, newEmails, notify, parseMessage, telegramSettings } from "./notify.js";
+import { isNews, needsApproval, newEmails, notify, parseMessage, telegramSettings } from "./notify.js";
 import type { Notification } from "./notify.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
@@ -288,13 +288,7 @@ api("mailActions", async (request, context) => {
   const { id } = await enqueue(action, { source: "web" }, stores());
   // Immediate: run now, not when the change feed reports it.
   await runAction(id, worker(context));
-  const response = await outcome(id);
-  // The email agent has picked out an email the user has to act on.
-  if (action.action === "addCategory" && action.agent && action.category === "Action") {
-    const { item } = response.jsonBody as { item?: AgendaItem };
-    if (item && isNews(item)) await alert(needsAction(item), context);
-  }
-  return response;
+  return outcome(id);
 });
 
 // Changes suggested by agents. Give an agent this function's own key, so it cannot approve them.
@@ -312,7 +306,7 @@ api("mailProposals", async (request, context) => {
 api("mailDecisions", async (request, context) => {
   const { id, decision } = parseDecision(await requestBody(request));
   const action = await decide(id, decision, stores().queue);
-  if (decision === "reject") return { jsonBody: { action } };
+  if (decision === "reject" || decision === "clear") return { jsonBody: { action } };
   if (decision === "retry") await runAction(id, worker(context));
   return outcome(id);
 });
@@ -435,19 +429,27 @@ app.timer("mailActionSweep", {
 });
 
 /**
- * Tells your phone about new emails, and has the email agent pick out those that need action, which
- * are notified as it labels them. Both happen only once notifications are set up.
+ * Has the email agent label the new emails, then tells your phone about them in one message. Both
+ * happen only once notifications are set up.
  */
 async function announce(added: AgendaItem[], context: InvocationContext) {
-  const news = added.filter((item) => isNews(item));
+  let news = added.filter((item) => isNews(item));
   try {
     if (!news.length || !await telegramSettings(telegramFile())) return;
-    await alert(newEmails(news), context);
     const filter = { ids: news.map((item) => item.id), unlabelledOnly: true };
-    await startTriage({ task: "triage", filter }, agentService());
+    const run = await runTriage({ task: "triage", filter }, agentService());
+    if (run.error) context.error(run.error);
   } catch (error) {
     report(error, context);
   }
+  // Without the agent's labels, the emails are still listed.
+  try {
+    const { items } = stores();
+    news = await Promise.all(news.map(async (item) => await items.read(item.id, item.type) ?? item));
+  } catch (error) {
+    report(error, context);
+  }
+  await alert(newEmails(news), context);
 }
 
 app.timer("mailScheduledPull", {
