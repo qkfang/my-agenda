@@ -29,7 +29,7 @@
         <option value="gmail">Gmail</option>
       </select>
       <input name="name" placeholder="Name (optional)" aria-label="Mailbox name" maxlength="40"
-        pattern="[a-z0-9\-]+" title="Lowercase letters, digits and hyphens">
+        pattern="[a-z0-9\-][a-z0-9_\-]*" title="Lowercase letters, digits, hyphens and underscores, not starting with an underscore">
       <button>Sign in and add</button>
     </form>
     <p id="control-status" role="status"></p>

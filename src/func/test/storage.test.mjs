@@ -20,6 +20,19 @@ test("keeps a mailbox's sign-in as one Key Vault secret", async (t) => {
   assert.equal(await file.read(), '{"a":1}');
 });
 
+test("gives every mailbox name its own valid secret name", async (t) => {
+  process.env.MAIL_KEY_VAULT_URL = "https://kv.vault.azure.net";
+  t.after(() => delete process.env.MAIL_KEY_VAULT_URL);
+  const secrets = [];
+  t.mock.method(SecretClient.prototype, "setSecret", async (name) => { secrets.push(name); });
+
+  const names = ["my-box", "my--box", "my-0box", "my_box", "my__box", "my_-box", "my-_box", "my_0box", "a_".repeat(20)];
+  for (const name of names) await tokenFile(name).write("{}");
+  assert.deepEqual([secrets[0], secrets[3]], ["mail-auth-my-box", "mailbox-auth-my--box"]);
+  assert.equal(new Set(secrets).size, names.length);
+  for (const secret of secrets) assert.match(secret, /^[a-z0-9-]{1,127}$/);
+});
+
 test("does not treat a refused Key Vault read as a missing sign-in", async (t) => {
   process.env.MAIL_KEY_VAULT_URL = "https://kv.vault.azure.net";
   t.after(() => delete process.env.MAIL_KEY_VAULT_URL);

@@ -33,14 +33,17 @@ param(
 $ErrorActionPreference = 'Stop'
 $environment = 'dev'
 $secretName = 'copilot-github-token'
-# Each agent's connection, and the one function whose key it holds to make changes.
+# Each agent's connections, each with the key of the one function it may call to do something.
 $access = @{
   # That function's own key cannot pull mail or approve queued changes.
-  'email-agent'     = @{ Connection = 'mail-service'; Function = 'mailActions'; Setting = 'FUNCTION_KEY' }
-  # The assistant's key can only propose changes, for the user to approve.
-  'assistant-agent' = @{ Connection = 'proposal-service'; Function = 'mailProposals'; Setting = 'PROPOSALS_KEY' }
+  'email-agent'     = @(@{ Connection = 'mail-service'; Function = 'mailActions'; Setting = 'FUNCTION_KEY' })
+  # The assistant's keys can only propose changes, for the user to approve, and message the user.
+  'assistant-agent' = @(
+    @{ Connection = 'proposal-service'; Function = 'mailProposals'; Setting = 'PROPOSALS_KEY' }
+    @{ Connection = 'message-service'; Function = 'mailMessages'; Setting = 'MESSAGE_KEY' }
+  )
   # The spam agent's key can only label spam.
-  'spam-agent'      = @{ Connection = 'spam-service'; Function = 'mailSpamLabels'; Setting = 'SPAM_KEY' }
+  'spam-agent'      = @(@{ Connection = 'spam-service'; Function = 'mailSpamLabels'; Setting = 'SPAM_KEY' })
 }
 
 $token = $env:COPILOT_GITHUB_TOKEN
@@ -88,7 +91,7 @@ function Get-FunctionKey([string] $Function) {
 # All the agents read with the same key, which can do nothing else.
 $settings.DATA_KEY = Get-FunctionKey mailData
 foreach ($each in $Agent) {
-  $settings[$access[$each].Setting] = Get-FunctionKey $access[$each].Function
+  foreach ($grant in $access[$each]) { $settings[$grant.Setting] = Get-FunctionKey $grant.Function }
 }
 if ($env:GITHUB_COPILOT_MODEL) { $settings.GITHUB_COPILOT_MODEL = $env:GITHUB_COPILOT_MODEL }
 
@@ -103,7 +106,9 @@ try {
   Invoke-Tool azd deploy github-copilot --environment $environment --no-prompt
   Invoke-Tool azd deploy data-service --environment $environment --no-prompt
   foreach ($each in $Agent) {
-    Invoke-Tool azd deploy $access[$each].Connection --environment $environment --no-prompt
+    foreach ($grant in $access[$each]) {
+      Invoke-Tool azd deploy $grant.Connection --environment $environment --no-prompt
+    }
     Invoke-Tool azd deploy $each --environment $environment --no-prompt
   }
 }

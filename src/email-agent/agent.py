@@ -29,7 +29,7 @@ summarise emails and draft reply text.
 
 ## How to work
 - Use search_emails to find emails, then read_email before relying on anything beyond the preview.
-- Saved data is a copy: mail is pulled hourly and only from the Inbox. When asked about recent mail, or when
+- Saved data is a copy: mail is pulled every 15 minutes and only from the Inbox. When asked about recent mail, or when
   something expected is missing, check list_mailboxes for the last fetch and errors.
 - Times are UTC.
 - Name the sender, subject and date of each email you rely on. If nothing matches, say so. Never invent emails.

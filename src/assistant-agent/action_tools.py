@@ -1,4 +1,5 @@
-"""Tools that propose a change to the Function App. The user approves it before anything happens."""
+"""Tools that reach the Function App: proposing changes, which the user approves before anything happens,
+and messaging the user's phone."""
 
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -18,19 +19,31 @@ _REPEAT = (
 )
 
 
+async def _post(path: str, key: str, body: dict) -> str | None:
+    """Sends to the Function App. Returns why it refused, if it did."""
+    url = f"{os.environ['FUNCTION_URL'].rstrip('/')}/api/{path}"
+    headers = {"x-functions-key": os.environ[key]}
+    async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as http:
+        async with http.post(url, json=body) as response:
+            if response.ok:
+                return None
+            try:
+                return (await response.json(content_type=None))["error"]
+            except (ValueError, KeyError, TypeError):
+                return f"The mail service returned HTTP {response.status}."
+
+
 async def propose(action: dict) -> dict:
     """Queues a change for the user's approval."""
-    url = f"{os.environ['FUNCTION_URL'].rstrip('/')}/api/proposals"
-    headers = {"x-functions-key": os.environ["PROPOSALS_KEY"]}
-    async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as http:
-        async with http.post(url, json={**action, "requestedBy": _AGENT_NAME}) as response:
-            if response.ok:
-                return {"status": "Waiting for the user's approval. Nothing has changed yet."}
-            try:
-                message = (await response.json(content_type=None))["error"]
-            except (ValueError, KeyError, TypeError):
-                message = f"The mail service returned HTTP {response.status}."
-            return {"error": message}
+    error = await _post("proposals", "PROPOSALS_KEY", {**action, "requestedBy": _AGENT_NAME})
+    return {"error": error} if error else {"status": "Waiting for the user's approval. Nothing has changed yet."}
+
+
+@tool
+async def send_phone_message(text: Annotated[str, "The message as plain text, up to 3000 characters"]) -> dict:
+    """Send a message to the user's own phone, on Telegram, when they ask for one."""
+    error = await _post("messages", "MESSAGE_KEY", {"text": text})
+    return {"error": error} if error else {"status": "Sent."}
 
 
 def event_times(start: str, end: str, time_zone: str, all_day: bool) -> tuple[str, str]:

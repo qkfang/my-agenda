@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseTriage, readTriage, startTriage } from "../dist/agent.js";
+import { parseTriage, readTriage, runTriage, startTriage } from "../dist/agent.js";
 
 const id = "a".repeat(64);
 
@@ -59,4 +59,19 @@ test("returns the agent's report, and explains a run that gave none", async () =
   }
   await assert.rejects(readTriage("caresp_1", service({}, 404)), (error) => error.status === 404);
   assert.throws(() => readTriage("../agents", service({})), (error) => error.status === 400);
+});
+
+test("waits for a run to end, but not forever", async () => {
+  const request = { task: "triage", filter: { ids: [id] } };
+  const running = { id: "caresp_1", status: "in_progress" };
+  let time = 0;
+  const sleep = async (ms) => { time += ms; };
+  const replies = [running, running, completed('{"matched":1}')];
+  const agent = { ...service(), fetch: async () => Response.json(replies.shift()) };
+  assert.equal((await runTriage(request, agent, sleep, () => time)).status, "completed");
+  assert.equal(replies.length, 0);
+
+  time = 0;
+  assert.equal((await runTriage(request, service(running), sleep, () => time)).status, "in_progress");
+  assert.equal(time, 5 * 60_000);
 });

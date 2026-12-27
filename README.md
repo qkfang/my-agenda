@@ -10,7 +10,8 @@ or Gmail. Outlook and Hotmail mailboxes also have [tasks](#tasks).
 ```mermaid
 flowchart LR
   U[You, once per mailbox:<br/>register-*.ps1] -- sign-in --> A[(Key Vault<br/>sign-in tokens)]
-  T[Hourly timer / POST pull] --> F[Function App]
+  T[15-minute timer / POST pull] --> F[Function App]
+  F <-- Telegram: alerts and chat --> P[Your phone]
   A <--> F
   F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
   F --> B[(Private blobs<br/>snapshots)]
@@ -201,13 +202,16 @@ using **Use another account** if it is not offered. For a walkthrough, see
 
 Another mailbox of the same type reuses the client ID already saved for that type,
 even if that app has an older name. Each mailbox still has its own sign-in, stored as
-JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`.
+JSON in the `mail-auth-<name>` secret of the Key Vault `kv-myag`. Key Vault does not allow
+underscores, so a name with one uses `mailbox-auth-<name>` instead, with each `_` written
+as `--` and each `-` as `-0`: `my_box` is in `mailbox-auth-my--box`.
 
 Once an Outlook or Microsoft 365 type has a mailbox, you can add more of it with
 **Connect new mailbox** on the [Control plane](#control-plane);
 Gmail needs only its web client, below.
 
-Names use lowercase letters, digits and hyphens. Every mailbox is an item of type
+Names use lowercase letters, digits, hyphens and underscores, and cannot start with an
+underscore. Every mailbox is an item of type
 `account` in the `config` container. To remove one, delete that item (Data Explorer in
 the portal). Its saved items and sign-in stay until you
 delete them. A deleted secret keeps its name for 90 days: to sign in under that name
@@ -301,6 +305,61 @@ those furthest in the future last. In Email, each email starts with a tag
 naming its folder or label, such as **Inbox**. Folder tags, and the mailbox tags on emails and
 events, each have their own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
+
+### Telegram
+
+Your own Telegram bot is a two-way channel with the Function App, also when the web app is
+closed:
+
+```mermaid
+flowchart LR
+  P[You, in Telegram] -- message --> W[telegramWebhook]
+  W -- queue --> Q[telegramWorker]
+  Q <--> A[assistant-agent]
+  Q -- reply --> P
+  F[Scheduled pull, proposals<br/>and POST /api/messages] -- alerts --> P
+```
+
+Set it up once, after deploying the Function App and the [assistant agent](#deploy-it):
+
+1. Install Telegram on your phone. Message [@BotFather](https://t.me/BotFather), send
+   `/newbot`, follow the questions and copy the token.
+2. On your computer, run the script and follow it: it asks for the token, has you tap
+   **Start** in your new bot, confirms the chat is yours and sends a welcome message.
+
+   ```powershell
+   az login
+   .\script\register-telegram.ps1
+   ```
+
+To disconnect, run `.\script\register-telegram.ps1 -Off`. The assistant takes times such as
+"tomorrow at 3pm" in your computer's time zone; set another with `-TimeZone`.
+
+**Chat with the assistant.** Ask it anything you can ask on the [Assistant](#assistant)
+tab; the conversation is listed there too. Send `/new` to start a new one. Use Telegram's
+**Reply** on an alert to ask about it. Changes it proposes are approved in the web app. It
+reads text messages only.
+
+**Alerts.** The bot also messages you by itself:
+
+| Message | When | Button opens |
+| --- | --- | --- |
+| New emails | A scheduled pull saves unread emails received in the last day. One message lists them all, with ❗ on those the [email agent](#email-agent) labels `Action` | Email |
+| Approval needed | An agent [proposes a change](#propose-a-change-from-an-agent) | Approvals |
+| Message from your agent | You ask the assistant to send you something, or a client calls `POST /api/messages` | Home |
+
+While Telegram is connected, each scheduled pull that finds new emails starts the email
+agent on them, so it **adds `Action`, `Info` or `Clean` to them in your mailbox** and uses
+one model request from your Copilot plan for each. This needs the
+[agent deployed](#deploy-it). The message is sent once the agent has finished, or after about
+5 minutes without its remaining labels. New emails are seen at the next pull, so an alert can
+be about 20 minutes late. No new emails, no message; pulls you start yourself send none.
+
+**Privacy and access.** Alerts hold senders and subjects, and your chat holds questions and
+answers about your mail. They pass through, and stay on, Telegram's servers; bot chats are
+not end-to-end encrypted. Only messages from your own chat are answered. Telegram calls the
+webhook with that function's key and a secret, both set by the script. The bot token is
+kept in Key Vault (`telegram`): anyone who has it can read what you send the bot.
 
 ### Calendar view
 
@@ -411,8 +470,9 @@ a new one, without what the agent had read from your mail or web pages. The app 
 delete chats: to remove one, delete its items in the Cosmos DB `chats` container (Data
 Explorer in the portal).
 
-- The agent only holds the key of the `mailProposals` function, so it cannot approve its
-  own proposals, even if an email it reads tries to instruct it. Read a draft and its
+- The agent only holds the keys of the `mailProposals` and `mailMessages` functions, so it
+  cannot approve its own proposals, even if an email it reads tries to instruct it. The
+  second key only sends messages to your own [Telegram](#telegram). Read a draft and its
   recipients before you approve it.
 - Email content that the agent reads is sent to GitHub Copilot, and anyone who may call
   agents in the Foundry project can ask it about your mail.
@@ -423,7 +483,7 @@ After updating from a version without it, run `deploy.ps1`, publish both apps, t
 
 To run it on your computer, follow the email agent's
 [steps](#run-it-on-your-computer) in `src/assistant-agent`; its `.env.template` says which
-key it needs.
+keys it needs.
 
 ### Tasks
 
@@ -431,7 +491,7 @@ Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes, from all 
 lists. Filter by mailbox, status (open, completed or all) or words in the title and notes.
 Tick a task to complete it, open it to change or delete it, or add one with **New task**.
 Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (here or
-on the Control plane) reads them again, and the hourly pull does too. A task that has gone
+on the Control plane) reads them again, and the scheduled pull does too. A task that has gone
 from To Do moves to the `archive` container. Microsoft 365 and Gmail mailboxes have no tasks
 here.
 
@@ -486,7 +546,7 @@ successfully.
 
 **Pull emails from** sets how far back **Pull now** and **Pull all** read: the last 7,
 30, 90, 120 or 240 days, or custom dates, by when each email was received. It does not change the
-hourly pull, which reads the last 7 days, or which events are read. A row shows the
+scheduled pull, which reads the last 7 days, or which events are read. A row shows the
 counts of its latest pull, and nothing already saved is removed by a shorter range. A
 very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
 it in pieces.
@@ -494,7 +554,7 @@ it in pieces.
 **Pull spam** reads a mailbox's spam folder (Outlook: Junk Email) for the same dates and
 saves it to the `spam` container in Cosmos DB. It is kept apart, so spam never appears
 in Email or Home and the email agent does not read it; see it on the [Spam](#spam) tab.
-The hourly pull and **Pull all** leave spam alone. Outlook
+The scheduled pull and **Pull all** leave spam alone. Outlook
 and Gmail delete old spam themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
@@ -618,7 +678,8 @@ The Approvals tab also has a **Failed** section, with the latest 50 failed actio
 why each failed, and lists the 20 latest other actions. **Retry** runs a failed action
 again at once; tick several, or **Select all**, then **Retry selected**. A failed
 change may already have reached the mailbox, so a retry that creates an event or a draft
-asks you to check your calendar or Drafts first.
+asks you to check your calendar or Drafts first. **Clear selected** takes the ticked
+actions off the list without making them.
 
 Select a row to open it beside the list: the request, its status and any error, with
 the whole email or event it changes, and the same buttons.
@@ -631,6 +692,7 @@ the whole email or event it changes, and the same buttons.
 | `done` | The change was made |
 | `failed` | The change failed; `error` says why |
 | `rejected` | You rejected it; it never runs |
+| `cleared` | It failed and you cleared it; it never runs, and is no longer listed |
 
 The trigger (`mailActionFeed`) follows the Cosmos DB
 [change feed](https://learn.microsoft.com/en-us/azure/cosmos-db/change-feed) of the
@@ -728,13 +790,13 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | --- | --- |
 | `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), `"folder":"spam"` pulls only spam and `"folder":"tasks"` only [tasks](#tasks) |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
-| `mailScheduledPull` | Pull all mailboxes every hour |
+| `mailScheduledPull` | Pull all mailboxes every 15 minutes, and send [alerts](#telegram) |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars, or with `&tasks=true` its task lists |
 | `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
 | `POST /api/proposals` | Queue one change for review; used by agents |
-| `POST /api/decisions` | Approve or reject a proposed change, or retry a failed one (`id`, `decision`) |
+| `POST /api/decisions` | Approve or reject a proposed change, or retry or clear a failed one (`id`, `decision`) |
 | `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
 | `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"spam"` checks spam; returns its run ID at once |
 | `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=spam` for a spam agent run |
@@ -742,6 +804,9 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `GET /api/chat` | The saved [assistant](#assistant) chats, latest first |
 | `POST /api/chat` | Send the assistant a message (`message`, `timeZone`, and to continue a chat, `chatId`); returns the chat's `id` at once |
 | `GET /api/chat/<id>` | The chat's messages with their proposed changes, and whether a reply is still `running`. Saves a finished reply |
+| `POST /api/messages` | Send a message (`text`) to your own [Telegram](#telegram) chat |
+| `POST /api/telegram` | Telegram's webhook for the messages you send your bot |
+| `telegramWorker` | Ask the assistant each queued Telegram message, and send back its reply |
 | `GET`, `POST /api/colors` | Read and save the [tag colors](#tag-colors) |
 | `/api/data/...` | The [data APIs](#data-apis), which only read |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
@@ -757,6 +822,8 @@ Every API needs a key in the `x-functions-key` header.
 | Host key `default` | Every API | You |
 | `mailData` function key | Only the data APIs, which read | The agents |
 | `mailActions`, `mailProposals` or `mailSpamLabels` function key | Only that function | The email, assistant or spam agent |
+| `mailMessages` function key | Only sending you a Telegram message | The assistant agent |
+| `telegramWebhook` function key | Only the Telegram webhook, which also needs its secret | Telegram |
 | System key `mcp_extension` | Every [MCP tool](#mcp-server) | Your MCP clients |
 
 To replace the web app's key, set a new one with
@@ -857,7 +924,8 @@ session that did the review. To read that session's logs, run
 
 - It reviews every matching email unless you ask for fewer, and says how many remain.
   Each email is one model request from your Copilot plan.
-- It runs only when you ask; an hourly pull does not start it.
+- It runs only when you ask, unless [Telegram](#telegram) is connected: then the
+  scheduled pull starts it for new emails.
 - The mailbox must [allow changes](#changes-you-can-make).
 
 Apart from adding these labels it only reads: it cannot send, move or delete mail,
@@ -962,13 +1030,13 @@ azd ai agent invoke email-agent "Triage my emails"
 Publish the Function App first. The script deploys all the agents, or one with
 `-Agent email-agent`, `-Agent assistant-agent` or `-Agent spam-agent`. It reads the token
 from Key Vault (or `$env:COPILOT_GITHUB_TOKEN`, if set), the `mailData` function key that
-all agents read with, and each agent's own function key
-(`mailActions` for email, `mailProposals` for the assistant, `mailSpamLabels` for spam),
+all agents read with, and each agent's own function keys
+(`mailActions` for email, `mailProposals` and `mailMessages` for the assistant, `mailSpamLabels` for spam),
 stores them in connections of the `proj-myag` Foundry project and deploys the agents. They
 have no access to Cosmos DB. `azd`
 also keeps them in `.azure/`, which Git ignores. The `mailActions` key allows any
 change the web app can make, although the email agent only adds labels; the
-[assistant](#assistant) gets only the `mailProposals` key. To replace an expired token
+[assistant](#assistant) gets only the `mailProposals` and `mailMessages` keys. To replace an expired token
 or use another model (`$env:GITHUB_COPILOT_MODEL`), run the script again.
 
 ## Cosmos DB items

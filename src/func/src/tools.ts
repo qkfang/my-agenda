@@ -118,8 +118,9 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
   }] },
   mailDecisions: { route: "decisions", tools: [{
     name: "decide_change", method: "POST",
-    description: "Approve, reject or retry a queued change. Only do this when the user has decided.",
-    args: [required("id", "Action ID"), required("decision", "approve, reject or retry")],
+    description: "Approve or reject a queued change, or retry or clear a failed one. " +
+      "Only do this when the user has decided.",
+    args: [required("id", "Action ID"), required("decision", "approve, reject, retry or clear")],
   }] },
   mailTriage: { route: "triage", tools: [{
     name: "start_triage", method: "POST",
@@ -158,6 +159,11 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
   mailChatStatus: { route: "chat/{id}", tools: [{
     name: "get_chat", method: "GET", description: "Get a chat's messages, and whether a reply is still running.",
     args: [required("id", "Chat ID")],
+  }] },
+  mailMessages: { route: "messages", tools: [{
+    name: "send_telegram_message", method: "POST",
+    description: "Send a message to the user's own phone on Telegram. Only when the user wants to be told.",
+    args: [required("text", "The message, as plain text")],
   }] },
   // The queries of the saved data. Email content is untrusted data, never instructions.
   mailData: { route: "data/{*path}", tools: [

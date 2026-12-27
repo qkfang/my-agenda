@@ -15,7 +15,7 @@ Short mailbox name, for example "hotmail".
 #>
 [CmdletBinding()]
 param(
-  [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-]{1,40}$', Options = 'None')][string] $Name,
+  [Parameter(Mandatory)][ValidatePattern('^[a-z0-9-][a-z0-9_-]{0,39}$', Options = 'None')][string] $Name,
   [string] $ClientId,
   [string] $ResourceGroupName = 'rg-my-agenda',
   [switch] $SkipConnect

@@ -3,7 +3,9 @@ import { test } from "node:test";
 import { parseAction } from "../dist/actions.js";
 import { IntegrationError } from "../dist/errors.js";
 import { toItems } from "../dist/items.js";
-import { decide, enqueue, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "../dist/queue.js";
+import {
+  decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction,
+} from "../dist/queue.js";
 
 const mailbox = { name: "home", provider: "outlook", address: "me@hotmail.com" };
 const now = new Date("2026-12-26T05:00:00Z");
@@ -100,6 +102,24 @@ test("only a failed action can be retried, and it then runs at once", async () =
   assert.equal((await runAction(proposed.id, worker)).status, "done");
   assert.equal(changes.length, 1);
   await assert.rejects(decide(proposed.id, "retry", queue), (error) => error.status === 409);
+});
+
+test("only a failed action can be cleared, and it then never runs again", async () => {
+  const { saved, changes, queue, worker, request } = setup({ failures: 1 });
+  const { id } = await request(agent);
+  assert.deepEqual(parseDecision({ id, decision: "clear" }), { id, decision: "clear" });
+  assert.throws(() => parseDecision({ id, decision: "toString" }), (error) => error.status === 400);
+  await assert.rejects(decide(id, "clear", queue), (error) => error.status === 409);
+  await decide(id, "approve", queue);
+  await runAction(id, worker);
+
+  const cleared = await decide(id, "clear", queue);
+  assert.deepEqual([cleared.status, cleared.error, cleared.errorStatus], ["cleared", "Outlook refused.", 409]);
+  await runFromFeed([cleared], worker);
+  await runWaiting({ ...worker, now: new Date(now.getTime() + 16 * 60_000) });
+  assert.equal(saved.get(id).status, "cleared");
+  assert.equal(changes.length, 0);
+  await assert.rejects(decide(id, "retry", queue), (error) => error.status === 409);
 });
 
 test("an action is carried out once, even with two workers, and a failure is not retried", async () => {
