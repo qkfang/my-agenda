@@ -71,9 +71,11 @@ if (-not $TimeZone) {
   if ([TimeZoneInfo]::TryConvertWindowsIdToIanaId($TimeZone, [ref] $iana)) { $TimeZone = $iana }
 }
 
-# Fails here if the Function App has not been published.
-$key = Invoke-Az functionapp function keys list --resource-group $ResourceGroupName --name $FunctionAppName `
-  --function-name telegramWebhook --query default --output tsv
+$key = az functionapp function keys list --resource-group $ResourceGroupName --name $FunctionAppName `
+  --function-name telegramWebhook --query default --output tsv --only-show-errors
+if ($LASTEXITCODE -ne 0) {
+  throw "Could not read the telegramWebhook key. Publish the Function App first: .\deploy\publish-func.ps1"
+}
 $hostName = Invoke-Az functionapp show --resource-group $ResourceGroupName --name $FunctionAppName `
   --query properties.defaultHostName --output tsv
 
