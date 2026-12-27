@@ -1,7 +1,7 @@
 import { IntegrationError } from "./errors.js";
 import { INBOX } from "./graph.js";
 import { changeItem, isOrphan, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
-import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox, SpamStore } from "./items.js";
+import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox } from "./items.js";
 import { unlessGone } from "./writer.js";
 import { FREQUENCIES, localTime, WEEKDAYS, WEEKS } from "./writer.js";
 import type { DraftInput, EventInput, Place, Repeat, Weekday, Writer } from "./writer.js";
@@ -248,7 +248,7 @@ export async function withCalendar(value: unknown, open: Dependencies["open"]): 
 export interface Dependencies {
   store: ItemStore;
   /** The emails pulled from spam folders. Missing when there is no container for them. */
-  spam?: SpamStore | undefined;
+  spam?: ItemStore | undefined;
   /** Signs in to the mailbox with permission to change it. */
   open(mailbox: string): Promise<{ writer: Writer; mailbox: Mailbox }>;
   now?: Date;
@@ -278,15 +278,15 @@ export async function applyAction(action: Action, { store, spam, open, now = new
     return { drafted: true };
   }
 
-  // Checked before the mailbox changes, so nothing is deleted that cannot be kept.
+  // Checked before the mailbox changes, so nothing is removed that cannot be kept.
   const noArchive = () =>
-    new IntegrationError("The archive is not set up, so nothing was deleted. Run deploy.ps1.", 500);
+    new IntegrationError("The archive is not set up, so nothing was changed. Run deploy.ps1.", 500);
 
   if (isSpamAction(action)) {
     if (!spam) throw new IntegrationError("The spam container is not set up. Run deploy.ps1.", 500);
     const saved = await spam.read(action.id, "email");
     if (!saved) throw new IntegrationError("That spam email is not saved.", 404);
-    if (action.action !== "notSpam" && !store.archive) throw noArchive();
+    if (!store.archive || !spam.archive) throw noArchive();
     const { writer } = await open(saved.mailbox.name);
     let result;
     if (action.action === "notSpam") {
@@ -308,11 +308,13 @@ export async function applyAction(action: Action, { store, spam, open, now = new
       if (action.action === "reportPhishing") await writer.reportPhishing(saved.sourceId);
       await writer.deleteMessage(saved.sourceId);
       // It may also be with the other emails, if it was moved to spam after being pulled from the Inbox.
-      await store.archive!(await store.read(saved.id, "email") ?? saved, changedAt);
+      const listed = await store.read(saved.id, "email");
+      if (listed) await store.archive(listed, changedAt);
       result = { deleted: true };
     }
-    // Removed only once the copy is saved.
-    await spam.remove(saved.id, "email");
+    // Last, so a failure before this leaves the spam copy to try again with. It is kept even when the email is
+    // not spam, as the Inbox copy lacks the spam agent's note.
+    await spam.archive(saved, changedAt);
     return result;
   }
 

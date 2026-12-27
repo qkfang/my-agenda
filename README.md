@@ -506,7 +506,8 @@ its filtering), then moves it from the spam folder to the Inbox in your mailbox.
 report is refused, the email still moves, and you are told it was not reported. Gmail has
 no report for apps to send: there the email moves to the Inbox and loses its Spam label.
 Open an email to move that one, or tick several. Its saved copy moves from the `spam`
-container to `events`, so it then appears on the Email tab. Like your other
+container to `events`, so it then appears on the Email tab, and the spam record, with the spam
+agent's label, is kept in `archive` as a backup. Like your other
 [changes](#changes-you-can-make), it goes through the action queue. The agent cannot do
 this; a `Normal` label alone moves nothing.
 
@@ -614,7 +615,8 @@ Nothing sends mail or invitations:
 
 - You cannot send or reply to mail. **Delete** moves an email to Deleted Items or
   Trash, where you can recover it, and removes it from the lists. Nothing is erased for
-  good: the saved record of a deleted email or event moves to the `archive` container.
+  good: the saved record of a deleted email or event, or of spam you report, moves to the
+  `archive` container.
 - The [Assistant](#assistant) can save an email to Drafts, but not send it.
 - Events with attendees cannot be edited or deleted here, because that would notify
   them.
@@ -1047,7 +1049,9 @@ ended are checked, as a pull does not read past ones. An event moved beyond the 
 is updated, not marked, and one that reappears loses the label at the next pull. The Home page
 leaves orphans out. Delete an orphan to remove its record; nothing in the mailbox changes.
 Deleting in the web app is a soft delete: the item moves from `events` to `archive`
-(same partition key), with `itemId` (its old `id`) and `deletedAt` added. Each
+(same partition key), with `itemId` (its old `id`), `archivedFrom` (the container it was
+in) and `deletedAt` added. Emails leaving `spam` are archived the same way, including those
+marked **Not spam**; one saved in both containers has a copy of each. Each
 deletion keeps its own record, and nothing removes them. On the Approvals tab, open a
 delete action to see its archived record.
 A failed pull can leave some items saved; the next pull completes them.

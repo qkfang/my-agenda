@@ -73,13 +73,13 @@ test("web changes run at once, but an agent's wait for approval and rejected one
 test("an email that cannot be reported as not spam still moves, and the action says why", async () => {
   const { queue, worker } = setup();
   const email = await worker.store.read();
-  const spam = { read: async () => email, remove: async () => {} };
+  const spam = { read: async () => email, archive: async () => {} };
   const moved = [];
   const writer = {
     reportNotSpam: async () => { throw new IntegrationError("Outlook refused.", 409); },
     notSpam: async (id) => moved.push(id),
   };
-  const store = { read: async () => undefined, create: async () => true };
+  const store = { read: async () => undefined, create: async () => true, archive: async () => {} };
   const { id } = await enqueue(parseAction({ type: "email", action: "notSpam", id: email.id }), { source: "web" },
     { queue, items: store, spam }, now);
 

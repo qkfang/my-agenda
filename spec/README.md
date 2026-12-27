@@ -22,8 +22,10 @@
   in `src/func/src/queue.ts`.
 - A completed action updates the item. Saving a draft adds none, as pulls read only the
   Inbox. Deleting an email or event moves its item to the
-  `archive` container (partition key `/type`): the same fields, plus `itemId` and
-  `deletedAt`, with `id` made unique for each deletion.
+  `archive` container (partition key `/type`): the same fields, plus `itemId`,
+  `archivedFrom` (`events` or `spam`) and `deletedAt`, with `id` made unique for each
+  deletion. Every email leaving the `spam` container is archived too, even when it is not
+  spam and so moves to `events`. Records archived before `archivedFrom` was added lack it.
 - `agent` is added to an email when the [email agent](../src/email-agent) labels it,
   with its decision, reasoning, the label and the hosted agent session. The Function App writes it
   (`src/func/src/actions.ts`); pulls keep it. It stays if you later change the

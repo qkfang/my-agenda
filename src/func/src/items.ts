@@ -60,8 +60,8 @@ export interface ItemStore {
   create(item: AgendaItem): Promise<boolean>;
   replace(item: AgendaItem): Promise<void>;
   /**
-   * Moves a deleted item to the archive container, marked as deleted, so nothing is lost.
-   * Missing when there is no archive to move it to.
+   * Moves an item to the archive container, marked as deleted, so nothing is lost. There is no other
+   * way to remove one. Missing when there is no archive to move it to.
    */
   archive?(item: AgendaItem, deletedAt: string): Promise<void>;
 }
@@ -70,12 +70,6 @@ export interface ItemStore {
 export interface AgendaStore extends ItemStore {
   /** A mailbox's saved events that end after a time. */
   events(mailbox: string, endingAfter: string): Promise<AgendaItem[]>;
-}
-
-/** The spam container, which an email leaves when it turns out not to be spam. */
-export interface SpamStore extends ItemStore {
-  /** Does nothing if the item has already gone. */
-  remove(id: string, type: ItemType): Promise<void>;
 }
 
 export function toItem(

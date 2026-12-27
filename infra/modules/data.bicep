@@ -73,7 +73,7 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       }
     }
 
-    // Deleted emails and events, moved here from events so nothing is lost.
+    // Deleted emails and events, and handled spam, moved here from events and spam so nothing is lost.
     resource archive 'containers' = {
       name: 'archive'
       properties: {

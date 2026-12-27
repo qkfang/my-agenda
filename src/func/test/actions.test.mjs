@@ -43,6 +43,16 @@ function memoryStore() {
   };
 }
 
+function spamStore(junk) {
+  const kept = new Map([[junk.id, junk]]);
+  const backups = [];
+  return {
+    kept, backups,
+    read: async (id) => kept.get(id),
+    archive: async (item, deletedAt) => { backups.push({ ...item, deletedAt }); kept.delete(item.id); },
+  };
+}
+
 const run = (store, writer, body) =>
   applyAction(parseAction(body), { store, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
 
@@ -309,14 +319,16 @@ test("an email that is not spam moves to the Inbox, in the mailbox and in the sa
     pulledAt: "2026-12-26T00:00:00Z", calendars: [],
     emails: [{ id: "s1", receivedAt: "2026-12-25T10:00:00Z", folder: { id: "junkemail", name: "Junk Email" } }],
   }, mailbox);
-  const kept = new Map([[junk.id, { ...junk, agent: { name: "spam-agent", decision: "Normal" } }]]);
-  const spam = { read: async (id) => kept.get(id), remove: async (id) => { kept.delete(id); } };
-  const act = (writer) => applyAction(parseAction({ type: "email", action: "notSpam", id: junk.id }),
-    { store, spam, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
+  const labelled = { ...junk, agent: { name: "spam-agent", decision: "Normal" } };
+  const spam = spamStore(labelled);
+  const { kept, backups } = spam;
+  const act = (writer, from = spam) => applyAction(parseAction({ type: "email", action: "notSpam", id: junk.id }),
+    { store, spam: from, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
 
   const refused = server(["POST", /reportMessage$/, {}], ["POST", /messages\/s1\/move$/, {}, 403]);
   await assert.rejects(act(graphWriter("token", refused.options)), (error) => error.status === 409);
-  assert.deepEqual([kept.size, store.saved.has(junk.id)], [1, false]);
+  await assert.rejects(act(undefined, { ...spam, archive: undefined }), (error) => error.status === 500);
+  assert.deepEqual([kept.size, backups.length, store.saved.has(junk.id)], [1, 0, false]);
 
   const outlook = server(["POST", /messages\/s1\/(move|reportMessage)$/, {}]);
   const { item } = await act(graphWriter("token", outlook.options));
@@ -326,6 +338,7 @@ test("an email that is not spam moves to the Inbox, in the mailbox and in the sa
   ]);
   assert.deepEqual([item.id, item.data.folder, item.agent], [junk.id, { id: "inbox", name: "Inbox" }, undefined]);
   assert.deepEqual(store.saved.get(junk.id), item);
+  assert.deepEqual(backups, [{ ...labelled, deletedAt: "2026-12-26T05:00:00.000Z" }]);
   assert.equal(kept.size, 0);
 
   const gmail = server(["POST", /messages\/s1\/modify$/, {}]);
@@ -340,11 +353,10 @@ test("deleting spam or reporting it as phishing moves it to the bin and archives
   }, mailbox);
   const setUp = () => {
     const store = memoryStore();
-    const kept = new Map([[junk.id, junk]]);
-    const spam = { read: async (id) => kept.get(id), remove: async (id) => { kept.delete(id); } };
+    const spam = spamStore(junk);
     const act = (action, writer, items = store) => applyAction(parseAction({ type: "email", action, id: junk.id }),
       { store: items, spam, open: async () => ({ writer, mailbox }), now: new Date("2026-12-26T05:00:00Z") });
-    return { store, kept, act };
+    return { store, act, ...spam };
   };
   const binned = { destinationId: "deleteditems" };
 
@@ -355,22 +367,27 @@ test("deleting spam or reporting it as phishing moves it to the bin and archives
       ["/v1.0/me/messages/s1/move", binned],
     ]],
   ]) {
-    const { store, kept, act } = setUp();
+    const { store, kept, backups, act } = setUp();
+    // Also with the other emails, as when it was moved to spam after being pulled from the Inbox.
+    const listed = { ...junk, agent: { name: "email-agent", decision: "Clean" } };
+    if (action === "reportPhishing") store.saved.set(junk.id, listed);
     const outlook = server(["POST", /messages\/s1\/(move|reportMessage)$/, {}]);
     assert.deepEqual(await act(action, graphWriter("token", outlook.options)), { deleted: true });
     assert.deepEqual(outlook.requests.map(({ url, body }) => [url.pathname, body]), expected);
-    assert.deepEqual(store.archived, [{ ...junk, deletedAt: "2026-12-26T05:00:00.000Z" }]);
-    assert.equal(kept.size, 0);
+    const deletedAt = "2026-12-26T05:00:00.000Z";
+    assert.deepEqual(backups, [{ ...junk, deletedAt }]);
+    assert.deepEqual(store.archived, action === "reportPhishing" ? [{ ...listed, deletedAt }] : []);
+    assert.deepEqual([kept.size, store.saved.has(junk.id)], [0, false]);
   }
 
   // Nothing is deleted when it cannot be reported, or cannot be kept.
-  const { store, kept, act } = setUp();
+  const { store, kept, backups, act } = setUp();
   const refused = server(["POST", /reportMessage$/, {}, 403]);
   await assert.rejects(act("reportPhishing", graphWriter("token", refused.options)), (error) => error.status === 409);
   const gmail = server();
   await assert.rejects(act("reportPhishing", googleWriter("token", gmail.options)), (error) => error.status === 501);
   await assert.rejects(act("deleteSpam", undefined, { ...store, archive: undefined }), (error) => error.status === 500);
-  assert.deepEqual([refused.requests.length, gmail.requests.length, kept.size, store.archived.length], [1, 0, 1, 0]);
+  assert.deepEqual([refused.requests.length, gmail.requests.length, kept.size, backups.length], [1, 0, 1, 0]);
 });
 
 test("explains a refused change without retrying it", async () => {

@@ -10,7 +10,7 @@ import type { DataStore } from "./data.js";
 import {
   emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries,
 } from "./queries.js";
-import type { AgendaItem, AgendaStore, ItemStore, SpamStore } from "./items.js";
+import type { AgendaItem, AgendaStore, ItemStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
 
@@ -152,8 +152,8 @@ export function colorStore(): ColorStore | undefined {
   };
 }
 
-/** Reads and writes saved items in one container, partitioned by their type. */
-function containerStore(items: Container): ItemStore {
+/** Reads and writes saved items in one container, partitioned by their type. Those removed go to the archive. */
+export function containerStore(items: Container, archive?: Container): ItemStore {
   return {
     async read(id, type) {
       return (await items.item(id, type).read<AgendaItem>()).resource;
@@ -170,47 +170,13 @@ function containerStore(items: Container): ItemStore {
     async replace(item) {
       await items.item(item.id, item.type).replace(item);
     },
-  };
-}
-
-/** Where pulled spam is kept, apart from the agenda. Returns undefined when it is not configured. */
-export function spamStore(): SpamStore | undefined {
-  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_SPAM_CONTAINER: name } = process.env;
-  if (!endpoint || !database || !name) return undefined;
-  const spam = cosmosContainer(endpoint, database, name);
-  return {
-    ...containerStore(spam),
-    async remove(id, type) {
-      try {
-        await spam.item(id, type).delete();
-      } catch (error) {
-        if (!(error instanceof Error && "code" in error && error.code === 404)) throw error;
-      }
-    },
-  };
-}
-
-/** Returns undefined when Cosmos DB is not configured, as when running locally. */
-export function itemStore(): AgendaStore | undefined {
-  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
-  if (!endpoint) return undefined;
-  if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
-  const items = cosmosContainer(endpoint, database, name);
-  const archiveName = process.env.COSMOS_ARCHIVE_CONTAINER;
-  const archive = archiveName ? cosmosContainer(endpoint, database, archiveName) : undefined;
-  return {
-    ...containerStore(items),
-    async events(mailbox, endingAfter) {
-      const query = {
-        query: "SELECT * FROM c WHERE c.type = 'calendar' AND c.mailbox.name = @mailbox AND c.data[\"end\"] > @after",
-        parameters: [{ name: "@mailbox", value: mailbox }, { name: "@after", value: endingAfter }],
-      };
-      return (await items.items.query<AgendaItem>(query, { partitionKey: "calendar" }).fetchAll()).resources;
-    },
     ...(archive && {
       async archive(item: AgendaItem, deletedAt: string) {
-        // Each deletion has its own record, so restoring an item and deleting it again overwrites nothing.
-        await archive.items.upsert({ ...item, id: `${item.id}-${deletedAt}`, itemId: item.id, deletedAt });
+        // Each removal has its own record, so restoring an item and deleting it again overwrites nothing.
+        // An email can leave both containers at once, so the record also names the one it was in.
+        await archive.items.upsert({
+          ...item, id: `${item.id}-${deletedAt}-${items.id}`, itemId: item.id, archivedFrom: items.id, deletedAt,
+        });
         // Removed only once the copy is saved.
         try {
           await items.item(item.id, item.type).delete();
@@ -219,6 +185,36 @@ export function itemStore(): AgendaStore | undefined {
         }
       },
     }),
+  };
+}
+
+function archiveContainer(endpoint: string, database: string): Container | undefined {
+  const name = process.env.COSMOS_ARCHIVE_CONTAINER;
+  return name ? cosmosContainer(endpoint, database, name) : undefined;
+}
+
+/** Where pulled spam is kept, apart from the agenda. Returns undefined when it is not configured. */
+export function spamStore(): ItemStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_SPAM_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  return containerStore(cosmosContainer(endpoint, database, name), archiveContainer(endpoint, database));
+}
+
+/** Returns undefined when Cosmos DB is not configured, as when running locally. */
+export function itemStore(): AgendaStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
+  if (!endpoint) return undefined;
+  if (!database || !name) throw new Error("Set COSMOS_DATABASE and COSMOS_CONTAINER.");
+  const items = cosmosContainer(endpoint, database, name);
+  return {
+    ...containerStore(items, archiveContainer(endpoint, database)),
+    async events(mailbox, endingAfter) {
+      const query = {
+        query: "SELECT * FROM c WHERE c.type = 'calendar' AND c.mailbox.name = @mailbox AND c.data[\"end\"] > @after",
+        parameters: [{ name: "@mailbox", value: mailbox }, { name: "@after", value: endingAfter }],
+      };
+      return (await items.items.query<AgendaItem>(query, { partitionKey: "calendar" }).fetchAll()).resources;
+    },
   };
 }
 
