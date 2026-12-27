@@ -313,6 +313,10 @@ api("mailProposals", async (request, context) => {
   const requester = parseRequester(body);
   if (action.action === "create" || action.action === "draft") findAccount(await allAccounts(), action.mailbox);
   const queued = await enqueue(action, requester, stores());
+  if (queued.status === "approved") {
+    await runAction(queued.id, worker(context));
+    return outcome(queued.id);
+  }
   await alert(needsApproval(queued), context);
   return { status: 202, jsonBody: { action: queued } };
 });

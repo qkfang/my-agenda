@@ -1,5 +1,5 @@
-"""Tools that reach the Function App: proposing changes, which the user approves before anything happens,
-and messaging the user's phone."""
+"""Tools that reach the Function App: proposing changes, which the user approves before anything happens
+except for new calendar events, and messaging the user's phone."""
 
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -19,30 +19,39 @@ _REPEAT = (
 )
 
 
-async def _post(path: str, key: str, body: dict) -> str | None:
-    """Sends to the Function App. Returns why it refused, if it did."""
+async def _post(path: str, key: str, body: dict) -> tuple[str | None, dict]:
+    """Sends to the Function App. Returns why it refused, if it did, and otherwise its reply."""
     url = f"{os.environ['FUNCTION_URL'].rstrip('/')}/api/{path}"
     headers = {"x-functions-key": os.environ[key]}
     async with aiohttp.ClientSession(headers=headers, timeout=aiohttp.ClientTimeout(total=90)) as http:
         async with http.post(url, json=body) as response:
-            if response.ok:
-                return None
             try:
-                return (await response.json(content_type=None))["error"]
-            except (ValueError, KeyError, TypeError):
-                return f"The mail service returned HTTP {response.status}."
+                reply = await response.json(content_type=None)
+            except ValueError:
+                reply = None
+            reply = reply if isinstance(reply, dict) else {}
+            if response.ok:
+                return None, reply
+            return reply.get("error") or f"The mail service returned HTTP {response.status}.", {}
 
 
 async def propose(action: dict) -> dict:
-    """Queues a change for the user's approval."""
-    error = await _post("proposals", "PROPOSALS_KEY", {**action, "requestedBy": _AGENT_NAME})
-    return {"error": error} if error else {"status": "Waiting for the user's approval. Nothing has changed yet."}
+    """Queues a change, which waits for the user's approval unless the Function App approves it at once."""
+    error, reply = await _post("proposals", "PROPOSALS_KEY", {**action, "requestedBy": _AGENT_NAME})
+    if error:
+        return {"error": error}
+    status = (reply.get("action") or {}).get("status")
+    if status == "done":
+        return {"status": "Saved to the calendar. It needed no approval."}
+    if status in ("approved", "running"):
+        return {"status": "Approved without the user. It will be saved to the calendar shortly."}
+    return {"status": "Waiting for the user's approval. Nothing has changed yet."}
 
 
 @tool
 async def send_phone_message(text: Annotated[str, "The message as plain text, up to 3000 characters"]) -> dict:
     """Send a message to the user's own phone, on Telegram, when they ask for one."""
-    error = await _post("messages", "MESSAGE_KEY", {"text": text})
+    error, _ = await _post("messages", "MESSAGE_KEY", {"text": text})
     return {"error": error} if error else {"status": "Sent."}
 
 
@@ -79,7 +88,7 @@ async def create_calendar_event(
     calendar: Annotated[str, "Name of one of the mailbox's calendars; empty for its default"] = "",
     repeat: Annotated[dict | None, _REPEAT] = None,
 ) -> dict:
-    """Propose a new calendar event without attendees, which may repeat, for the user to approve."""
+    """Add a new calendar event without attendees, which may repeat. It is saved at once, without approval."""
     try:
         begins, ends = event_times(start, end, time_zone, all_day)
     except (ValueError, ZoneInfoNotFoundError):

@@ -11,7 +11,7 @@ const IMMEDIATE_GRACE = 60_000;
 
 export type Status = "pending" | "approved" | "running" | "done" | "failed" | "rejected" | "cleared";
 
-/** The web app's changes are approved at once; an agent's wait for review. */
+/** The web app's changes are approved at once; an agent's wait for review, except as `autoApproved` says. */
 export type Requester = { source: "web" } | { source: "agent"; requestedBy: string; reason?: string };
 
 /** One item in the actions container: a change to a mailbox, and what became of it. */
@@ -110,16 +110,23 @@ async function describe(action: Action, { items, spam, tasks }: Items): Promise<
   };
 }
 
+/** A new event from the assistant has no attendees and was asked for in its chat, so it needs no review. */
+function autoApproved(action: Action, requester: Requester) {
+  if (requester.source === "web") return true;
+  return requester.requestedBy === "assistant-agent" && action.type === "calendar" && action.action === "create";
+}
+
 export async function enqueue(
   action: Action, requester: Requester, stores: { queue: ActionStore } & Items,
   now = new Date(),
 ) {
   const createdAt = now.toISOString();
+  const approved = autoApproved(action, requester);
   return stores.queue.create({
     ...requester,
     id: randomUUID(),
-    status: requester.source === "web" ? "approved" : "pending",
-    immediate: requester.source === "web",
+    status: approved ? "approved" : "pending",
+    immediate: approved,
     action,
     target: await describe(action, stores),
     createdAt,

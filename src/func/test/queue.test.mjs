@@ -70,6 +70,23 @@ test("web changes run at once, but an agent's wait for approval and rejected one
   await assert.rejects(decide(unwanted.id, "approve", queue), (error) => error.status === 409);
 });
 
+test("only the assistant's new events are approved at once", async () => {
+  const { queue } = setup();
+  const event = { subject: "Lunch", start: "2026-12-27T01:00:00Z", end: "2026-12-27T02:00:00Z", isAllDay: false };
+  const create = parseAction({ type: "calendar", action: "create", mailbox: "home", calendarId: "c1", event });
+  const draft = parseAction({
+    type: "email", action: "draft", mailbox: "home", draft: { to: [], cc: [], subject: "Hi", body: "Hello" },
+  });
+  const request = async (action, requestedBy) => {
+    const queued = await enqueue(action, parseRequester({ requestedBy }), { queue, items: {} }, now);
+    return [queued.status, queued.immediate];
+  };
+
+  assert.deepEqual(await request(create, "assistant-agent"), ["approved", true]);
+  assert.deepEqual(await request(create, "triage"), ["pending", false]);
+  assert.deepEqual(await request(draft, "assistant-agent"), ["pending", false]);
+});
+
 test("an email that cannot be reported as not spam still moves, and the action says why", async () => {
   const { queue, worker } = setup();
   const email = await worker.store.read();

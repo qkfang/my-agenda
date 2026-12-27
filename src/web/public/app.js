@@ -2362,6 +2362,7 @@ async function followChat(id, request) {
   const deadline = Date.now() + POLL_FOR;
   let errors = 0;
   let shown = false;
+  let waited = false;
   for (;;) {
     try {
       const chat = await api(`/api/chat?${new URLSearchParams({ id })}`);
@@ -2369,7 +2370,12 @@ async function followChat(id, request) {
       errors = 0;
       if (!shown || !chat.running) renderChat(chat);
       shown = true;
-      if (!chat.running) break;
+      if (!chat.running) {
+        // An event added without approval is not in the lists yet.
+        if (waited && chat.messages.at(-1)?.actions.some(({ status }) => status === "done")) load();
+        break;
+      }
+      waited = true;
     } catch (error) {
       if (request !== chatRequest) return;
       // One failed check must not lose sight of a reply that is still coming.

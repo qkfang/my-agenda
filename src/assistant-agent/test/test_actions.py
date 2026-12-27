@@ -87,6 +87,11 @@ class ProposalTest(unittest.IsolatedAsyncioTestCase):
             {"type": "task", "id": "t1", "action": "complete", "value": False},
         ])
 
+    async def test_says_whether_the_change_still_waits_for_approval(self):
+        for status, expected in (("done", "Saved"), ("running", "shortly"), ("pending", "Waiting")):
+            with patch.object(action_tools, "_post", AsyncMock(return_value=(None, {"action": {"status": status}}))):
+                self.assertIn(expected, (await action_tools.propose({}))["status"])
+
     async def test_proposes_with_the_proposals_key_and_reports_a_refusal(self):
         sent = {}
 

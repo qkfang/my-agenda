@@ -47,7 +47,7 @@ services:
       keys:
         key: ${FUNCTION_KEY}
 
-  # Lets the assistant agent propose changes. This key cannot approve them.
+  # Lets the assistant agent propose changes. This key cannot approve them; the Function App approves new events itself.
   proposal-service:
     host: azure.ai.connection
     uses:
@@ -127,7 +127,7 @@ services:
       - data-service
     kind: hosted
     name: assistant-agent
-    description: Chats about the saved emails and events, and proposes calendar events and email drafts.
+    description: Chats about the saved emails and events, adds calendar events and proposes email drafts.
     codeConfiguration:
       runtime: python_3_13
       entryPoint: main.py
