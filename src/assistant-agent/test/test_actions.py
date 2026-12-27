@@ -36,6 +36,26 @@ class Response:
 
 
 class ProposalTest(unittest.IsolatedAsyncioTestCase):
+    async def test_messages_the_phone_with_its_own_key(self):
+        sent = {}
+
+        class Session(Response):
+            def __init__(self, headers, **_):
+                sent["headers"] = headers
+
+            def post(self, url, json):
+                sent.update(url=url, json=json)
+                reply = Response()
+                reply.ok = True
+                return reply
+
+        with patch.dict(os.environ, {"FUNCTION_URL": "https://func.example", "MESSAGE_KEY": "key"}), \
+                patch.object(action_tools.aiohttp, "ClientSession", Session):
+            result = await action_tools.send_phone_message.func(text="Hello")
+        self.assertEqual(result, {"status": "Sent."})
+        self.assertEqual((sent["url"], sent["headers"], sent["json"]),
+                         ("https://func.example/api/messages", {"x-functions-key": "key"}, {"text": "Hello"}))
+
     async def test_the_tools_propose_changes_in_the_shape_the_function_app_takes(self):
         with patch.object(action_tools, "propose", AsyncMock(return_value={})) as propose:
             await action_tools.draft_email.func(mailbox="home", subject="Hi", body="Hello", to=["a@b.com"])

@@ -1,4 +1,4 @@
-import { app } from "@azure/functions";
+import { app, output } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { DefaultAzureCredential } from "@azure/identity";
 import { findAccount } from "./accounts.js";
@@ -19,15 +19,19 @@ import { listMailboxes, recordPull, recordSpamPull } from "./mailboxes.js";
 import type { StatusStore } from "./mailboxes.js";
 import { registerTool } from "./mcp.js";
 import { openMailbox, pullAccount, pullSpamAccount } from "./pull.js";
+import type { AgendaItem } from "./items.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
+import { isNews, needsAction, needsApproval, newEmails, notify, parseMessage, telegramSettings } from "./notify.js";
+import type { Notification } from "./notify.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
 import {
   accountStore, actionStore, chatStore, colorStore, dataStore, googleClientFile, itemStore, snapshotFile, spamStore,
-  statusStore, tokenFile,
+  statusStore, telegramChatFile, telegramFile, tokenFile,
 } from "./storage.js";
 import type { TextFile } from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
+import { answer, isFromTelegram, readUpdate } from "./telegramChat.js";
 import { APIS } from "./tools.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -59,7 +63,9 @@ async function allAccounts() {
 }
 
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
-async function pull(accounts: Account[], context: InvocationContext, range?: MailRange, spam = false) {
+async function pull(
+  accounts: Account[], context: InvocationContext, range?: MailRange, spam = false, added?: AgendaItem[],
+) {
   const results: object[] = [];
   const failures: IntegrationError[] = [];
   for (const account of accounts) {
@@ -69,7 +75,7 @@ async function pull(accounts: Account[], context: InvocationContext, range?: Mai
         await record(account, (store) => recordSpamPull(account, result, store), context);
         results.push(result);
       } else {
-        const result = await pullAccount(account, range);
+        const result = await pullAccount(account, range, added);
         await record(account, (store) => recordPull(account, result, store), context);
         results.push(result);
       }
@@ -136,7 +142,7 @@ function api(name: string, handler: Parameters<typeof http>[0]) {
 }
 
 api("mailPull", async (request, context) => {
-  // The body can say which emails to read; the hourly pull and an empty request read the latest.
+  // The body can say which emails to read; the scheduled pull and an empty request read the latest.
   const body = await requestBody(request);
   const range = parseMailRange(body);
   const spam = parseSpam(body);
@@ -267,23 +273,40 @@ api("mailBody", async (request) => {
   return { jsonBody: { html: await writer.html(id) } };
 });
 
+/** Notifies your phone. A notification that cannot be sent does not fail what it is about. */
+async function alert(notification: Notification, context: InvocationContext) {
+  try {
+    await notify(notification, telegramFile());
+  } catch (error) {
+    report(error, context);
+  }
+}
+
 // Changes from the web app, which has already signed the user in.
 api("mailActions", async (request, context) => {
   const action = parseAction(await requestBody(request));
   const { id } = await enqueue(action, { source: "web" }, stores());
   // Immediate: run now, not when the change feed reports it.
   await runAction(id, worker(context));
-  return outcome(id);
+  const response = await outcome(id);
+  // The email agent has picked out an email the user has to act on.
+  if (action.action === "addCategory" && action.agent && action.category === "Action") {
+    const { item } = response.jsonBody as { item?: AgendaItem };
+    if (item && isNews(item)) await alert(needsAction(item), context);
+  }
+  return response;
 });
 
 // Changes suggested by agents. Give an agent this function's own key, so it cannot approve them.
-api("mailProposals", async (request) => {
+api("mailProposals", async (request, context) => {
   const body = await requestBody(request);
   const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), false);
   const action = parseAction(await withCalendar(body, open));
   const requester = parseRequester(body);
   if (action.action === "create" || action.action === "draft") findAccount(await allAccounts(), action.mailbox);
-  return { status: 202, jsonBody: { action: await enqueue(action, requester, stores()) } };
+  const queued = await enqueue(action, requester, stores());
+  await alert(needsApproval(queued), context);
+  return { status: 202, jsonBody: { action: queued } };
 });
 
 api("mailDecisions", async (request, context) => {
@@ -344,6 +367,49 @@ api("mailChatStatus", async (request) => ({
   jsonBody: await openChat(request.params.id ?? "", chatDependencies()),
 }));
 
+// A message to your own Telegram chat from an agent or MCP client. Give an agent this function's own key.
+api("mailMessages", async (request) => {
+  if (!await notify(parseMessage(await requestBody(request)), telegramFile())) {
+    throw new IntegrationError("Telegram is not set up. Run script/register-telegram.ps1.", 501);
+  }
+  return { jsonBody: { sent: true } };
+});
+
+const telegramQueue = output.storageQueue({ queueName: "telegram", connection: "AzureWebJobsStorage" });
+
+// Telegram calls this with each message to your bot. It is only queued here, as Telegram sends again what
+// is not answered quickly. Registered without api(), so that it is not an MCP tool.
+app.http("telegramWebhook", {
+  route: "telegram",
+  methods: ["POST"],
+  authLevel: "function",
+  extraOutputs: [telegramQueue],
+  handler: http(async (request, context) => {
+    const settings = await telegramSettings(telegramFile());
+    if (!settings || !isFromTelegram(request.headers.get("x-telegram-bot-api-secret-token"), settings.webhookSecret)) {
+      return { status: 401 };
+    }
+    const message = readUpdate(await requestBody(request), settings.chatId);
+    if (message !== undefined) context.extraOutputs.set(telegramQueue, { text: message });
+    return { status: 200 };
+  }),
+});
+
+app.storageQueue("telegramWorker", {
+  queueName: "telegram",
+  connection: "AzureWebJobsStorage",
+  handler: async (message: unknown, context: InvocationContext) => {
+    try {
+      const settings = await telegramSettings(telegramFile());
+      if (!settings) return;
+      const { text } = message as { text: string };
+      await answer(text, { settings, current: telegramChatFile(), chats: chatDependencies });
+    } catch (error) {
+      report(error, context);
+    }
+  },
+});
+
 // The worker: Cosmos DB's change feed calls it when queued actions are added or changed.
 app.cosmosDB("mailActionFeed", {
   connection: "COSMOS_CONNECTION",
@@ -368,11 +434,29 @@ app.timer("mailActionSweep", {
   },
 });
 
+/**
+ * Tells your phone about new emails, and has the email agent pick out those that need action, which
+ * are notified as it labels them. Both happen only once notifications are set up.
+ */
+async function announce(added: AgendaItem[], context: InvocationContext) {
+  const news = added.filter((item) => isNews(item));
+  try {
+    if (!news.length || !await telegramSettings(telegramFile())) return;
+    await alert(newEmails(news), context);
+    const filter = { ids: news.map((item) => item.id), unlabelledOnly: true };
+    await startTriage({ task: "triage", filter }, agentService());
+  } catch (error) {
+    report(error, context);
+  }
+}
+
 app.timer("mailScheduledPull", {
-  schedule: "0 0 * * * *",
+  schedule: "0 */15 * * * *",
   handler: async (_timer, context) => {
-    const { results, failures } = await pull(await allAccounts(), context);
+    const added: AgendaItem[] = [];
+    const { results, failures } = await pull(await allAccounts(), context, undefined, false, added);
     context.log("Mail pull finished.", results);
+    await announce(added, context);
     if (failures[0]) throw failures[0];
   },
 });

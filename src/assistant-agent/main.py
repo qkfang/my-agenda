@@ -5,6 +5,7 @@ Required environment variables:
     FUNCTION_URL:          Function App that reads the saved data and queues the proposed changes
     DATA_KEY:              Key of its mailData function, which can only read
     PROPOSALS_KEY:         Key of its mailProposals function, which cannot approve them
+    MESSAGE_KEY:           Key of its mailMessages function, which only messages your own Telegram
 
 Optional environment variables:
     GITHUB_COPILOT_MODEL:     Copilot model, for example "gpt-5.6-sol"

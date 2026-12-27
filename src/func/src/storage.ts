@@ -387,5 +387,11 @@ export const tokenFile = (account: string) => privateFile(`mail-auth-${account}`
 /** The Google OAuth client for sign-ins made in the web app. A mailbox name cannot take its blob name. */
 export const googleClientFile = () => privateFile("google-web-client", "_google-web-client.json");
 
+/** The bot that sends and receives messages, saved by script/register-telegram.ps1. */
+export const telegramFile = () => privateFile("telegram", "_telegram.json");
+
+/** The ID of the assistant chat that Telegram is in. */
+export const telegramChatFile = () => blobFile("telegram", "current-chat");
+
 
 export const snapshotFile = (account: string) => blobFile("mail-snapshots", `${account}.json`);

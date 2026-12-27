@@ -118,13 +118,16 @@ export function changeItem(item: AgendaItem, changes: object, now: string): Agen
   return { ...item, data, updatedAt: now, contentHash: hash(JSON.stringify([item.mailbox, data])) };
 }
 
-export async function saveItems(items: AgendaItem[], store: ItemStore) {
+/** Items saved for the first time are also added to "added". */
+export async function saveItems(items: AgendaItem[], store: ItemStore, added?: AgendaItem[]) {
   const counts = { created: 0, updated: 0, unchanged: 0 };
   for (const item of items) {
     const existing = await store.read(item.id, item.type);
     if (!existing) {
       // Another pull can create the item between the read and the create.
-      counts[await store.create(item) ? "created" : "unchanged"]++;
+      const created = await store.create(item);
+      counts[created ? "created" : "unchanged"]++;
+      if (created) added?.push(item);
     } else if (existing.contentHash !== item.contentHash) {
       // The mail service knows nothing of the agent's review, so it is carried over.
       await store.replace({ ...item, fetchedAt: existing.fetchedAt, ...(existing.agent && { agent: existing.agent }) });

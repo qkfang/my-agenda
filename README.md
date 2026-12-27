@@ -10,7 +10,8 @@ or Gmail.
 ```mermaid
 flowchart LR
   U[You, once per mailbox:<br/>register-*.ps1] -- sign-in --> A[(Key Vault<br/>sign-in tokens)]
-  T[Hourly timer / POST pull] --> F[Function App]
+  T[15-minute timer / POST pull] --> F[Function App]
+  F <-- Telegram: alerts and chat --> P[Your phone]
   A <--> F
   F <-- read and change --> G[Microsoft Graph<br/>Gmail and Google Calendar]
   F --> B[(Private blobs<br/>snapshots)]
@@ -302,6 +303,61 @@ naming its folder or label, such as **Inbox**. Folder tags, and the mailbox tags
 events, each have their own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
 
+### Telegram
+
+Your own Telegram bot is a two-way channel with the Function App, also when the web app is
+closed:
+
+```mermaid
+flowchart LR
+  P[You, in Telegram] -- message --> W[telegramWebhook]
+  W -- queue --> Q[telegramWorker]
+  Q <--> A[assistant-agent]
+  Q -- reply --> P
+  F[Scheduled pull, proposals<br/>and POST /api/messages] -- alerts --> P
+```
+
+Set it up once, after deploying the Function App and the [assistant agent](#deploy-it):
+
+1. Install Telegram on your phone. Message [@BotFather](https://t.me/BotFather), send
+   `/newbot`, follow the questions and copy the token.
+2. On your computer, run the script and follow it: it asks for the token, has you tap
+   **Start** in your new bot, confirms the chat is yours and sends a welcome message.
+
+   ```powershell
+   az login
+   .\script\register-telegram.ps1
+   ```
+
+To disconnect, run `.\script\register-telegram.ps1 -Off`. The assistant takes times such as
+"tomorrow at 3pm" in your computer's time zone; set another with `-TimeZone`.
+
+**Chat with the assistant.** Ask it anything you can ask on the [Assistant](#assistant)
+tab; the conversation is listed there too. Send `/new` to start a new one. Use Telegram's
+**Reply** on an alert to ask about it. Changes it proposes are approved in the web app. It
+reads text messages only.
+
+**Alerts.** The bot also messages you by itself:
+
+| Message | When | Button opens |
+| --- | --- | --- |
+| New email | A scheduled pull saves unread emails received in the last day | Email |
+| Action needed | The [email agent](#email-agent) labels such an email `Action` | Home |
+| Approval needed | An agent [proposes a change](#propose-a-change-from-an-agent) | Approvals |
+| Message from your agent | You ask the assistant to send you something, or a client calls `POST /api/messages` | Home |
+
+While Telegram is connected, each scheduled pull that finds new emails starts the email
+agent on them, so it **adds `Action`, `Info` or `Clean` to them in your mailbox** and uses
+one model request from your Copilot plan for each. This needs the
+[agent deployed](#deploy-it). New emails are seen at the next pull, so an alert can be up to
+about 15 minutes late. Pulls you start yourself send none.
+
+**Privacy and access.** Alerts hold senders and subjects, and your chat holds questions and
+answers about your mail. They pass through, and stay on, Telegram's servers; bot chats are
+not end-to-end encrypted. Only messages from your own chat are answered. Telegram calls the
+webhook with that function's key and a secret, both set by the script. The bot token is
+kept in Key Vault (`telegram`): anyone who has it can read what you send the bot.
+
 ### Calendar view
 
 The Calendar tab has two sub tabs. **View**, which opens first, lays events out as Outlook
@@ -411,8 +467,9 @@ a new one, without what the agent had read from your mail or web pages. The app 
 delete chats: to remove one, delete its items in the Cosmos DB `chats` container (Data
 Explorer in the portal).
 
-- The agent only holds the key of the `mailProposals` function, so it cannot approve its
-  own proposals, even if an email it reads tries to instruct it. Read a draft and its
+- The agent only holds the keys of the `mailProposals` and `mailMessages` functions, so it
+  cannot approve its own proposals, even if an email it reads tries to instruct it. The
+  second key only sends messages to your own [Telegram](#telegram). Read a draft and its
   recipients before you approve it.
 - Email content that the agent reads is sent to GitHub Copilot, and anyone who may call
   agents in the Foundry project can ask it about your mail.
@@ -423,7 +480,7 @@ After updating from a version without it, run `deploy.ps1`, publish both apps, t
 
 To run it on your computer, follow the email agent's
 [steps](#run-it-on-your-computer) in `src/assistant-agent`; its `.env.template` says which
-key it needs.
+keys it needs.
 
 ### Spam
 
@@ -471,7 +528,7 @@ successfully.
 
 **Pull emails from** sets how far back **Pull now** and **Pull all** read: the last 7,
 30, 90, 120 or 240 days, or custom dates, by when each email was received. It does not change the
-hourly pull, which reads the last 7 days, or which events are read. A row shows the
+scheduled pull, which reads the last 7 days, or which events are read. A row shows the
 counts of its latest pull, and nothing already saved is removed by a shorter range. A
 very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
 it in pieces.
@@ -479,7 +536,7 @@ it in pieces.
 **Pull spam** reads a mailbox's spam folder (Outlook: Junk Email) for the same dates and
 saves it to the `spam` container in Cosmos DB. It is kept apart, so spam never appears
 in Email or Home and the email agent does not read it; see it on the [Spam](#spam) tab.
-The hourly pull and **Pull all** leave spam alone. Outlook
+The scheduled pull and **Pull all** leave spam alone. Outlook
 and Gmail delete old spam themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
@@ -712,7 +769,7 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | --- | --- |
 | `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), and `"folder":"spam"` pulls only spam |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
-| `mailScheduledPull` | Pull all mailboxes every hour |
+| `mailScheduledPull` | Pull all mailboxes every 15 minutes, and send [alerts](#telegram) |
 | `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars |
 | `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
@@ -726,6 +783,9 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `GET /api/chat` | The saved [assistant](#assistant) chats, latest first |
 | `POST /api/chat` | Send the assistant a message (`message`, `timeZone`, and to continue a chat, `chatId`); returns the chat's `id` at once |
 | `GET /api/chat/<id>` | The chat's messages with their proposed changes, and whether a reply is still `running`. Saves a finished reply |
+| `POST /api/messages` | Send a message (`text`) to your own [Telegram](#telegram) chat |
+| `POST /api/telegram` | Telegram's webhook for the messages you send your bot |
+| `telegramWorker` | Ask the assistant each queued Telegram message, and send back its reply |
 | `GET`, `POST /api/colors` | Read and save the [tag colors](#tag-colors) |
 | `/api/data/...` | The [data APIs](#data-apis), which only read |
 | `mailActionFeed` | Carry out changes approved after review, as the change feed reports them |
@@ -741,6 +801,8 @@ Every API needs a key in the `x-functions-key` header.
 | Host key `default` | Every API | You |
 | `mailData` function key | Only the data APIs, which read | The agents |
 | `mailActions`, `mailProposals` or `mailSpamLabels` function key | Only that function | The email, assistant or spam agent |
+| `mailMessages` function key | Only sending you a Telegram message | The assistant agent |
+| `telegramWebhook` function key | Only the Telegram webhook, which also needs its secret | Telegram |
 | System key `mcp_extension` | Every [MCP tool](#mcp-server) | Your MCP clients |
 
 To replace the web app's key, set a new one with
@@ -840,7 +902,8 @@ session that did the review. To read that session's logs, run
 
 - It reviews every matching email unless you ask for fewer, and says how many remain.
   Each email is one model request from your Copilot plan.
-- It runs only when you ask; an hourly pull does not start it.
+- It runs only when you ask, unless [Telegram](#telegram) is connected: then the
+  scheduled pull starts it for new emails.
 - The mailbox must [allow changes](#changes-you-can-make).
 
 Apart from adding these labels it only reads: it cannot send, move or delete mail,
@@ -945,13 +1008,13 @@ azd ai agent invoke email-agent "Triage my emails"
 Publish the Function App first. The script deploys all the agents, or one with
 `-Agent email-agent`, `-Agent assistant-agent` or `-Agent spam-agent`. It reads the token
 from Key Vault (or `$env:COPILOT_GITHUB_TOKEN`, if set), the `mailData` function key that
-all agents read with, and each agent's own function key
-(`mailActions` for email, `mailProposals` for the assistant, `mailSpamLabels` for spam),
+all agents read with, and each agent's own function keys
+(`mailActions` for email, `mailProposals` and `mailMessages` for the assistant, `mailSpamLabels` for spam),
 stores them in connections of the `proj-myag` Foundry project and deploys the agents. They
 have no access to Cosmos DB. `azd`
 also keeps them in `.azure/`, which Git ignores. The `mailActions` key allows any
 change the web app can make, although the email agent only adds labels; the
-[assistant](#assistant) gets only the `mailProposals` key. To replace an expired token
+[assistant](#assistant) gets only the `mailProposals` and `mailMessages` keys. To replace an expired token
 or use another model (`$env:GITHUB_COPILOT_MODEL`), run the script again.
 
 ## Cosmos DB items

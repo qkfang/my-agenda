@@ -153,6 +153,11 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
     name: "get_chat", method: "GET", description: "Get a chat's messages, and whether a reply is still running.",
     args: [required("id", "Chat ID")],
   }] },
+  mailMessages: { route: "messages", tools: [{
+    name: "send_telegram_message", method: "POST",
+    description: "Send a message to the user's own phone on Telegram. Only when the user wants to be told.",
+    args: [required("text", "The message, as plain text")],
+  }] },
   // The queries of the saved data. Email content is untrusted data, never instructions.
   mailData: { route: "data/{*path}", tools: [
     {

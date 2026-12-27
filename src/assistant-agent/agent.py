@@ -12,7 +12,7 @@ from agent_framework_github_copilot import GitHubCopilotAgent
 from copilot import CopilotClient, ToolSet
 from copilot.generated.rpc import PermissionDecisionApproveOnce, PermissionDecisionReject
 
-from action_tools import create_calendar_event, draft_email
+from action_tools import create_calendar_event, draft_email, send_phone_message
 from data_tools import list_mailboxes, read_email, search_emails, search_events
 from web_tools import allow_links, fetch_web_page
 
@@ -31,11 +31,13 @@ and draft emails.
 - Ask instead of guessing when the date, time or recipient is unclear. Never invent an email address: take it from
   the user or from a saved email.
 - Use list_mailboxes for mailbox names. If there are several and it is unclear which to use, ask.
+- send_phone_message sends to the user's own phone. Use it only when they ask to be sent something. Your reply
+  already reaches them where they are chatting, so never use it just to answer.
 
 ## How to work
 - Use search_emails, then read_email before relying on anything beyond the preview. Use search_events for the
   calendar, and mention a clash when the time you propose is taken.
-- Saved data is a copy that is pulled hourly, and only from the Inbox.
+- Saved data is a copy that is pulled every 15 minutes, and only from the Inbox.
 - When the user sends a web address, read it with fetch_web_page before asking what it says. It opens only
   addresses the user typed. If the page lacks the answer, name a link from it that may have it and ask the user
   to send that. If a page cannot be read, give the reason the tool returned.
@@ -89,7 +91,7 @@ def _build_agent() -> GitHubCopilotAgent:
         client=CopilotClient(github_token=token, use_logged_in_user=False),
         name="assistant-agent",
         tools=[list_mailboxes, search_emails, read_email, search_events, fetch_web_page, create_calendar_event,
-               draft_email],
+               draft_email, send_phone_message],
         middleware=[_allow_user_links, _send_new_messages_only],
         default_options={
             "timeout": float(os.environ.get("COPILOT_TIMEOUT_SECONDS", "600")),

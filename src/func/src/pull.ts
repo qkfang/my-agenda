@@ -7,6 +7,7 @@ import { pullSnapshot, pullSpam } from "./graph.js";
 import type { MailRange } from "./graph.js";
 import { graphWriter } from "./graphWriter.js";
 import { markOrphans, saveItems, toItems } from "./items.js";
+import type { AgendaItem } from "./items.js";
 import { itemStore, snapshotFile, spamStore, tokenFile } from "./storage.js";
 
 async function signIn(account: Account, scopes?: string[]) {
@@ -40,7 +41,7 @@ export async function pullSpamAccount(account: Account, range?: MailRange) {
   return { account: account.name, address, items, pulledAt, emails: emails.length };
 }
 
-export async function pullAccount(account: Account, range?: MailRange) {
+export async function pullAccount(account: Account, range?: MailRange, added?: AgendaItem[]) {
   const { token, address } = await signIn(account);
   const snapshot = await (account.provider === "gmail"
     ? pullGoogle(token, {}, range)
@@ -48,7 +49,7 @@ export async function pullAccount(account: Account, range?: MailRange) {
   const store = itemStore();
   const mailbox = { name: account.name, provider: account.provider, address };
   const items = store && {
-    ...await saveItems(toItems(snapshot, mailbox), store),
+    ...await saveItems(toItems(snapshot, mailbox), store, added),
     orphaned: await markOrphans(snapshot, mailbox, store, writerFor(account, token).findEvent),
   };
   await snapshotFile(account.name).write(JSON.stringify(snapshot));
