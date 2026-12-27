@@ -16,7 +16,7 @@ const LOGIN_FILES: typeof FILES = {
 };
 // Read by the Function App's data APIs, which have the same paths under "data/".
 const DATA =
-  /^\/api\/((?:colors|mailboxes|summary|approvals|items|spam)|items\/(?:email|calendar)\/[0-9a-f]{64}|spam\/[0-9a-f]{64})$/;
+  /^\/api\/((?:colors|mailboxes|summary|approvals|items|spam|tasks)|items\/(?:email|calendar)\/[0-9a-f]{64}|(?:spam|tasks)\/[0-9a-f]{64})$/;
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
   "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -167,6 +167,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
   if (request.method !== "GET") return json(response, 405, { error: "That method is not supported." });
   if (url.pathname === "/api/options") {
     const account = new URLSearchParams({ account: url.searchParams.get("mailbox") ?? "" });
+    if (url.searchParams.get("tasks") === "true") account.set("tasks", "true");
     return forward(response, options, `options?${account}`);
   }
   if (url.pathname === "/api/control/mailboxes") return forward(response, options, "mailboxes");

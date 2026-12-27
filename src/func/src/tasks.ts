@@ -124,7 +124,9 @@ export function graphTasks(token: string, options: RequestOptions = {}) {
         .sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
     },
     tasks: (listId: string) => getAll<GraphTask>(`${tasksIn(listId)}?$top=100`, token, options),
-    create: (listId: string, input: TaskInput) => send("POST", tasksIn(listId), graphChanges(input)),
+    // A new task has no due date to remove.
+    create: (listId: string, { due, ...input }: TaskInput) =>
+      send("POST", tasksIn(listId), graphChanges({ ...input, ...(due && { due }) })),
     update: (listId: string, id: string, input: TaskInput) => send("PATCH", task(listId, id), graphChanges(input)),
     complete: (listId: string, id: string, done: boolean) =>
       send("PATCH", task(listId, id), { status: done ? "completed" : "notStarted" }),

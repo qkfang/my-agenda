@@ -78,6 +78,14 @@ const spamCheck = document.querySelector("#spam-check");
 const spamNot = document.querySelector("#spam-not");
 const spamReport = document.querySelector("#spam-report");
 const spamDelete = document.querySelector("#spam-delete");
+const tasksPage = document.querySelector("#tasks-page");
+const taskFilters = document.querySelector("#task-filters");
+const taskList = document.querySelector("#task-items");
+const tasksMore = document.querySelector("#tasks-more");
+const tasksStatus = document.querySelector("#tasks-status");
+const taskDetail = document.querySelector("#task-detail");
+const taskNew = document.querySelector("#task-new");
+const tasksPull = document.querySelector("#tasks-pull");
 
 // The saved chat open on the Assistant tab; null until a new one's first message is saved.
 let chatId = null;
@@ -148,6 +156,7 @@ let statusRequest = 0;
 const pulling = new Map();
 const pullErrors = new Map();
 const spamErrors = new Map();
+const taskErrors = new Map();
 let listRequest = 0;
 let detailRequest = 0;
 let typing;
@@ -560,6 +569,219 @@ function mailboxAgentMenu(name) {
   trigger.setAttribute("aria-label", `Process ${name} with an agent`);
   trigger.disabled = Boolean(agentRuns.get(name)?.busy);
   return [trigger, menu];
+}
+
+// Microsoft To Do tasks have their own list too.
+let tasksNext = null;
+let tasksRequest = 0;
+let taskDetailRequest = 0;
+let taskShown = null;
+let tasksTyping;
+// The mailboxes that have tasks.
+let taskMailboxes = [];
+
+const dueText = (due) => (due ? `Due ${when(`${due}T00:00:00Z`, true)}` : "");
+
+function taskRecord({ mailbox, data }) {
+  return [
+    definitions([
+      ["Mailbox", `${mailbox.name} (${mailbox.address})`], ["List", data.list?.name],
+      ["Completed", data.isCompleted ? "Yes" : "No"], ["Due", data.due && when(`${data.due}T00:00:00Z`, true)],
+      ["Importance", data.importance],
+    ]),
+    element("pre", data.body, "body"),
+  ];
+}
+
+/** Sends a change to Microsoft To Do, then lists the tasks again. False if it failed. */
+async function changeTask(body) {
+  tasksStatus.textContent = "Saving…";
+  try {
+    const result = await api("/api/actions", { type: "task", ...body });
+    await loadTasks();
+    // Without a result, the change is still in the queue.
+    if (!result.item && !result.deleted) tasksStatus.textContent = "Queued; it will be applied shortly.";
+    return true;
+  } catch (error) {
+    tasksStatus.textContent = `Could not save: ${error.message}`;
+    return false;
+  }
+}
+
+function taskRow(item) {
+  const entry = button(undefined, () => openTask(item.id), item.isCompleted ? "item completed" : "item");
+  entry.dataset.id = item.id;
+  if (item.id === taskShown) entry.setAttribute("aria-current", "true");
+  const tags = element("span", undefined, "tags");
+  tags.append(element("span", item.list?.name, "tag"), accountTag(item),
+    ...(item.importance === "high" ? [element("span", "High importance", "flag")] : []));
+  const meta = element("span", undefined, "meta");
+  meta.append(tags, element("time", dueText(item.due)));
+  entry.append(meta, element("strong", item.subject || "(no title)"),
+    ...(item.preview ? [element("span", item.preview, "about")] : []));
+  const box = element("input");
+  box.type = "checkbox";
+  box.checked = item.isCompleted;
+  box.setAttribute("aria-label", `Completed: ${item.subject || "(no title)"}`);
+  box.addEventListener("change", async () => {
+    box.disabled = true;
+    if (await changeTask({ action: "complete", id: item.id, value: box.checked })) return;
+    box.checked = item.isCompleted;
+    box.disabled = false;
+  });
+  const check = element("label", undefined, "check");
+  check.append(box);
+  const line = element("li");
+  line.append(check, entry);
+  return line;
+}
+
+async function loadTasks(offset = 0) {
+  const request = ++tasksRequest;
+  const query = new URLSearchParams(new FormData(taskFilters));
+  query.set("offset", offset);
+  tasksStatus.textContent = "Loading…";
+  tasksMore.hidden = true;
+  try {
+    const page = await api(`/api/tasks?${query}`);
+    if (request !== tasksRequest) return;
+    if (offset === 0) taskList.replaceChildren();
+    taskList.append(...page.items.map(taskRow));
+    tasksNext = page.next;
+    tasksMore.hidden = tasksNext === null;
+    tasksStatus.textContent = taskList.children.length ? `${taskList.children.length} shown`
+      : "No tasks here. Use Pull tasks to fetch them from an Outlook or Hotmail mailbox.";
+  } catch (error) {
+    if (request !== tasksRequest) return;
+    tasksStatus.textContent = `Could not load: ${error.message}`;
+  }
+}
+
+async function loadTaskMailboxes() {
+  try {
+    taskMailboxes = (await api("/api/control/mailboxes")).filter(({ provider }) => provider === "outlook");
+  } catch (error) {
+    tasksStatus.textContent = `Could not load mailboxes: ${error.message}`;
+    return;
+  }
+  const select = taskFilters.elements.mailbox;
+  const chosen = select.value;
+  select.replaceChildren(new Option("All mailboxes", ""),
+    ...taskMailboxes.map(({ name, address }) => new Option(`${name} (${address ?? "not signed in"})`, name)));
+  select.value = chosen;
+  if (select.selectedIndex < 0) select.value = "";
+  taskNew.disabled = tasksPull.disabled = taskMailboxes.length === 0;
+}
+
+async function pullTasks() {
+  const chosen = taskFilters.elements.mailbox.value;
+  const names = chosen ? [chosen] : taskMailboxes.map(({ name }) => name);
+  tasksPull.disabled = true;
+  tasksStatus.textContent = "Pulling…";
+  for (const name of names) await pull(name, "tasks");
+  await loadTasks();
+  const failed = names.filter((name) => taskErrors.has(name));
+  if (failed.length) {
+    tasksStatus.textContent = failed.map((name) => `${name}: ${taskErrors.get(name)}`).join(" ");
+  }
+  tasksPull.disabled = false;
+}
+
+function closeTask() {
+  taskDetailRequest++;
+  taskShown = null;
+  taskDetail.hidden = true;
+  taskList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+}
+
+/** The form for a saved task, or with no record for a new one. */
+function taskForm(record) {
+  const data = record?.data;
+  const form = element("form");
+  const title = element("input");
+  Object.assign(title, { required: true, maxLength: 255, value: data?.subject ?? "" });
+  const due = element("input");
+  Object.assign(due, { type: "date", value: data?.due ?? "" });
+  const importance = element("select");
+  importance.append(new Option("Low", "low"), new Option("Normal", "normal"), new Option("High", "high"));
+  importance.value = data?.importance ?? "normal";
+  const notes = element("textarea");
+  Object.assign(notes, { rows: 8, maxLength: 20_000, value: data?.body ?? "" });
+  const mailbox = element("select");
+  const list = element("select");
+  if (!record) {
+    mailbox.append(...taskMailboxes.map(({ name }) => new Option(name, name)));
+    mailbox.value = taskFilters.elements.mailbox.value || taskMailboxes[0]?.name;
+    const loadLists = async () => {
+      const name = mailbox.value;
+      // Until the lists arrive, or if they cannot be read, the task goes in the default list.
+      list.replaceChildren(new Option("Default list", ""));
+      try {
+        const { lists } = await api(`/api/options?${new URLSearchParams({ mailbox: name, tasks: "true" })}`);
+        if (mailbox.value === name) list.replaceChildren(...lists.map((each) => new Option(each.name, each.id)));
+      } catch (error) {
+        tasksStatus.textContent = `Could not load the task lists: ${error.message}`;
+      }
+    };
+    mailbox.addEventListener("change", loadLists);
+    loadLists();
+    form.append(labelled("Mailbox", mailbox), labelled("List", list));
+  }
+  const buttons = element("div", undefined, "row");
+  const save = element("button", record ? "Save" : "Create");
+  buttons.append(save, button("Cancel", closeTask));
+  if (record) {
+    buttons.append(button("Delete", async () => {
+      const name = data.subject || "(no title)";
+      if (!await ask(`Delete "${name}"? It is removed from Microsoft To Do.`)) return;
+      if (await changeTask({ action: "delete", id: record.id })) closeTask();
+    }, "danger"));
+  }
+  form.append(labelled("Title", title), labelled("Due", due), labelled("Importance", importance),
+    labelled("Notes", notes), buttons);
+  form.addEventListener("submit", async (submit) => {
+    submit.preventDefault();
+    const task = { title: title.value, due: due.value || null, importance: importance.value, notes: notes.value };
+    // Only what was changed is sent, so the rest stays as it is in To Do.
+    if (record) {
+      if (task.title === data.subject) delete task.title;
+      if (task.due === (data.due ?? null)) delete task.due;
+      if (task.importance === data.importance) delete task.importance;
+      if (task.notes === data.body) delete task.notes;
+      if (Object.keys(task).length === 0) return closeTask();
+    }
+    save.disabled = true;
+    const change = record ? { action: "update", id: record.id, task }
+      : { action: "create", mailbox: mailbox.value, ...(list.value && { listId: list.value }), task };
+    if (await changeTask(change)) closeTask();
+    else save.disabled = false;
+  });
+  return form;
+}
+
+function showTask(record) {
+  taskDetail.hidden = false;
+  taskDetail.replaceChildren(closeButton(closeTask), element("h2", record ? "Edit task" : "New task"),
+    ...(record ? [element("p", `${record.mailbox.name} · ${record.data.list?.name}`, "about")] : []),
+    taskForm(record));
+  taskDetail.scrollTop = 0;
+}
+
+async function openTask(id) {
+  const request = ++taskDetailRequest;
+  taskShown = id;
+  taskList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  taskList.querySelector(`.item[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
+  taskDetail.hidden = false;
+  taskDetail.replaceChildren(element("p", "Loading…"));
+  try {
+    const record = await api(`/api/tasks/${id}`);
+    if (request === taskDetailRequest) showTask(record);
+  } catch (error) {
+    if (request === taskDetailRequest) {
+      taskDetail.replaceChildren(closeButton(closeTask), element("p", `Could not load: ${error.message}`));
+    }
+  }
 }
 
 // Spam is pulled apart from the agenda, so it has its own list, and is only ever shown as text.
@@ -1544,7 +1766,7 @@ async function open(item) {
   }
 }
 
-function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events, spam }) {
+function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events, spam, tasks }) {
   const account = element("td");
   account.append(element("strong", address || name),
     element("span", [address ? name : "", provider].filter(Boolean).join(" · "), "about"));
@@ -1566,6 +1788,13 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   if (spamState) {
     result.append(element("span", `Spam: ${spamState}`, spamFailure && running !== "spam" ? "about failed" : "about"));
   }
+  const taskFailure = taskErrors.get(name) ?? tasks?.lastError;
+  const taskState = running === "tasks" ? "Pulling…"
+    : taskFailure ? taskFailure
+    : tasks?.lastFetchedAt ? `${tasks.count ?? 0} tasks, pulled ${when(tasks.lastFetchedAt)}` : "";
+  if (taskState) {
+    result.append(element("span", `Tasks: ${taskState}`, taskFailure && running !== "tasks" ? "about failed" : "about"));
+  }
   const agent = agentRuns.get(name);
   if (agent) result.append(element("span", agent.text, agent.failed ? "about failed" : "about"));
 
@@ -1578,7 +1807,15 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   runSpam.disabled = pulling.has(name);
   runSpam.title = "Read the spam or junk folder for the chosen dates, apart from your other email";
   runSpam.setAttribute("aria-label", `Pull spam from ${name}`);
-  buttons.append(run, runSpam, ...mailboxAgentMenu(name));
+  buttons.append(run, runSpam);
+  // Tasks are Microsoft To Do, for Outlook and Hotmail accounts.
+  if (provider === "outlook") {
+    const runTasks = button("Pull tasks", () => pull(name, "tasks"));
+    runTasks.disabled = pulling.has(name);
+    runTasks.setAttribute("aria-label", `Pull tasks from ${name}`);
+    buttons.append(runTasks);
+  }
+  buttons.append(...mailboxAgentMenu(name));
   const connect = button("Sign in", () => signIn({ account: name }));
   connect.title = "Sign in to this mailbox, or renew its sign-in";
   connect.setAttribute("aria-label", `Sign in to ${name}`);
@@ -1668,17 +1905,18 @@ async function finishSignIn() {
   }
 }
 
-/** Pulls one mailbox: its Inbox and calendars, or with "spam" only its spam folder. */
+/** Pulls one mailbox: its Inbox and calendars, or with "spam" only its spam folder, or with "tasks" its tasks. */
 async function pull(name, folder = "inbox") {
   if (pulling.has(name)) return;
-  const days = chosenDays(pullRange, false);
-  if (!days) {
+  // Every task is pulled, whatever its date.
+  const days = folder === "tasks" ? null : chosenDays(pullRange, false);
+  if (!days && folder !== "tasks") {
     controlStatus.textContent = "Choose the dates to pull emails from.";
     return;
   }
   controlStatus.textContent = "";
-  const { from: since, to: before } = rangeQuery(...days);
-  const errors = folder === "spam" ? spamErrors : pullErrors;
+  const { from: since, to: before } = days ? rangeQuery(...days) : {};
+  const errors = { spam: spamErrors, tasks: taskErrors }[folder] ?? pullErrors;
   pulling.set(name, folder);
   errors.delete(name);
   renderMailboxes();
@@ -1690,8 +1928,8 @@ async function pull(name, folder = "inbox") {
   await loadStatuses();
   pulling.delete(name);
   renderMailboxes();
-  // Spam is kept apart, so the lists do not change.
-  if (folder === "spam") return;
+  // Spam and tasks are kept apart, so the lists do not change.
+  if (folder !== "inbox") return;
   load();
   loadMailboxes();
 }
@@ -1702,10 +1940,11 @@ const ACTION_TITLES = {
   addCategory: ({ category }) => `Add category “${category}”`,
   removeCategory: ({ category }) => `Remove category “${category}”`,
   move: () => "Move email",
-  create: () => "Create event",
+  create: ({ type }) => (type === "task" ? "Create task" : "Create event"),
   draft: () => "Draft email",
-  update: () => "Change event",
-  delete: ({ type }) => (type === "email" ? "Delete email" : "Delete event"),
+  update: ({ type }) => (type === "task" ? "Change task" : "Change event"),
+  complete: ({ value }) => (value ? "Complete task" : "Reopen task"),
+  delete: ({ type }) => `Delete ${type === "calendar" ? "event" : type}`,
   notSpam: () => "Report as not spam and move to Inbox",
   reportPhishing: () => "Report phishing and delete email",
   deleteSpam: () => "Delete spam email",
@@ -1715,6 +1954,11 @@ const STATUS_TITLES = {
   pending: "Waiting for approval", approved: "Queued", running: "Running", done: "Done", failed: "Failed",
   rejected: "Rejected",
 };
+
+function taskSummary({ title, due, importance, list }) {
+  return [title, due !== undefined && (due ? `due ${when(`${due}T00:00:00Z`, true)}` : "no due date"),
+    importance && `${importance} importance`, list].filter(Boolean).join(" · ");
+}
 
 /** For example "Repeats every 2 weeks on Monday, Friday, 10 times". */
 function repeatSummary({ every, interval = 1, days, week, until, count }) {
@@ -1760,11 +2004,12 @@ function actionEntry(entry) {
 
   const details = element("span", undefined, "details about");
   if (action.event) details.append(element("span", `New: ${eventSummary(action.event)}`));
+  if (action.task) details.append(element("span", `New: ${taskSummary({ ...action.task, list: action.list })}`));
   if (action.draft?.to.length) details.append(element("span", `To: ${action.draft.to.join(", ")}`));
   if (status === "pending" && action.action === "move") {
     details.append(placeLine("To folder", target.mailbox, "folders", action.folderId));
   }
-  if (status === "pending" && action.action === "create") {
+  if (status === "pending" && action.action === "create" && action.type === "calendar") {
     details.append(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
   }
   const by = entry.source === "web" ? "you" : entry.requestedBy;
@@ -1816,7 +2061,10 @@ function entryControls(entry) {
     const buttons = element("div", undefined, "row");
     const decide = async (decision) => {
       if (decision === "approve" && DELETIONS.includes(action.action)) {
-        const effect = action.type === "email" ? "It moves to Deleted Items or Trash." : "It leaves your calendar.";
+        const effect = {
+          email: "It moves to Deleted Items or Trash.", calendar: "It leaves your calendar.",
+          task: "It is removed from Microsoft To Do.",
+        }[action.type];
         if (!await ask(`Approve deleting "${target.subject || "(no subject)"}"? ${effect}`)) return;
       }
       buttons.querySelectorAll("button").forEach((node) => { node.disabled = true; });
@@ -1868,20 +2116,22 @@ async function openAction(entry) {
     ["Not reported", entry.reportError],
     ["Requested by", entry.source === "web" ? "you" : entry.requestedBy],
     ["Reason", entry.reason],
-    ["Proposed", action.event && eventSummary(action.event)],
+    ["Proposed", action.event ? eventSummary(action.event)
+      : action.task && taskSummary({ ...action.task, list: action.list })],
+    ["Notes", action.task?.notes],
     ["Mailbox", target.mailbox],
     ["Requested", when(entry.createdAt)],
     ["Last changed", when(entry.updatedAt)],
   ]);
   const places = [];
   if (action.action === "move") places.push(placeLine("To folder", target.mailbox, "folders", action.folderId));
-  if (action.action === "create") places.push(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
+  if (action.action === "create" && action.type === "calendar") places.push(placeLine("Calendar", target.mailbox, "calendars", action.calendarId));
   const record = element("section");
   actionDetail.replaceChildren(closeButton(closeAction),
     element("h2", ACTION_TITLES[action.action](action)), controls, about, ...places, json("Action (JSON)", entry), record);
   if (opened) actionDetail.scrollTop = 0;
 
-  const kind = action.type === "email" ? "email" : "event";
+  const kind = { email: "email", calendar: "event", task: "task" }[action.type];
   const id = entry.itemId ?? action.id;
   if (action.draft) {
     record.append(...draftDetails(action.draft));
@@ -1892,12 +2142,14 @@ async function openAction(entry) {
     try {
       // Until it has moved, an email from the spam folder is still with the spam.
       const unmoved = action.action in SPAM_CHANGES && status !== "done";
-      const item = await api(unmoved ? `/api/spam/${id}` : `/api/items/${action.type}/${id}`);
+      const path = action.type === "task" ? `/api/tasks/${id}` : `/api/items/${action.type}/${id}`;
+      const item = await api(unmoved ? `/api/spam/${id}` : path);
       if (request !== actionRequest) return;
       const archived = item.deletedAt
         ? [element("p", `Deleted ${when(item.deletedAt)}. This is the copy kept in the archive.`, "about")]
         : [];
-      record.replaceChildren(element("h3", item.data.subject || "(no subject)"), ...archived, ...recordDetails(item));
+      record.replaceChildren(element("h3", item.data.subject || "(no subject)"), ...archived,
+        ...(action.type === "task" ? taskRecord(item) : recordDetails(item)));
     } catch (error) {
       if (request !== actionRequest) return;
       record.replaceChildren(element("p", `Could not load the ${kind}: ${error.message}`));
@@ -2351,11 +2603,12 @@ function showType(type) {
 }
 
 function navigate() {
-  const pages = ["#email", "#calendar", "#spam", "#assistant", "#approvals", "#control"];
+  const pages = ["#email", "#calendar", "#tasks", "#spam", "#assistant", "#approvals", "#control"];
   const page = pages.includes(location.hash) ? location.hash : "#home";
   const listing = page === "#email" || page === "#calendar";
   homePage.hidden = page !== "#home";
   agendaPage.hidden = !listing;
+  tasksPage.hidden = page !== "#tasks";
   spamPage.hidden = page !== "#spam";
   assistantPage.hidden = page !== "#assistant";
   approvalsPage.hidden = page !== "#approvals";
@@ -2369,6 +2622,10 @@ function navigate() {
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
   if (page === "#home") loadSummary();
+  if (page === "#tasks") {
+    loadTaskMailboxes();
+    loadTasks();
+  }
   if (page === "#spam") loadSpam();
   if (page === "#assistant") {
     chatForm.elements.message.focus();
@@ -2709,6 +2966,17 @@ for (const [action, { button: control }] of Object.entries(SPAM_CHANGES)) {
   control.addEventListener("click", () => changeSpam(action, spamTargets()));
 }
 spamMore.addEventListener("click", () => loadSpam(spamNext));
+taskFilters.addEventListener("input", () => {
+  clearTimeout(tasksTyping);
+  tasksTyping = setTimeout(loadTasks, 300);
+});
+taskFilters.addEventListener("submit", (event) => event.preventDefault());
+taskNew.addEventListener("click", () => {
+  closeTask();
+  showTask();
+});
+tasksPull.addEventListener("click", pullTasks);
+tasksMore.addEventListener("click", () => loadTasks(tasksNext));
 addColor.addEventListener("submit", (event) => {
   event.preventDefault();
   const field = addColor.elements.folder;
