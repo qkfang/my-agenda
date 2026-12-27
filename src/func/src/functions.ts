@@ -7,27 +7,28 @@ import { parseAction, text, withCalendar } from "./actions.js";
 import { parseTriage, readTriage, startTriage } from "./agent.js";
 import type { AgentService } from "./agent.js";
 import { openChat, parseChat, sendChat } from "./assistant.js";
-import { createClient, finishSignIn, parseRedirectUri, startSignIn } from "./auth.js";
+import { createClient, finishSignIn, parseRedirectUri, signInScopes, startSignIn } from "./auth.js";
 import { configuredColors, parseColors } from "./colors.js";
 import { readData } from "./data.js";
 import type { DataDependencies } from "./data.js";
 import { IntegrationError } from "./errors.js";
 import { finishGoogleSignIn, parseWebClient, startGoogleSignIn } from "./google.js";
-import { parseMailRange, parseSpam } from "./graph.js";
+import { parseFolder, parseMailRange } from "./graph.js";
 import type { MailRange } from "./graph.js";
-import { listMailboxes, recordPull, recordSpamPull } from "./mailboxes.js";
+import { listMailboxes, recordPull, recordSpamPull, recordTaskPull } from "./mailboxes.js";
 import type { StatusStore } from "./mailboxes.js";
 import { registerTool } from "./mcp.js";
-import { openMailbox, pullAccount, pullSpamAccount } from "./pull.js";
+import { openMailbox, openTaskMailbox, pullAccount, pullSpamAccount, pullTaskAccount } from "./pull.js";
 import { addMailbox, newMailbox } from "./newMailbox.js";
 import { decide, enqueue, parseDecision, parseRequester, runAction, runFromFeed, runWaiting, waitForAction } from "./queue.js";
 import type { QueuedAction, Worker } from "./queue.js";
 import {
   accountStore, actionStore, chatStore, colorStore, dataStore, googleClientFile, itemStore, snapshotFile, spamStore,
-  statusStore, tokenFile,
+  statusStore, taskStore, tokenFile,
 } from "./storage.js";
 import type { TextFile } from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
+import { hasTasks } from "./tasks.js";
 import { APIS } from "./tools.js";
 
 const headers = { "Cache-Control": "no-store" };
@@ -59,12 +60,19 @@ async function allAccounts() {
 }
 
 /** Pulls each mailbox in turn, so one broken sign-in does not stop the others. */
-async function pull(accounts: Account[], context: InvocationContext, range?: MailRange, spam = false) {
+async function pull(
+  accounts: Account[], context: InvocationContext, range?: MailRange,
+  folder: ReturnType<typeof parseFolder> = "inbox",
+) {
   const results: object[] = [];
   const failures: IntegrationError[] = [];
   for (const account of accounts) {
     try {
-      if (spam) {
+      if (folder === "tasks") {
+        const result = await pullTaskAccount(account);
+        await record(account, (store) => recordTaskPull(account, result, store), context);
+        results.push(result);
+      } else if (folder === "spam") {
         const result = await pullSpamAccount(account, range);
         await record(account, (store) => recordSpamPull(account, result, store), context);
         results.push(result);
@@ -76,7 +84,7 @@ async function pull(accounts: Account[], context: InvocationContext, range?: Mai
     } catch (error) {
       const safe = report(error, context, account.name);
       failures.push(safe);
-      const note = spam ? recordSpamPull : recordPull;
+      const note = folder === "tasks" ? recordTaskPull : folder === "spam" ? recordSpamPull : recordPull;
       await record(account, (store) => note(account, { error: safe.message }, store), context);
       results.push({ account: account.name, error: safe.message });
     }
@@ -100,18 +108,19 @@ function stores() {
   const queue = actionStore();
   const items = itemStore();
   if (!queue || !items) throw new IntegrationError("Cosmos DB is not configured.", 500);
-  return { queue, items, spam: spamStore() };
+  return { queue, items, spam: spamStore(), tasks: taskStore() };
 }
 
 function worker(context: InvocationContext): Worker {
-  const { queue, items, spam } = stores();
+  const { queue, items, spam, tasks } = stores();
   const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), true);
-  return { queue, store: items, spam, open, report: (error) => report(error, context) };
+  const openTasks = async (name: string) => openTaskMailbox(findAccount(await allAccounts(), name));
+  return { queue, store: items, spam, tasks, open, openTasks, report: (error) => report(error, context) };
 }
 
 /** The result of an approved change for the web app, waiting briefly if a worker is still on it. */
 async function outcome(id: string): Promise<HttpResponseInit> {
-  const { queue, items } = stores();
+  const { queue, items, tasks } = stores();
   const action = await waitForAction(id, queue);
   if (action?.status === "failed") {
     return { status: action.errorStatus ?? 500, jsonBody: { action, error: action.error } };
@@ -121,7 +130,8 @@ async function outcome(id: string): Promise<HttpResponseInit> {
     return { jsonBody: { action, deleted: true } };
   }
   if (action.action.action === "draft") return { jsonBody: { action, drafted: true } };
-  return { jsonBody: { action, item: await items.read(action.itemId!, action.action.type) } };
+  const { type } = action.action;
+  return { jsonBody: { action, item: await (type === "task" ? tasks! : items).read(action.itemId!, type) } };
 }
 
 const requestBody = (request: HttpRequest) => request.json().catch(() => undefined);
@@ -139,10 +149,12 @@ api("mailPull", async (request, context) => {
   // The body can say which emails to read; the hourly pull and an empty request read the latest.
   const body = await requestBody(request);
   const range = parseMailRange(body);
-  const spam = parseSpam(body);
+  const folder = parseFolder(body);
   const accounts = await allAccounts();
   const name = request.query.get("account");
-  const { results, failures } = await pull(name ? [findAccount(accounts, name)] : accounts, context, range, spam);
+  const chosen = name ? [findAccount(accounts, name)]
+    : folder === "tasks" ? accounts.filter(hasTasks) : accounts;
+  const { results, failures } = await pull(chosen, context, range, folder);
   const status = failures.length && failures.length === results.length ? failures[0]!.status : 200;
   return { status, jsonBody: { accounts: results } };
 });
@@ -221,7 +233,7 @@ api("mailConnect", async (request) => {
   return {
     jsonBody: mailbox.provider === "gmail"
       ? startGoogleSignIn(mailbox.clientId, redirectUri, address)
-      : await startSignIn(createClient(mailbox), redirectUri, address),
+      : await startSignIn(createClient(mailbox), redirectUri, address, signInScopes(mailbox.provider)),
   };
 });
 
@@ -231,7 +243,7 @@ api("mailConnectFinish", async (request) => {
   const finish = (mailbox: Pick<Account, "clientId" | "provider">, file: TextFile, expected?: string) =>
     mailbox.provider === "gmail"
       ? finishGoogleSignIn(mailbox.clientId, google!.clientSecret, file, reply, expected)
-      : finishSignIn(createClient(mailbox), file, reply, expected);
+      : finishSignIn(createClient(mailbox), file, reply, expected, signInScopes(mailbox.provider));
   if (!added) return { jsonBody: { address: await finish(account, tokenFile(account.name), address) } };
   const store = accountStore();
   const statuses = statusStore();
@@ -254,6 +266,10 @@ api("mailSnapshot", async (request) => {
 
 api("mailOptions", async (request) => {
   const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
+  if (request.query.get("tasks") === "true") {
+    const { writer } = await openTaskMailbox(account);
+    return { jsonBody: { lists: await writer.lists() } };
+  }
   const { writer } = await openMailbox(account, false);
   const [folders, calendars] = await Promise.all([writer.folders(), writer.calendars()]);
   return { jsonBody: { folders, calendars } };
@@ -371,8 +387,14 @@ app.timer("mailActionSweep", {
 app.timer("mailScheduledPull", {
   schedule: "0 0 * * * *",
   handler: async (_timer, context) => {
-    const { results, failures } = await pull(await allAccounts(), context);
+    const accounts = await allAccounts();
+    const { results, failures } = await pull(accounts, context);
     context.log("Mail pull finished.", results);
+    // A mailbox not yet signed in for tasks shows that in its status, without failing the timer.
+    if (taskStore()) {
+      const tasks = await pull(accounts.filter(hasTasks), context, undefined, "tasks");
+      context.log("Task pull finished.", tasks.results);
+    }
     if (failures[0]) throw failures[0];
   },
 });

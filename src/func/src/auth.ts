@@ -18,6 +18,13 @@ export const WRITE_SCOPES = [
   "https://graph.microsoft.com/Calendars.ReadWrite",
 ];
 
+/** What the tasks of an Outlook mailbox ask for, apart, so a sign-in without it still reads mail. */
+export const TASK_SCOPES = ["https://graph.microsoft.com/Tasks.ReadWrite"];
+
+/** What a sign-in asks for. */
+export const signInScopes = (provider: Account["provider"]) =>
+  [...SCOPES, ...WRITE_SCOPES, ...(provider === "outlook" ? TASK_SCOPES : [])];
+
 export function createClient({ clientId, provider }: Pick<Account, "clientId" | "provider">): PublicClientApplication {
   const tenant = provider === "microsoft365" ? "organizations" : "consumers";
   return new PublicClientApplication({
@@ -30,9 +37,10 @@ export async function connect(
   client: IPublicClientApplication,
   file: TextFile,
   openBrowser: (url: string) => Promise<void>,
+  scopes = signInScopes("outlook"),
 ): Promise<string> {
   const { account } = await client.acquireTokenInteractive({
-    scopes: [...SCOPES, ...WRITE_SCOPES],
+    scopes,
     prompt: "select_account",
     openBrowser,
     successTemplate: "Sign-in finished. You can close this tab and return to the terminal.",
@@ -57,11 +65,13 @@ export type SignInReply = { code: string; verifier: string; redirectUri: string 
  * The first half of a sign-in made in the web app: the Microsoft page to open, and what the
  * browser must keep to finish. Only the browser that started can finish, as it holds the verifier.
  */
-export async function startSignIn(client: IPublicClientApplication, redirectUri: string, address?: string) {
+export async function startSignIn(
+  client: IPublicClientApplication, redirectUri: string, address?: string, scopes = signInScopes("outlook"),
+) {
   const { verifier, challenge } = await new CryptoProvider().generatePkceCodes();
   const state = randomBytes(24).toString("base64url");
   const url = await client.getAuthCodeUrl({
-    scopes: [...SCOPES, ...WRITE_SCOPES],
+    scopes,
     redirectUri,
     codeChallenge: challenge,
     codeChallengeMethod: "S256",
@@ -77,11 +87,12 @@ export async function startSignIn(client: IPublicClientApplication, redirectUri:
 /** Exchanges the code for tokens and saves them, unless another account than `expected` signed in. */
 export async function finishSignIn(
   client: IPublicClientApplication, file: TextFile, { code, verifier, redirectUri }: SignInReply, expected?: string,
+  scopes = signInScopes("outlook"),
 ): Promise<string> {
   let result;
   try {
     result = await client.acquireTokenByCode({
-      code, codeVerifier: verifier, redirectUri, scopes: [...SCOPES, ...WRITE_SCOPES],
+      code, codeVerifier: verifier, redirectUri, scopes,
     });
   } catch (error) {
     if (error instanceof AuthError) {
@@ -117,9 +128,8 @@ export async function getAccessToken(
   } catch (error) {
     if (error instanceof InteractionRequiredAuthError ||
         (error instanceof AuthError && error.errorCode === "invalid_grant")) {
-      throw reconnect(name, scopes === SCOPES
-        ? "has a sign-in that expired or was revoked"
-        : "has not allowed changes yet, or its sign-in expired");
+      throw reconnect(name, scopes === SCOPES ? "has a sign-in that expired or was revoked"
+        : `has not allowed ${scopes === TASK_SCOPES ? "access to tasks" : "changes"} yet, or its sign-in expired`);
     }
     throw error;
   }

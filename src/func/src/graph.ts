@@ -72,11 +72,14 @@ export function parseMailRange(value: unknown): MailRange {
   return range;
 }
 
-/** A pull request's "folder": the Inbox with the calendars by default, or only the spam. */
-export function parseSpam(value: unknown): boolean {
+/** A pull request's "folder": the Inbox with the calendars by default, only the spam, or the tasks. */
+export function parseFolder(value: unknown): "inbox" | "spam" | "tasks" {
   const { folder } = (value ?? {}) as Record<string, unknown>;
-  if (folder !== undefined && folder !== "inbox" && folder !== "spam") throw invalid("\"folder\" must be inbox or spam");
-  return folder === "spam";
+  if (folder === undefined) return "inbox";
+  if (folder !== "inbox" && folder !== "spam" && folder !== "tasks") {
+    throw invalid("\"folder\" must be inbox, spam or tasks");
+  }
+  return folder;
 }
 
 /** The mail and calendar period every provider reads. */

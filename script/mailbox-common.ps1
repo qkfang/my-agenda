@@ -94,6 +94,7 @@ function Get-MicrosoftAppId([string] $DisplayName, [string] $Audience) {
     'Mail.ReadWrite'      = '024d486e-b451-40bb-833d-3e66d98c5c73'
     'Calendars.Read'      = '465a38f9-76ea-45b9-9f34-9e8b0d4b0b42'
     'Calendars.ReadWrite' = '1ec239c2-d7c9-4623-a91a-a9775856bb36'
+    'Tasks.ReadWrite'     = '2219042f-cab5-40cc-b0d2-16b1540b4c5f'
   }
   $access = @{
     resourceAppId  = '00000003-0000-0000-c000-000000000000'

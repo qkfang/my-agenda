@@ -2,6 +2,8 @@ import { IntegrationError } from "./errors.js";
 import { INBOX } from "./graph.js";
 import { changeItem, isOrphan, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
 import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox, SpamStore } from "./items.js";
+import { applyTaskAction, taskInput } from "./tasks.js";
+import type { TaskAction, TaskDependencies } from "./tasks.js";
 import { unlessGone } from "./writer.js";
 import { FREQUENCIES, localTime, WEEKDAYS, WEEKS } from "./writer.js";
 import type { DraftInput, EventInput, Place, Repeat, Weekday, Writer } from "./writer.js";
@@ -10,6 +12,7 @@ import type { DraftInput, EventInput, Place, Repeat, Weekday, Writer } from "./w
 export type AgentNote = Pick<AgentReview, "name" | "reasoning" | "model" | "sessionId">;
 
 export type Action =
+  | TaskAction
   | { type: "email"; action: "read" | "flag"; id: string; value: boolean }
   | { type: "email"; action: "addCategory" | "removeCategory"; id: string; category: string; agent?: AgentNote }
   | { type: "email"; action: "move"; id: string; folderId: string }
@@ -227,6 +230,24 @@ export function parseAction(value: unknown): Action {
     if (action === "update") return { type, action, id: id(), event: eventInput(body.event, false) };
     if (action === "delete") return { type, action, id: id() };
   }
+  if (type === "task") {
+    if (action === "create") {
+      const task = taskInput(body.task);
+      return {
+        type, action, mailbox: text(body.mailbox, "mailbox", 40),
+        ...(body.listId !== undefined && { listId: text(body.listId, "listId", 1024) }),
+        ...(body.list !== undefined && { list: text(body.list, "list", 255) }),
+        task: { ...task, title: text(task.title, "title", 255) },
+      };
+    }
+    if (action === "update") {
+      const task = taskInput(body.task);
+      if (!Object.keys(task).length) throw invalid("\"task\" has nothing to change");
+      return { type, action, id: id(), task };
+    }
+    if (action === "complete") return { type, action, id: id(), value: flag(body.value, "value") };
+    if (action === "delete") return { type, action, id: id() };
+  }
   throw invalid("unknown action");
 }
 
@@ -245,7 +266,7 @@ export async function withCalendar(value: unknown, open: Dependencies["open"]): 
   return { ...body, calendarId: found.id };
 }
 
-export interface Dependencies {
+export interface Dependencies extends TaskDependencies {
   store: ItemStore;
   /** The emails pulled from spam folders. Missing when there is no container for them. */
   spam?: SpamStore | undefined;
@@ -255,7 +276,9 @@ export interface Dependencies {
 }
 
 /** Changes the mailbox first, then the saved item, so the web app shows the result at once. */
-export async function applyAction(action: Action, { store, spam, open, now = new Date() }: Dependencies) {
+export async function applyAction(action: Action, dependencies: Dependencies) {
+  if (action.type === "task") return applyTaskAction(action, dependencies);
+  const { store, spam, open, now = new Date() } = dependencies;
   const changedAt = now.toISOString();
   const find = (list: Place[], id: string, field: string) => {
     const place = list.find((item) => item.id === id);

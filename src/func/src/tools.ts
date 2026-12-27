@@ -19,14 +19,19 @@ const offset = arg("offset", "Number of results to skip", "integer");
 
 // The fields of a change to a mailbox, taken by both /actions and /proposals.
 const CHANGE = [
-  required("type", "email or calendar"),
+  required("type", "email, calendar or task"),
   required("action", "For email: read, flag, addCategory, removeCategory, move, delete, draft, notSpam, " +
-    "deleteSpam or reportPhishing. For calendar: create, update or delete"),
+    "deleteSpam or reportPhishing. For calendar: create, update or delete. For task: create, update, " +
+    "complete or delete"),
   arg("id", "Item ID, for a change to a saved item"),
-  arg("value", "For read and flag", "boolean"),
+  arg("value", "For read, flag and complete", "boolean"),
   arg("category", "For addCategory and removeCategory"),
   arg("folderId", "For move: a folder ID from get_mailbox_options"),
   arg("mailbox", "Mailbox name, for draft and create"),
+  arg("task", "For a task's create and update: {title, due, notes, importance}, with due a date such as " +
+    "2026-12-27 (null removes it) and importance low, normal or high", "object"),
+  arg("listId", "For a task's create: a list ID from get_mailbox_options"),
+  arg("list", "For a task's create without listId: the list's name; empty for the default list"),
   arg("calendarId", "For create: a calendar ID from get_mailbox_options"),
   arg("draft", "For draft: {to: [], cc: [], subject, body}", "object"),
   arg("event", `For create and update: {subject, start, end, isAllDay, location, repeat}, with each time a ${UTC}`,
@@ -55,7 +60,7 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
       arg("account", "Mailbox name; empty for all"),
       arg("since", `Only emails received at or after this ${UTC}`),
       arg("before", `Only emails received before this ${UTC}`),
-      arg("folder", "inbox (default) or spam"),
+      arg("folder", "inbox (default), spam, or tasks (Outlook and Hotmail)"),
     ],
   }] },
   mailMailboxes: { route: "mailboxes", tools: [{
@@ -88,7 +93,8 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
   }] },
   mailOptions: { route: "options", tools: [{
     name: "get_mailbox_options", method: "GET",
-    description: "List a mailbox's folders and writable calendars.", args: [account],
+    description: "List a mailbox's folders and writable calendars, or with tasks, its task lists.",
+    args: [account, arg("tasks", "true for the task lists instead", "boolean")],
   }] },
   mailBody: { route: "body", tools: [{
     name: "get_email_html", method: "GET", description: "Get an email's HTML from its mailbox.",
@@ -218,6 +224,15 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
     {
       name: "list_approvals", method: "GET", path: "approvals",
       description: "List queued changes: pending review, failed, and recent.",
+    },
+    {
+      name: "list_tasks", method: "GET", path: "tasks",
+      description: "Page through the saved Outlook and Hotmail tasks, 50 at a time.",
+      args: [mailbox, arg("status", "open (default), completed or all"), arg("q", "Word or phrase to find"), offset],
+    },
+    {
+      name: "get_task", method: "GET", path: "tasks/{id}",
+      description: "Read one saved task in full.", args: [itemId],
     },
     {
       name: "list_spam", method: "GET", path: "spam",

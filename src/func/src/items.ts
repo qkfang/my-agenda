@@ -5,7 +5,7 @@ import type { AgendaEvent, Snapshot } from "./graph.js";
 // Cosmos DB rejects items over 2 MB, so very long email bodies are cut.
 const MAX_BODY = 400_000;
 
-export type ItemType = "email" | "calendar";
+export type ItemType = "email" | "calendar" | "task";
 
 export const TRIAGE_LABELS = ["Action", "Info", "Clean"];
 
@@ -43,7 +43,7 @@ export type AgendaItem = {
   mailbox: Mailbox;
   /** Microsoft Graph immutable ID, or Gmail message ID or calendar and event ID. */
   sourceId: string;
-  /** When the email was received or the calendar event starts, in UTC. */
+  /** When the email was received, the event starts, or the task is due (else was created), in UTC. */
   dateTime: string;
   /** When the item was first saved. */
   fetchedAt: string;

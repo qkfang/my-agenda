@@ -17,6 +17,8 @@ export type MailboxStatus = {
   events?: number;
   /** The same for the last pull of the spam folder, which is separate. */
   spam?: { lastFetchedAt?: string; lastError?: string; emails?: number };
+  /** The same for the last pull of the tasks. */
+  tasks?: { lastFetchedAt?: string; lastError?: string; count?: number };
 };
 
 export interface StatusStore {
@@ -37,8 +39,10 @@ export async function recordPull(account: Account, outcome: PullOutcome, store: 
     await store.save({ ...previous, ...base, lastError: outcome.error });
   } else {
     const { pulledAt, address, emails, events } = outcome;
-    const spam = (await store.read(account.name))?.spam;
-    await store.save({ ...base, address, emails, events, lastFetchedAt: pulledAt, ...(spam && { spam }) });
+    const { spam, tasks } = await store.read(account.name) ?? {};
+    await store.save({
+      ...base, address, emails, events, lastFetchedAt: pulledAt, ...(spam && { spam }), ...(tasks && { tasks }),
+    });
   }
 }
 
@@ -56,11 +60,25 @@ export async function recordSpamPull(
   await store.save({ ...status, spam });
 }
 
+/** Notes a task pull, leaving what is known about the pulls of the mailbox. */
+export async function recordTaskPull(
+  account: Account, outcome: { pulledAt: string; tasks: number } | { error: string },
+  store: StatusStore, now = new Date(),
+) {
+  const status = await store.read(account.name) ??
+    { id: account.name, type: "mailbox" as const, provider: account.provider, lastAttemptAt: now.toISOString() };
+  const { lastError: _, ...previous } = status.tasks ?? {};
+  const tasks = "error" in outcome
+    ? { ...previous, lastError: outcome.error }
+    : { lastFetchedAt: outcome.pulledAt, count: outcome.tasks };
+  await store.save({ ...status, tasks });
+}
+
 /** Every configured mailbox, including those never pulled. Removed mailboxes are left out. */
 export function listMailboxes(accounts: Account[], statuses: MailboxStatus[]) {
   return accounts.map(({ name, provider }) => {
     const status = statuses.find((item) => item.id === name);
-    const { address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam } = status ?? {};
-    return { name, provider, address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam };
+    const { address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks } = status ?? {};
+    return { name, provider, address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks };
   });
 }

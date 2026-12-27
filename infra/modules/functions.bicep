@@ -99,6 +99,7 @@ resource functionApp 'Microsoft.Web/sites@2024-04-01' = {
         { name: 'COSMOS_CONFIG_CONTAINER', value: cosmosContainers.config }
         { name: 'COSMOS_ARCHIVE_CONTAINER', value: cosmosContainers.archive }
         { name: 'COSMOS_SPAM_CONTAINER', value: cosmosContainers.spam }
+        { name: 'COSMOS_TASKS_CONTAINER', value: cosmosContainers.tasks }
         { name: 'COSMOS_CHATS_CONTAINER', value: cosmosContainers.chats }
         // The change feed trigger signs in with the Function App's identity.
         { name: 'COSMOS_CONNECTION__accountEndpoint', value: cosmosEndpoint }
