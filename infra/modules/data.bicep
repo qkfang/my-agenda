@@ -73,7 +73,7 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
       }
     }
 
-    // Deleted emails and events, and handled spam, moved here from events and spam so nothing is lost.
+    // Deleted emails, events and tasks, and handled spam, moved here so nothing is lost.
     resource archive 'containers' = {
       name: 'archive'
       properties: {
@@ -99,6 +99,17 @@ resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-11-15' = {
             includedPaths: [{ path: '/*' }]
             excludedPaths: [{ path: '/data/body/?' }]
           }
+        }
+      }
+    }
+
+    // Microsoft To Do tasks of Outlook and Hotmail mailboxes.
+    resource tasks 'containers' = {
+      name: 'tasks'
+      properties: {
+        resource: {
+          id: 'tasks'
+          partitionKey: { paths: ['/type'], kind: 'Hash' }
         }
       }
     }
@@ -176,6 +187,7 @@ output cosmosContainers object = {
   config: cosmos::database::config.name
   archive: cosmos::database::archive.name
   spam: cosmos::database::spam.name
+  tasks: cosmos::database::tasks.name
   chats: cosmos::database::chats.name
   actions: cosmos::database::actions.name
 }

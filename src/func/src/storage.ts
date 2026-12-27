@@ -8,11 +8,12 @@ import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
 import type { DataStore } from "./data.js";
 import {
-  emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries,
+  emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries, taskQuery,
 } from "./queries.js";
 import type { AgendaItem, AgendaStore, ItemStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
 import type { ActionStore, QueuedAction } from "./queue.js";
+import type { TaskStore } from "./tasks.js";
 
 export interface TextFile {
   read(): Promise<string | undefined>;
@@ -200,6 +201,27 @@ export function spamStore(): ItemStore | undefined {
   return containerStore(cosmosContainer(endpoint, database, name), archiveContainer(endpoint, database));
 }
 
+/** Returns undefined when the tasks or archive container is not configured. */
+export function taskStore(): TaskStore | undefined {
+  const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_TASKS_CONTAINER: name } = process.env;
+  if (!endpoint || !database || !name) return undefined;
+  const archive = archiveContainer(endpoint, database);
+  if (!archive) return undefined;
+  const tasks = cosmosContainer(endpoint, database, name);
+  const store = containerStore(tasks, archive);
+  return {
+    ...store,
+    archive: store.archive!,
+    async ofMailbox(mailbox) {
+      const query = {
+        query: "SELECT * FROM c WHERE c.type = 'task' AND c.mailbox.name = @mailbox",
+        parameters: [{ name: "@mailbox", value: mailbox }],
+      };
+      return (await tasks.items.query<AgendaItem>(query, { partitionKey: "task" }).fetchAll()).resources;
+    },
+  };
+}
+
 /** Returns undefined when Cosmos DB is not configured, as when running locally. */
 export function itemStore(): AgendaStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name } = process.env;
@@ -222,14 +244,21 @@ export function itemStore(): AgendaStore | undefined {
 export function dataStore(): DataStore | undefined {
   const { COSMOS_ENDPOINT: endpoint, COSMOS_DATABASE: database, COSMOS_CONTAINER: name,
     COSMOS_ACTIONS_CONTAINER: actionsName, COSMOS_ARCHIVE_CONTAINER: archiveName,
-    COSMOS_SPAM_CONTAINER: spamName } = process.env;
+    COSMOS_SPAM_CONTAINER: spamName, COSMOS_TASKS_CONTAINER: tasksName } = process.env;
   if (!endpoint || !database || !name || !actionsName) return undefined;
   const open = (container: string) => cosmosContainer(endpoint, database, container);
   const items = open(name);
   const all = async <T = object>(spec: string | SqlQuerySpec, from = items): Promise<T[]> =>
     (await from.items.query<T>(spec).fetchAll()).resources;
   const spam = spamName ? open(spamName) : undefined;
+  const tasks = tasksName ? open(tasksName) : undefined;
   return {
+    ...(tasks && {
+      tasks: {
+        list: (filter) => all(taskQuery(filter), tasks),
+        get: async (id) => (await tasks.item(id, "task").read()).resource,
+      },
+    }),
     ...(spam && {
       spam: {
         list: (filter) => all(spamQuery(filter), spam),

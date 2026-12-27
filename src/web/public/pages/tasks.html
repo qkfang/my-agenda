@@ -1,0 +1,28 @@
+<section id="tasks-page" class="page" aria-label="Tasks" hidden>
+<div class="split">
+  <section id="tasks-list" aria-labelledby="tasks-title">
+    <div class="row">
+      <h2 id="tasks-title">Tasks</h2>
+      <form id="task-filters">
+        <select name="mailbox" aria-label="Mailbox">
+          <option value="">All mailboxes</option>
+        </select>
+        <select name="status" aria-label="Status" autocomplete="off">
+          <option value="open">Open</option>
+          <option value="completed">Completed</option>
+          <option value="all">All</option>
+        </select>
+        <input name="q" type="search" placeholder="Search title, notes" aria-label="Search tasks">
+      </form>
+    </div>
+    <div class="row">
+      <button id="task-new" type="button" disabled>New task</button>
+      <button id="tasks-pull" type="button" disabled>Pull tasks</button>
+    </div>
+    <p id="tasks-status" role="status"></p>
+    <ul id="task-items"></ul>
+    <button id="tasks-more" type="button" hidden>Load more</button>
+  </section>
+  <article id="task-detail" aria-label="Task" hidden></article>
+</div>
+</section>

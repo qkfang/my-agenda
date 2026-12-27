@@ -5,8 +5,8 @@ import { parseTriage } from "./agent.js";
 import type { EmailFilter } from "./agent.js";
 import { IntegrationError } from "./errors.js";
 import { TRIAGE_LABELS } from "./items.js";
-import { parseEventSearch, parseFilter, parseRange, parseSpamFilter } from "./queries.js";
-import type { EmailSearch, EventSearch, Filter, Range, SpamFilter } from "./queries.js";
+import { parseEventSearch, parseFilter, parseRange, parseSpamFilter, parseTaskFilter } from "./queries.js";
+import type { EmailSearch, EventSearch, Filter, Range, SpamFilter, TaskFilter } from "./queries.js";
 
 export interface Summary {
   /** The date and categories of each email received in the range. */
@@ -23,6 +23,11 @@ export interface DataStore {
     list(filter: SpamFilter): Promise<object[]>;
     get(id: string): Promise<object | undefined>;
     search(filter: EmailFilter): Promise<object[]>;
+  };
+  /** Microsoft To Do tasks. Missing when there is no tasks container. */
+  tasks?: {
+    list(filter: TaskFilter): Promise<object[]>;
+    get(id: string): Promise<object | undefined>;
   };
   summary(range: Range, labels: string[]): Promise<Summary>;
   /** The mailboxes that have saved items. */
@@ -74,6 +79,12 @@ function spamStore({ data }: DataDependencies) {
   return spam;
 }
 
+function taskStore({ data }: DataDependencies) {
+  const { tasks } = data();
+  if (!tasks) throw new IntegrationError("Tasks are not set up. Run deploy.ps1.", 501);
+  return tasks;
+}
+
 const page = (items: object[], { offset, limit }: { offset: number; limit: number }) =>
   ({ items, next: items.length === limit ? offset + limit : null });
 
@@ -103,6 +114,9 @@ export async function readData(request: DataRequest, dependencies: DataDependenc
   const spam = /^spam\/([0-9a-f]{64})$/.exec(path);
   if (spam) return await spamStore(dependencies).get(spam[1]!) ?? Promise.reject(notFound());
 
+  const task = /^tasks\/([0-9a-f]{64})$/.exec(path);
+  if (task) return await taskStore(dependencies).get(task[1]!) ?? Promise.reject(notFound());
+
   switch (path) {
     case "colors":
       return dependencies.colors();
@@ -123,6 +137,10 @@ export async function readData(request: DataRequest, dependencies: DataDependenc
     }
     case "events":
       return { items: await dependencies.data().searchEvents(parseEventSearch(query)) };
+    case "tasks": {
+      const filter = parseTaskFilter(query);
+      return page(await taskStore(dependencies).list(filter), filter);
+    }
     case "spam": {
       const filter = parseSpamFilter(query);
       return page(await spamStore(dependencies).list(filter), filter);

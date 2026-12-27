@@ -60,7 +60,7 @@ test("puts every page's file into the app page", async () => {
   const base = await start({ hosted: false });
   const html = await (await fetch(base)).text();
   assert.doesNotMatch(html, /<!-- include /);
-  for (const page of ["home", "agenda", "spam", "assistant", "approvals", "control"]) {
+  for (const page of ["home", "agenda", "tasks", "spam", "assistant", "approvals", "control"]) {
     assert.match(html, new RegExp(`id="${page}-page"`), page);
   }
 });
@@ -227,4 +227,13 @@ test("serves an email's HTML as a locked-down page, or an empty one without it",
   }
   assert.equal((await fetch(`${base}/api/items/email/${"b".repeat(64)}/html`)).status, 404);
   assert.equal((await fetch(path.replace("/email/", "/calendar/"))).status, 404);
+});
+
+test("reads tasks and a mailbox's task lists from the Function App", async () => {
+  const { functionApp, sent } = fake();
+  const base = await start({ hosted: false, functionApp });
+  for (const path of ["/api/tasks?status=all", `/api/tasks/${id}`, "/api/options?mailbox=home&tasks=true"]) {
+    assert.equal((await fetch(base + path)).status, 200, path);
+  }
+  assert.deepEqual(urls(sent), ["data/tasks?status=all", `data/tasks/${id}`, "options?account=home&tasks=true"]);
 });

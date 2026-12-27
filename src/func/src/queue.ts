@@ -81,7 +81,16 @@ export function parseDecision(value: unknown): { id: string; decision: Decision 
   return { id, decision: decision as Decision };
 }
 
-async function describe(action: Action, items: ItemStore, spam?: ItemStore): Promise<QueuedAction["target"]> {
+type Items = { items: ItemStore; spam?: ItemStore | undefined; tasks?: ItemStore | undefined };
+
+async function describe(action: Action, { items, spam, tasks }: Items): Promise<QueuedAction["target"]> {
+  if (action.type === "task") {
+    if (action.action === "create") return { mailbox: action.mailbox, subject: action.task.title };
+    const task = await tasks?.read(action.id, "task");
+    if (!task) throw new IntegrationError("That task is not saved.", 404);
+    const { subject, body } = task.data as { subject?: string; body?: string };
+    return { mailbox: task.mailbox.name, subject, preview: body?.slice(0, 200) };
+  }
   if (action.action === "create") return { mailbox: action.mailbox };
   if (action.action === "draft") return { mailbox: action.mailbox, subject: action.draft.subject };
   const item = await (isSpamAction(action) ? spam : items)?.read(action.id, action.type);
@@ -102,7 +111,7 @@ async function describe(action: Action, items: ItemStore, spam?: ItemStore): Pro
 }
 
 export async function enqueue(
-  action: Action, requester: Requester, stores: { queue: ActionStore; items: ItemStore; spam?: ItemStore | undefined },
+  action: Action, requester: Requester, stores: { queue: ActionStore } & Items,
   now = new Date(),
 ) {
   const createdAt = now.toISOString();
@@ -112,7 +121,7 @@ export async function enqueue(
     status: requester.source === "web" ? "approved" : "pending",
     immediate: requester.source === "web",
     action,
-    target: await describe(action, stores.items, stores.spam),
+    target: await describe(action, stores),
     createdAt,
     updatedAt: createdAt,
   });

@@ -41,6 +41,14 @@ export interface SpamFilter {
   limit: number;
 }
 
+export interface TaskFilter {
+  mailbox?: string;
+  status: "open" | "completed" | "all";
+  search?: string;
+  offset: number;
+  limit: number;
+}
+
 /** Which saved emails an agent asks for. Without a limit, all that match. */
 export type EmailSearch = EmailFilter & { offset?: number; limit?: number };
 
@@ -88,6 +96,40 @@ export function parseSpamFilter(query: URLSearchParams): SpamFilter {
     offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
     limit: PAGE_SIZE,
   };
+}
+
+export function parseTaskFilter(query: URLSearchParams): TaskFilter {
+  const mailbox = query.get("mailbox");
+  const status = query.get("status");
+  const search = query.get("q")?.trim().slice(0, 100);
+  return {
+    ...(mailbox && { mailbox }),
+    status: status === "completed" || status === "all" ? status : "open",
+    ...(search && { search }),
+    offset: Math.max(0, Math.trunc(Number(query.get("offset")) || 0)),
+    limit: PAGE_SIZE,
+  };
+}
+
+export function taskQuery(filter: TaskFilter): SqlQuerySpec {
+  const where = ["c.type = 'task'"];
+  const parameters: SqlParameter[] = [
+    { name: "@offset", value: filter.offset },
+    { name: "@limit", value: filter.limit },
+  ];
+  if (filter.mailbox) {
+    where.push("c.mailbox.name = @mailbox");
+    parameters.push({ name: "@mailbox", value: filter.mailbox });
+  }
+  if (filter.status !== "all") where.push(`c.data.isCompleted = ${filter.status === "completed"}`);
+  if (filter.search) {
+    where.push("(CONTAINS(c.data.subject, @search, true) OR CONTAINS(c.data.body, @search, true))");
+    parameters.push({ name: "@search", value: filter.search });
+  }
+  const query = "SELECT c.id, c.mailbox, c.dateTime, c.data.subject, c.data.list, c.data.isCompleted, " +
+    "c.data.importance, c.data.due, LEFT(c.data.body, 200) AS preview FROM c " +
+    `WHERE ${where.join(" AND ")} ORDER BY c.dateTime DESC OFFSET @offset LIMIT @limit`;
+  return { query, parameters };
 }
 
 // Matches emails with at least one of these categories, ignoring case. A second use in one query needs
