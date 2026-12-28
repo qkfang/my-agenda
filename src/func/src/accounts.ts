@@ -10,8 +10,12 @@ export interface Account {
   clientId: string;
 }
 
+/** What a mailbox can be grouped as, to filter a large amount of mail: those to attend to, and the rest. */
+export const GROUPS = ["Focus", "Spare"] as const;
+export type Group = typeof GROUPS[number];
+
 /** A mailbox in the config container. The address is saved for those added from the Control plane. */
-export type SavedAccount = Account & { address?: string };
+export type SavedAccount = Account & { address?: string; group?: Group; addedAt?: string };
 
 export interface AccountStore {
   list(): Promise<SavedAccount[]>;
@@ -41,6 +45,19 @@ export async function registerAccount(account: Account, store: AccountStore): Pr
     throw new IntegrationError(`Mailbox "${account.name}" is already saved as ${existing.provider}.`, 409);
   }
   if (existing?.clientId !== account.clientId) await store.save({ ...existing, ...account });
+}
+
+export function parseGroup(value: unknown): Group {
+  const group = GROUPS.find((item) => item === value);
+  if (!group) throw new IntegrationError(`A group is one of: ${GROUPS.join(", ")}.`, 400);
+  return group;
+}
+
+/** Puts a mailbox in a group, or with an empty one takes it out of its group. */
+export async function setGroup(name: string, group: unknown, store: AccountStore): Promise<void> {
+  const chosen = group === "" ? undefined : parseGroup(group);
+  const { group: _, ...account } = findAccount(await store.list(), name) as SavedAccount;
+  await store.save({ ...account, ...(chosen && { group: chosen }) });
 }
 
 /** Without a name, returns the only mailbox. */

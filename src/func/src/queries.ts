@@ -21,6 +21,8 @@ export interface Filter {
   range?: Range;
   type?: "email" | "calendar";
   mailbox?: string;
+  /** Only items in one of these mailboxes, those of a group. */
+  mailboxes?: string[];
   search?: string;
   /** Only emails with at least one of these categories, ignoring case. */
   categories?: string[];
@@ -35,6 +37,7 @@ export interface Filter {
 
 export interface SpamFilter {
   mailbox?: string;
+  mailboxes?: string[];
   /** The spam agent's label, or "none" for those not checked yet. */
   label?: "Spam" | "Normal" | "none";
   offset: number;
@@ -43,6 +46,7 @@ export interface SpamFilter {
 
 export interface TaskFilter {
   mailbox?: string;
+  mailboxes?: string[];
   status: "open" | "completed" | "all";
   search?: string;
   offset: number;
@@ -121,6 +125,7 @@ export function taskQuery(filter: TaskFilter): SqlQuerySpec {
     where.push("c.mailbox.name = @mailbox");
     parameters.push({ name: "@mailbox", value: filter.mailbox });
   }
+  if (filter.mailboxes) where.push(inMailboxes(filter.mailboxes, parameters));
   if (filter.status !== "all") where.push(`c.data.isCompleted = ${filter.status === "completed"}`);
   if (filter.search) {
     where.push("(CONTAINS(c.data.subject, @search, true) OR CONTAINS(c.data.body, @search, true))");
@@ -130,6 +135,12 @@ export function taskQuery(filter: TaskFilter): SqlQuerySpec {
     "c.data.importance, c.data.due, LEFT(c.data.body, 200) AS preview FROM c " +
     `WHERE ${where.join(" AND ")} ORDER BY c.dateTime DESC OFFSET @offset LIMIT @limit`;
   return { query, parameters };
+}
+
+// An empty list matches nothing.
+function inMailboxes(names: string[], parameters: SqlParameter[]): string {
+  parameters.push({ name: "@mailboxes", value: names });
+  return "ARRAY_CONTAINS(@mailboxes, c.mailbox.name)";
 }
 
 // Matches emails with at least one of these categories, ignoring case. A second use in one query needs
@@ -194,6 +205,7 @@ export function listQuery(filter: Filter): SqlQuerySpec {
   };
   if (filter.type) add("c.type = @type", "@type", filter.type);
   if (filter.mailbox) add("c.mailbox.name = @mailbox", "@mailbox", filter.mailbox);
+  if (filter.mailboxes) where.push(inMailboxes(filter.mailboxes, parameters));
   if (filter.from) add("c.dateTime >= @from", "@from", filter.from);
   if (filter.categories) where.push(hasCategory(filter.categories, parameters));
   // IS_STRING is false without a folder, so such an item is kept.
@@ -226,6 +238,7 @@ export function spamQuery(filter: SpamFilter): SqlQuerySpec {
     where.push("c.mailbox.name = @mailbox");
     parameters.push({ name: "@mailbox", value: filter.mailbox });
   }
+  if (filter.mailboxes) where.push(inMailboxes(filter.mailboxes, parameters));
   if (filter.label === "none") where.push("NOT IS_DEFINED(c.agent.label)");
   else if (filter.label) {
     where.push("c.agent.label = @label");

@@ -1,7 +1,7 @@
 import { app, output } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { DefaultAzureCredential } from "@azure/identity";
-import { findAccount } from "./accounts.js";
+import { findAccount, setGroup } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { parseAction, text, withCalendar } from "./actions.js";
 import { parseTriage, readTriage, runTriage, startTriage } from "./agent.js";
@@ -167,7 +167,18 @@ async function mailboxStatuses() {
   return listMailboxes(await allAccounts(), await statusStore()?.list() ?? []);
 }
 
-api("mailMailboxes", async () => ({ jsonBody: await mailboxStatuses() }));
+// POST puts a mailbox in a group.
+api("mailMailboxes", async (request) => {
+  if (request.method === "GET") return { jsonBody: await mailboxStatuses() };
+  const body = (await requestBody(request) ?? {}) as Record<string, unknown>;
+  const name = text(body.account, "account", 40);
+  const store = accountStore();
+  if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
+  // An MCP call leaves out an empty argument.
+  const group = body.group ?? "";
+  await setGroup(name, group, store);
+  return { jsonBody: { account: name, group } };
+});
 
 function colorSettings() {
   const store = colorStore();

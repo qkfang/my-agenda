@@ -16,6 +16,7 @@ const itemId = required("id", "Item ID: 64 hexadecimal characters");
 const runId = required("id", "Run ID");
 const mailbox = arg("mailbox", "Only this mailbox");
 const offset = arg("offset", "Number of results to skip", "integer");
+const group = arg("group", "Only the mailboxes in this group: Focus or Spare");
 
 // The fields of a change to a mailbox, taken by both /actions and /proposals.
 const CHANGE = [
@@ -63,10 +64,16 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
       arg("folder", "inbox (default), spam, or tasks (Outlook and Hotmail)"),
     ],
   }] },
-  mailMailboxes: { route: "mailboxes", tools: [{
-    name: "list_mailboxes", method: "GET",
-    description: "List the mailboxes with their address, last fetch, last error and counts.",
-  }] },
+  mailMailboxes: { route: "mailboxes", tools: [
+    {
+      name: "list_mailboxes", method: "GET",
+      description: "List the mailboxes with their address, group, last fetch, last error and counts.",
+    },
+    {
+      name: "set_mailbox_group", method: "POST", description: "Put a mailbox in a group, used to filter.",
+      args: [account, arg("group", "Focus or Spare; empty for none")],
+    },
+  ] },
   mailColors: { route: "colors", tools: [
     { name: "get_colors", method: "GET", description: "Get the web app's tag colors." },
     {
@@ -196,7 +203,7 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
       name: "list_items", method: "GET", path: "items",
       description: "Page through saved emails and events, 50 at a time.",
       args: [
-        arg("type", "email or calendar"), mailbox, arg("q", "Word or phrase to find"),
+        arg("type", "email or calendar"), mailbox, group, arg("q", "Word or phrase to find"),
         list(arg("category", "Action, Info or Clean")),
         arg("noDrawer", "Leave out the Drawer folder", "boolean"),
         arg("upcoming", "Only from now on", "boolean"),
@@ -234,7 +241,8 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
     {
       name: "list_tasks", method: "GET", path: "tasks",
       description: "Page through the saved Outlook and Hotmail tasks, 50 at a time.",
-      args: [mailbox, arg("status", "open (default), completed or all"), arg("q", "Word or phrase to find"), offset],
+      args: [mailbox, group, arg("status", "open (default), completed or all"), arg("q", "Word or phrase to find"),
+        offset],
     },
     {
       name: "get_task", method: "GET", path: "tasks/{id}",
@@ -243,7 +251,7 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
     {
       name: "list_spam", method: "GET", path: "spam",
       description: "Page through the emails pulled from spam folders, 50 at a time.",
-      args: [mailbox, arg("label", "Spam, Normal or none"), offset],
+      args: [mailbox, group, arg("label", "Spam, Normal or none"), offset],
     },
     {
       name: "search_spam", method: "POST", path: "spam/search",

@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { readData } from "../dist/data.js";
 import { toRequest, toResult } from "../dist/mcp.js";
-import { emailSearchQuery, listQuery, parseFilter, spamQuery, summaryQueries } from "../dist/queries.js";
+import { emailSearchQuery, listQuery, parseFilter, spamQuery, summaryQueries, taskQuery } from "../dist/queries.js";
 import { APIS } from "../dist/tools.js";
 
 const id = "a".repeat(64);
@@ -97,6 +97,27 @@ test("data APIs read saved items, and say what is missing or wrong", async () =>
   await rejects(read("spam", {}, stores), 501);
   await rejects(read("nothing", {}, stores), 404);
   assert.deepEqual(await read("status"), [{ name: "home" }]);
+});
+
+test("a group is listed by the names of its mailboxes, and shown on the saved ones", async () => {
+  const asked = [];
+  const list = async (filter) => { asked.push(filter); return []; };
+  const stores = {
+    ...dependencies({ list, spam: { list }, tasks: { list }, mailboxes: async () => [{ name: "a" }, { name: "b" }] }),
+    status: async () => [{ name: "a", group: "Focus" }, { name: "b" }, { name: "c", group: "Focus" }],
+  };
+
+  for (const path of ["items", "spam", "tasks"]) await read(path, { query: "group=Focus" }, stores);
+  await read("items", { query: "group=Spare" }, stores);
+  assert.deepEqual(asked.map(({ mailboxes }) => mailboxes), [["a", "c"], ["a", "c"], ["a", "c"], []]);
+  for (const filter of asked.slice(0, 3)) {
+    const toQuery = [listQuery, spamQuery, taskQuery][asked.indexOf(filter)];
+    const { query, parameters } = toQuery(filter);
+    assert.match(query, /ARRAY_CONTAINS\(@mailboxes, c\.mailbox\.name\)/);
+    assert.deepEqual(parameters.find(({ name }) => name === "@mailboxes").value, ["a", "c"]);
+  }
+  await rejects(read("items", { query: "group=Other" }, stores), 400);
+  assert.deepEqual(await read("mailboxes", {}, stores), [{ name: "a", group: "Focus" }, { name: "b" }]);
 });
 
 test("posted searches take only the agents' filter conditions", async () => {

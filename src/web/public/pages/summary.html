@@ -1,5 +1,5 @@
-<section id="home-page" class="page" aria-label="Summary" hidden>
-  <form id="home-filters">
+<section id="summary-page" class="page" aria-label="Summary" hidden>
+  <form id="summary-filters">
     <select name="range" aria-label="Date range" autocomplete="off">
       <option value="1">Today</option>
       <option value="3">3 days</option>
@@ -15,10 +15,10 @@
       <input name="last" type="date" max="9999-12-30" aria-label="To date" autocomplete="off">
     </span>
   </form>
-  <p id="home-status" role="status"></p>
-  <div id="home-report" hidden>
-    <section aria-labelledby="home-emails-title">
-      <h2 id="home-emails-title">Emails</h2>
+  <p id="summary-status" role="status"></p>
+  <div id="summary-report" hidden>
+    <section aria-labelledby="summary-emails-title">
+      <h2 id="summary-emails-title">Emails</h2>
       <table class="counts">
         <thead>
           <tr id="email-headings"></tr>
@@ -29,8 +29,8 @@
       <ul id="action-emails" aria-labelledby="action-title"></ul>
       <button id="all-action" type="button" hidden></button>
     </section>
-    <section aria-labelledby="home-events-title">
-      <h2 id="home-events-title">Events</h2>
+    <section aria-labelledby="summary-events-title">
+      <h2 id="summary-events-title">Events</h2>
       <table class="counts">
         <thead>
           <tr id="event-headings"></tr>

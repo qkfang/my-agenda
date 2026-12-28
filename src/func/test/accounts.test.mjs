@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findAccount, registerAccount } from "../dist/accounts.js";
+import { findAccount, registerAccount, setGroup } from "../dist/accounts.js";
 
 const home = { name: "home", provider: "outlook", clientId: "a" };
 const work = { name: "work", provider: "microsoft365", clientId: "b" };
@@ -11,6 +11,20 @@ test("needs a mailbox name only when there are several", () => {
   assert.throws(() => findAccount([home, work]), (error) => error.status === 400);
   assert.throws(() => findAccount([home], "other"), (error) => error.status === 404);
   assert.throws(() => findAccount([]), (error) => error.status === 404);
+});
+
+test("puts a mailbox in a group, or takes it out, keeping what else is saved", async () => {
+  const saved = [];
+  const added = { ...home, address: "jo@hotmail.com", group: "Focus" };
+  const store = { list: async () => [added, work], save: async (account) => saved.push(account) };
+
+  await setGroup("home", "Spare", store);
+  await setGroup("home", "", store);
+  assert.deepEqual(saved, [{ ...added, group: "Spare" }, { ...home, address: "jo@hotmail.com" }]);
+
+  await assert.rejects(setGroup("home", "Other", store), (error) => error.status === 400);
+  await assert.rejects(setGroup("gone", "Focus", store), (error) => error.status === 404);
+  assert.equal(saved.length, 2);
 });
 
 test("registers a mailbox without losing what is saved about it", async () => {

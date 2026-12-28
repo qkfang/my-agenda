@@ -19,7 +19,16 @@
           <input name="last" type="date" max="9999-12-30" aria-label="Pull to date" autocomplete="off">
         </span>
       </form>
-      <button id="pull-all" type="button" disabled>Pull all</button>
+      <button id="pull-button" type="button" popovertarget="menu-pull" title="Pull" aria-label="Pull" disabled>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 20h14" /></svg> ▾
+      </button>
+      <div id="menu-pull" class="options" popover>
+        <!-- data-pull lists what a choice reads from each mailbox. -->
+        <button type="button" class="default" data-pull="inbox spam tasks">Pull all</button>
+        <button type="button" data-pull="inbox" title="Inbox and calendars">Email and calendar</button>
+        <button type="button" data-pull="spam" title="Spam or junk folder">Spam</button>
+        <button type="button" data-pull="tasks" title="Microsoft To Do, for Outlook and Hotmail">Tasks</button>
+      </div>
       <button id="add-mailbox" type="button" aria-controls="add-form" aria-expanded="false">Connect new mailbox</button>
     </div>
     <form id="add-form" class="row" aria-label="Connect a new mailbox" hidden>
@@ -36,7 +45,7 @@
     <p id="signin-status" role="status"></p>
     <table>
       <thead>
-        <tr><th>Mailbox</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
+        <tr><th>Mailbox</th><th>Group</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
       </thead>
       <tbody id="mailbox-rows"></tbody>
     </table>

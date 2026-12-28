@@ -91,10 +91,12 @@ export function accountStore(): AccountStore | undefined {
   if (!endpoint || !database || !name) return undefined;
   const config = cosmosContainer(endpoint, database, name);
   const item = ({ name: id, ...account }: SavedAccount) =>
-    ({ id, type: "account", ...account, addedAt: new Date().toISOString() });
+    ({ id, type: "account", addedAt: new Date().toISOString(), ...account });
   return {
     async list() {
-      const query = "SELECT c.id AS name, c.provider, c.clientId, c.address FROM c WHERE c.type = 'account'";
+      // "group" is a keyword, so it is named in brackets.
+      const query = 'SELECT c.id AS name, c.provider, c.clientId, c.address, c["group"], c.addedAt FROM c ' +
+        "WHERE c.type = 'account'";
       return (await config.items.query<SavedAccount>(query).fetchAll()).resources;
     },
     async create(account) {

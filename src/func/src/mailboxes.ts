@@ -1,4 +1,4 @@
-import type { Account, Provider } from "./accounts.js";
+import type { Account, Provider, SavedAccount } from "./accounts.js";
 
 /** One item in the config container: how the last pull of a mailbox went. */
 export type MailboxStatus = {
@@ -75,10 +75,10 @@ export async function recordTaskPull(
 }
 
 /** Every configured mailbox, including those never pulled. Removed mailboxes are left out. */
-export function listMailboxes(accounts: Account[], statuses: MailboxStatus[]) {
-  return accounts.map(({ name, provider }) => {
+export function listMailboxes(accounts: SavedAccount[], statuses: MailboxStatus[]) {
+  return accounts.map(({ name, provider, group }) => {
     const status = statuses.find((item) => item.id === name);
     const { address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks } = status ?? {};
-    return { name, provider, address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks };
+    return { name, provider, group, address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks };
   });
 }

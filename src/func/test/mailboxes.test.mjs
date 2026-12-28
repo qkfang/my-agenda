@@ -48,13 +48,13 @@ test("spam and mailbox pulls keep each other's result", async () => {
 });
 
 test("lists every configured mailbox, without removed ones or database fields", async () => {
-  const listed = listMailboxes([home, work], [
+  const listed = listMailboxes([{ ...home, group: "Focus" }, work], [
     { id: "work", type: "mailbox", provider: "microsoft365", lastError: "No sign-in.", _etag: "x" },
     { id: "removed", type: "mailbox", provider: "gmail" },
   ]);
 
   assert.deepEqual(JSON.parse(JSON.stringify(listed)), [
-    { name: "home", provider: "outlook" },
+    { name: "home", provider: "outlook", group: "Focus" },
     { name: "work", provider: "microsoft365", lastError: "No sign-in." },
   ]);
 });

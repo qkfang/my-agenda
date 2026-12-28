@@ -17,7 +17,8 @@ const controlPage = document.querySelector("#control-page");
 const controlStatus = document.querySelector("#control-status");
 const signInStatus = document.querySelector("#signin-status");
 const mailboxRows = document.querySelector("#mailbox-rows");
-const pullAll = document.querySelector("#pull-all");
+const pullButton = document.querySelector("#pull-button");
+const pullMenu = document.querySelector("#menu-pull");
 const pullRange = document.querySelector("#pull-range");
 const addMailbox = document.querySelector("#add-mailbox");
 const addForm = document.querySelector("#add-form");
@@ -47,15 +48,17 @@ const filterDates = document.querySelector("#filter-dates");
 const toolbarFilters = document.querySelector(".toolbar-filters");
 const displayList = document.querySelector("#menu-display");
 const homePage = document.querySelector("#home-page");
-const homeStatus = document.querySelector("#home-status");
-const homeReport = document.querySelector("#home-report");
+const lastSignIn = document.querySelector("#last-sign-in");
+const summaryPage = document.querySelector("#summary-page");
+const summaryStatus = document.querySelector("#summary-status");
+const summaryReport = document.querySelector("#summary-report");
 const emailCounts = document.querySelector("#email-counts");
 const eventCounts = document.querySelector("#event-counts");
 const actionEmails = document.querySelector("#action-emails");
 const allAction = document.querySelector("#all-action");
 const comingEvents = document.querySelector("#coming-events");
 const comingTitle = document.querySelector("#coming-title");
-const homeFilters = document.querySelector("#home-filters");
+const summaryFilters = document.querySelector("#summary-filters");
 const emailHeadings = document.querySelector("#email-headings");
 const eventHeadings = document.querySelector("#event-headings");
 const assistantPage = document.querySelector("#assistant-page");
@@ -96,12 +99,15 @@ let chatBusy = false;
 // The changes proposed in the open chat, by action ID.
 const chatCards = new Map();
 
-const HOME_LIST = 10;
+const SUMMARY_LIST = 10;
 let summaryRequest = 0;
 let summaryTyping;
 const POLL_EVERY = 3_000;
 const POLL_FOR = 20 * 60_000;
 const TRIAGE_LABELS = ["Action", "Info", "Clean"];
+// What a mailbox can be grouped as. A filter offers a group as "group:Focus", which no mailbox is named.
+const GROUPS = ["Focus", "Spare"];
+const GROUP_PREFIX = "group:";
 // What each choice in the agent menu runs, for the emails matching a filter.
 const AGENTS = { email: runTriage };
 // The agents that can work through a whole mailbox from the Control plane, and the task each one runs.
@@ -302,6 +308,29 @@ function mailboxColor(name) {
 
 function colorMailbox(tag) {
   paint(tag, mailboxColor(tag.dataset.mailbox));
+}
+
+/** The groups that have one of these mailboxes, each as a filter's value and its name. */
+function groupChoices(among) {
+  return GROUPS.filter((group) => among.some((mailbox) => mailbox.group === group))
+    .map((group) => [`${GROUP_PREFIX}${group}`, `${group} group`]);
+}
+
+/** The mailboxes a filter's choice takes in: one, those of a group, or with nothing chosen all. */
+function chosenMailboxes(choice, among) {
+  if (!choice) return among;
+  return among.filter(({ name, group }) => choice === name || choice === `${GROUP_PREFIX}${group}`);
+}
+
+/** A filter form's query. A group is chosen in the mailbox list, but asked for by its own name. */
+function filterQuery(form) {
+  const query = new URLSearchParams(new FormData(form));
+  const choice = query.get("mailbox");
+  if (choice?.startsWith(GROUP_PREFIX)) {
+    query.delete("mailbox");
+    query.set("group", choice.slice(GROUP_PREFIX.length));
+  }
+  return query;
 }
 
 function row(item) {
@@ -639,7 +668,7 @@ function taskRow(item) {
 
 async function loadTasks(offset = 0) {
   const request = ++tasksRequest;
-  const query = new URLSearchParams(new FormData(taskFilters));
+  const query = filterQuery(taskFilters);
   query.set("offset", offset);
   tasksStatus.textContent = "Loading…";
   tasksMore.hidden = true;
@@ -668,6 +697,7 @@ async function loadTaskMailboxes() {
   const select = taskFilters.elements.mailbox;
   const chosen = select.value;
   select.replaceChildren(new Option("All mailboxes", ""),
+    ...groupChoices(taskMailboxes).map(([value, label]) => new Option(label, value)),
     ...taskMailboxes.map(({ name, address }) => new Option(`${name} (${address ?? "not signed in"})`, name)));
   select.value = chosen;
   if (select.selectedIndex < 0) select.value = "";
@@ -675,8 +705,7 @@ async function loadTaskMailboxes() {
 }
 
 async function pullTasks() {
-  const chosen = taskFilters.elements.mailbox.value;
-  const names = chosen ? [chosen] : taskMailboxes.map(({ name }) => name);
+  const names = chosenMailboxes(taskFilters.elements.mailbox.value, taskMailboxes).map(({ name }) => name);
   tasksPull.disabled = true;
   tasksStatus.textContent = "Pulling…";
   for (const name of names) await pull(name, "tasks");
@@ -712,7 +741,7 @@ function taskForm(record) {
   const list = element("select");
   if (!record) {
     mailbox.append(...taskMailboxes.map(({ name }) => new Option(name, name)));
-    mailbox.value = taskFilters.elements.mailbox.value || taskMailboxes[0]?.name;
+    mailbox.value = chosenMailboxes(taskFilters.elements.mailbox.value, taskMailboxes)[0]?.name;
     const loadLists = async () => {
       const name = mailbox.value;
       // Until the lists arrive, or if they cannot be read, the task goes in the default list.
@@ -877,6 +906,7 @@ function renderSpamMailboxes() {
   const select = spamFilters.elements.mailbox;
   const chosen = select.value;
   select.replaceChildren(new Option("All mailboxes", ""),
+    ...groupChoices(mailboxes).map(([value, label]) => new Option(label, value)),
     ...mailboxes.map(({ name, address }) => new Option(`${name} (${address})`, name)));
   select.value = chosen;
   if (select.selectedIndex < 0) select.value = "";
@@ -884,7 +914,7 @@ function renderSpamMailboxes() {
 
 async function loadSpam(offset = 0) {
   const request = ++spamRequest;
-  const query = new URLSearchParams(new FormData(spamFilters));
+  const query = filterQuery(spamFilters);
   query.set("offset", offset);
   spamStatus.textContent = "Loading…";
   spamMore.hidden = true;
@@ -988,16 +1018,24 @@ async function releaseSpam() {
   if (spamShown) openSpam(spamShown);
 }
 
-/** Has the spam agent label the given emails, or without any, the chosen mailbox's unchecked ones. */
+/** Has the spam agent label the given emails, or without any, the chosen mailboxes' unchecked ones. */
 async function checkSpam(ids) {
   if (spamBusy) return;
-  const mailbox = spamFilters.elements.mailbox.value;
+  const choice = spamFilters.elements.mailbox.value;
+  const group = choice.startsWith(GROUP_PREFIX);
+  // A run takes one mailbox, so a group has one for each of its mailboxes.
+  const names = group ? [...new Set(chosenMailboxes(choice, mailboxes).map(({ name }) => name))] : [choice];
+  const runs = ids.length ? [{ ids }]
+    : names.map((mailbox) => ({ ...(mailbox && { mailbox }), unlabelledOnly: true }));
+  const said = [];
   holdSpam("Spam agent is checking…");
   try {
-    const filter = ids.length ? { ids } : { ...(mailbox && { mailbox }), unlabelledOnly: true };
-    spamAgentStatus.textContent = triageSummary(await runAgent("spam", filter));
+    for (const filter of runs) {
+      said.push(triageSummary(await runAgent("spam", filter), (group && filter.mailbox) || "Agent"));
+      spamAgentStatus.textContent = said.join(" ");
+    }
   } catch (error) {
-    spamAgentStatus.textContent = `Agent: ${error.message}`;
+    spamAgentStatus.textContent = [...said, `Agent: ${error.message}`].join(" ");
   }
   await releaseSpam();
 }
@@ -1195,7 +1233,7 @@ async function load(offset = 0) {
   const request = ++listRequest;
   // The calendar shows the same events, so it is read again whenever the list starts over.
   if (offset === 0 && viewing()) calendarView.load();
-  const query = new URLSearchParams(new FormData(filters));
+  const query = filterQuery(filters);
   query.set("offset", offset);
   // Emails are looked back over, and events ahead.
   const days = chosenDays(filters, filters.elements.type.value === "calendar");
@@ -1767,7 +1805,38 @@ async function open(item) {
   }
 }
 
-function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails, events, spam, tasks }) {
+/** Saves a mailbox's group, which the lists' mailbox filters then offer. */
+async function saveGroup(name, group) {
+  controlStatus.textContent = "";
+  try {
+    await api("/api/control/group", { account: name, group });
+  } catch (error) {
+    controlStatus.textContent = `Could not set the group of ${name}: ${error.message}`;
+    // Shows the saved group again.
+    renderMailboxes();
+    return;
+  }
+  // The row already shows it, so it is not drawn again and keeps the focus.
+  statuses = statuses.map((each) => (each.name === name ? { ...each, group: group || undefined } : each));
+  // The Tasks filter may be on a group that is now empty.
+  loadTaskMailboxes();
+  await loadMailboxes();
+  load();
+}
+
+function groupCell(name, group) {
+  const select = element("select");
+  select.append(new Option("No group", ""), ...GROUPS.map((each) => new Option(each, each)));
+  select.value = group ?? "";
+  select.setAttribute("aria-label", `Group of ${name}`);
+  select.addEventListener("change", () => saveGroup(name, select.value));
+  const cell = element("td");
+  cell.dataset.label = "Group";
+  cell.append(select);
+  return cell;
+}
+
+function mailboxRow({ name, address, provider, group, lastFetchedAt, lastError, emails, events, spam, tasks }) {
   const account = element("td");
   account.append(element("strong", address || name),
     element("span", [address ? name : "", provider].filter(Boolean).join(" · "), "about"));
@@ -1824,13 +1893,14 @@ function mailboxRow({ name, address, provider, lastFetchedAt, lastError, emails,
   action.append(buttons);
 
   const line = element("tr");
-  line.append(account, fetched, result, action);
+  line.append(account, groupCell(name, group), fetched, result, action);
   return line;
 }
 
 function renderMailboxes() {
   mailboxRows.replaceChildren(...statuses.map(mailboxRow));
-  pullAll.disabled = pulling.size > 0 || statuses.length === 0;
+  pullButton.disabled = pulling.size > 0 || statuses.length === 0;
+  pullMenu.querySelector('[data-pull="tasks"]').disabled = !statuses.some(({ provider }) => provider === "outlook");
 }
 
 async function loadStatuses() {
@@ -2466,8 +2536,8 @@ function countRow(name, counts, className) {
   return line;
 }
 
-/** Opens a record from the Home page on its own tab. */
-function openFromHome(item) {
+/** Opens a record from the Summary page on its own tab. */
+function openFromSummary(item) {
   location.hash = `#${item.type}`;
   // Switched now, as switching after would close the record being opened.
   showType(item.type);
@@ -2475,8 +2545,8 @@ function openFromHome(item) {
   open(item);
 }
 
-function homeEntry(item, about = "") {
-  const entry = button(undefined, () => openFromHome(item), item.isRead === false ? "item unread" : "item");
+function summaryEntry(item, about = "") {
+  const entry = button(undefined, () => openFromSummary(item), item.isRead === false ? "item unread" : "item");
   const meta = element("span", undefined, "meta");
   const tags = element("span", undefined, "tags");
   tags.append(accountTag(item), ...(item.type === "email" ? [senderName(item)] : []));
@@ -2520,13 +2590,13 @@ function showDates(form, dates = form.querySelector(".dates")) {
 }
 
 /**
- * What the Home page's date range asks for, each as a name and its days: the emails to count, and
+ * What the Summary page's date range asks for, each as a name and its days: the emails to count, and
  * one or two counts of events. Undefined until a custom date is chosen.
  */
-function homePeriods() {
-  const days = chosenDays(homeFilters, false);
+function summaryPeriods() {
+  const days = chosenDays(summaryFilters, false);
   if (!days) return undefined;
-  const { range, first, last } = homeFilters.elements;
+  const { range, first, last } = summaryFilters.elements;
   if (range.value === "custom") {
     const date = (day) => day.toLocaleDateString(undefined, { dateStyle: "medium" });
     const start = first.value && date(days[0]);
@@ -2539,7 +2609,7 @@ function homePeriods() {
   const count = Number(range.value);
   if (count === 1) return { emails: ["Today", ...days], events: [["Today", ...days]] };
   const back = [`Last ${count} days`, ...days];
-  return { emails: back, events: [back, [`Next ${count} days`, ...chosenDays(homeFilters, true)]] };
+  return { emails: back, events: [back, [`Next ${count} days`, ...chosenDays(summaryFilters, true)]] };
 }
 
 function headings(line, names) {
@@ -2569,9 +2639,9 @@ function renderSummary({ emails, events, totals }, needAction, period) {
   eventCounts.replaceChildren(countRow("Events", period.events.map((each) => during(each).length)));
 
   const actions = received.filter((email) => hasLabel(email, "Action")).length;
-  actionEmails.replaceChildren(...needAction.slice(0, HOME_LIST).map((item) => homeEntry(item)));
+  actionEmails.replaceChildren(...needAction.slice(0, SUMMARY_LIST).map((item) => summaryEntry(item)));
   if (!needAction.length) actionEmails.append(element("li", "No emails need action in these dates.", "about"));
-  allAction.hidden = actions <= HOME_LIST;
+  allAction.hidden = actions <= SUMMARY_LIST;
   allAction.textContent = `Show all ${actions} in Email`;
 
   // A preset lists what is still to come; a custom range lists all of its events.
@@ -2579,20 +2649,21 @@ function renderSummary({ emails, events, totals }, needAction, period) {
   const listed = period.custom ? during(period.events[0])
     : during(period.events.at(-1)).filter(({ end }) => end > now);
   comingTitle.textContent = period.custom ? "Events in these dates" : "Coming up";
-  comingEvents.replaceChildren(...listed.slice(0, HOME_LIST).map((item) => homeEntry(item, item.location ?? "")));
+  comingEvents.replaceChildren(
+    ...listed.slice(0, SUMMARY_LIST).map((item) => summaryEntry(item, item.location ?? "")));
   if (!listed.length) comingEvents.append(element("li", "No events.", "about"));
 }
 
 async function loadSummary() {
   const request = ++summaryRequest;
-  showDates(homeFilters);
-  const period = homePeriods();
+  showDates(summaryFilters);
+  const period = summaryPeriods();
   if (!period || period.emails[1] >= period.emails[2]) {
-    homeReport.hidden = true;
-    homeStatus.textContent = period ? "The first date is after the last." : "Choose a date.";
+    summaryReport.hidden = true;
+    summaryStatus.textContent = period ? "The first date is after the last." : "Choose a date.";
     return;
   }
-  homeStatus.textContent = "Loading…";
+  summaryStatus.textContent = "Loading…";
   // From the first day of any count to the last.
   const days = rangeQuery(period.events[0][1], period.events.at(-1)[2]);
   const action = { type: "email", category: "Action", ...rangeQuery(period.emails[1], period.emails[2]) };
@@ -2601,13 +2672,21 @@ async function loadSummary() {
       [api(`/api/summary?${new URLSearchParams(days)}`), api(`/api/items?${new URLSearchParams(action)}`)]);
     if (request !== summaryRequest) return;
     renderSummary(summary, needAction.items, period);
-    homeReport.hidden = false;
-    homeStatus.textContent = "";
+    summaryReport.hidden = false;
+    summaryStatus.textContent = "";
   } catch (error) {
     if (request !== summaryRequest) return;
-    homeReport.hidden = true;
-    homeStatus.textContent = `Could not load the summary: ${error.message}`;
+    summaryReport.hidden = true;
+    summaryStatus.textContent = `Could not load the summary: ${error.message}`;
   }
+}
+
+/** The welcome page's sign-in time. A local server has no sign-in, so none is shown. */
+async function loadSignIn() {
+  // The page is only a welcome, so it says nothing if the time cannot be read.
+  const { signedInAt } = await api("/api/me").catch(() => ({}));
+  lastSignIn.hidden = !signedInAt;
+  if (signedInAt) lastSignIn.textContent = `Last sign-in: ${when(signedInAt)}`;
 }
 
 // The Email and Calendar tabs share one list, which shows one type at a time.
@@ -2640,10 +2719,11 @@ function showType(type) {
 }
 
 function navigate() {
-  const pages = ["#email", "#calendar", "#tasks", "#spam", "#assistant", "#approvals", "#control"];
+  const pages = ["#summary", "#email", "#calendar", "#tasks", "#spam", "#assistant", "#approvals", "#control"];
   const page = pages.includes(location.hash) ? location.hash : "#home";
   const listing = page === "#email" || page === "#calendar";
   homePage.hidden = page !== "#home";
+  summaryPage.hidden = page !== "#summary";
   agendaPage.hidden = !listing;
   tasksPage.hidden = page !== "#tasks";
   spamPage.hidden = page !== "#spam";
@@ -2658,7 +2738,8 @@ function navigate() {
   if (listing) showType(page.slice(1));
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
-  if (page === "#home") loadSummary();
+  if (page === "#home") loadSignIn();
+  if (page === "#summary") loadSummary();
   if (page === "#tasks") {
     loadTaskMailboxes();
     loadTasks();
@@ -2785,18 +2866,20 @@ async function loadMailboxes() {
     // The list still works; only the mailbox filter and new events are missing.
     return;
   }
-  const group = mailboxList.querySelector("fieldset");
-  const chosen = group.querySelector(":checked")?.value;
-  const [legend, all] = group.children;
-  group.replaceChildren(legend, all, ...mailboxes.map(({ name, address }) => {
+  const fieldset = mailboxList.querySelector("fieldset");
+  const chosen = fieldset.querySelector(":checked")?.value;
+  const [legend, all] = fieldset.children;
+  const choice = ([value, text]) => {
     const radio = element("input");
-    Object.assign(radio, { type: "radio", name: "mailbox", value: name, autocomplete: "off", checked: name === chosen });
-    const label = element("label", ` ${name} (${address})`);
+    Object.assign(radio, { type: "radio", name: "mailbox", value, autocomplete: "off", checked: value === chosen });
+    const label = element("label", ` ${text}`);
     label.prepend(radio);
     return label;
-  }));
-  // The chosen mailbox may have been removed.
-  if (!group.querySelector(":checked")) all.control.checked = true;
+  };
+  fieldset.replaceChildren(legend, all, ...groupChoices(mailboxes).map(choice),
+    ...mailboxes.map(({ name, address }) => choice([name, `${name} (${address})`])));
+  // The chosen mailbox or group may have been removed.
+  if (!fieldset.querySelector(":checked")) all.control.checked = true;
   renderMailboxFilter();
   renderSpamMailboxes();
   newEvent.disabled = mailboxes.length === 0;
@@ -2892,9 +2975,9 @@ document.querySelector("#reset-filters").addEventListener("click", () => {
   filtersChanged(0);
 });
 filters.addEventListener("submit", (event) => event.preventDefault());
-homeFilters.addEventListener("submit", (event) => event.preventDefault());
-homeFilters.addEventListener("input", () => {
-  showDates(homeFilters);
+summaryFilters.addEventListener("submit", (event) => event.preventDefault());
+summaryFilters.addEventListener("input", () => {
+  showDates(summaryFilters);
   // A date being typed changes with each digit.
   clearTimeout(summaryTyping);
   summaryTyping = setTimeout(loadSummary, 250);
@@ -2948,10 +3031,10 @@ allAction.addEventListener("click", () => {
   showType("email");
   filters.reset();
   categoryList.querySelector('[value="Action"]').checked = true;
-  // The Home page counts emails in Drawer too, so all of them are shown.
+  // The Summary page counts emails in Drawer too, so all of them are shown.
   filters.elements.noDrawer.checked = false;
-  // The same dates as on the Home page.
-  for (const name of ["range", "first", "last"]) filters.elements[name].value = homeFilters.elements[name].value;
+  // The same dates as on the Summary page.
+  for (const name of ["range", "first", "last"]) filters.elements[name].value = summaryFilters.elements[name].value;
   filtersChanged(0);
 });
 newEvent.addEventListener("click", () => eventForm());
@@ -3043,10 +3126,23 @@ addForm.addEventListener("submit", (event) => {
 });
 pullRange.addEventListener("input", () => showDates(pullRange));
 pullRange.addEventListener("submit", (event) => event.preventDefault());
-pullAll.addEventListener("click", async () => {
-  // One request per mailbox, so each shows its own progress and stays within the request time limit.
-  for (const { name } of statuses) await pull(name);
-});
+for (const option of pullMenu.querySelectorAll("button")) {
+  option.addEventListener("click", async () => {
+    pullMenu.hidePopover();
+    const folders = option.dataset.pull.split(" ");
+    // Checked once here, as a later tasks pull would clear the message.
+    if (folders.some((folder) => folder !== "tasks") && !chosenDays(pullRange, false)) {
+      controlStatus.textContent = "Choose the dates to pull emails from.";
+      return;
+    }
+    // One request per mailbox and folder, so each shows its own progress and stays within the request time limit.
+    for (const { name, provider } of statuses) {
+      for (const folder of folders) {
+        if (folder !== "tasks" || provider === "outlook") await pull(name, folder);
+      }
+    }
+  });
+}
 addEventListener("hashchange", navigate);
 selectFailed.addEventListener("change", () => {
   selectedFailed.clear();

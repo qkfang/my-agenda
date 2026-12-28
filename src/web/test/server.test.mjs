@@ -56,11 +56,24 @@ test("when hosted, visitors who are not signed in get only the login screen", as
   assert.equal((await fetch(`${base}/api/actions`, json(base))).status, 401);
 });
 
+test("tells the signed-in user when they signed in", async () => {
+  const base = await start({ hosted: true, allowedUserId: "me" });
+  const me = async (claims) => {
+    const principal = claims && Buffer.from(JSON.stringify({ claims })).toString("base64");
+    const headers = { "x-ms-client-principal-id": "me", ...(principal && { "x-ms-client-principal": principal }) };
+    return (await fetch(`${base}/api/me`, { headers })).json();
+  };
+
+  assert.deepEqual(await me([{ typ: "iat", val: "1798416000" }]), { signedInAt: "2026-12-28T00:00:00.000Z" });
+  assert.deepEqual(await me([]), {});
+  assert.deepEqual(await me(), {});
+});
+
 test("puts every page's file into the app page", async () => {
   const base = await start({ hosted: false });
   const html = await (await fetch(base)).text();
   assert.doesNotMatch(html, /<!-- include /);
-  for (const page of ["home", "agenda", "tasks", "spam", "assistant", "approvals", "control"]) {
+  for (const page of ["home", "summary", "agenda", "tasks", "spam", "assistant", "approvals", "control"]) {
     assert.match(html, new RegExp(`id="${page}-page"`), page);
   }
 });
@@ -195,11 +208,12 @@ test("saves tag colors and forwards mailbox sign-ins only for requests made by t
   const { functionApp, sent } = fake();
   const base = await start({ hosted: false, functionApp });
 
-  for (const path of ["/api/control/colors", "/api/control/connect", "/api/control/connect/finish"]) {
+  for (const path of ["/api/control/colors", "/api/control/connect", "/api/control/connect/finish",
+    "/api/control/group"]) {
     assert.equal((await fetch(base + path, json("https://evil.example"))).status, 403);
     assert.equal((await fetch(base + path, json(base))).status, 200);
   }
-  assert.deepEqual(urls(sent), ["colors", "connect", "connect/finish"]);
+  assert.deepEqual(urls(sent), ["colors", "connect", "connect/finish", "mailboxes"]);
 });
 
 test("serves an email's HTML as a locked-down page, or an empty one without it", async () => {

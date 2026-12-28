@@ -117,6 +117,18 @@ function allowed(request: IncomingMessage, { hosted, allowedUserId }: Options): 
   return /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(request.headers.host ?? "");
 }
 
+/** When the signed-in user signed in: the issue time of the token App Service authentication was given. */
+function signedInAt(request: IncomingMessage): string | undefined {
+  try {
+    const header = String(request.headers["x-ms-client-principal"] ?? "");
+    const { claims } = JSON.parse(Buffer.from(header, "base64").toString("utf8")) as
+      { claims: { typ: string; val: string }[] };
+    return new Date(Number(claims.find(({ typ }) => typ === "iat")?.val) * 1000).toISOString();
+  } catch {
+    return undefined;
+  }
+}
+
 function send(response: ServerResponse, status: number, body: string | Buffer, type: string) {
   response.writeHead(status, { ...SECURITY_HEADERS, "Content-Type": type }).end(body);
 }
@@ -146,7 +158,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
   }
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
-    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/chat"];
+    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/control/group", "/api/chat"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request, url.pathname === "/api/control/triage" ? MAX_AGENT_REQUEST : MAX_REQUEST);
@@ -156,6 +168,7 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
     if (url.pathname === "/api/control/triage") return forward(response, options, "triage", body);
     if (url.pathname === "/api/chat") return forward(response, options, "chat", body);
     if (url.pathname === "/api/control/colors") return forward(response, options, "colors", body);
+    if (url.pathname === "/api/control/group") return forward(response, options, "mailboxes", body);
     if (url.pathname.startsWith("/api/control/connect")) {
       return forward(response, options, url.pathname.slice("/api/control/".length), body);
     }
@@ -165,6 +178,9 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
     return forward(response, options, `pull?${new URLSearchParams({ account: mailbox })}`, body);
   }
   if (request.method !== "GET") return json(response, 405, { error: "That method is not supported." });
+  if (url.pathname === "/api/me") {
+    return json(response, 200, { signedInAt: options.hosted ? signedInAt(request) : undefined });
+  }
   if (url.pathname === "/api/options") {
     const account = new URLSearchParams({ account: url.searchParams.get("mailbox") ?? "" });
     if (url.searchParams.get("tasks") === "true") account.set("tasks", "true");

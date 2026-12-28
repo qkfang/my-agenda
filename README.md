@@ -284,15 +284,15 @@ that account is allowed. **Sign out**, at the right of the top bar, returns you 
 login screen; a local server has no sign-in, so it shows neither. After updating from a
 version without the login screen, run `deploy.ps1` and publish the web app.
 
-The bar at the top switches between [**Home**](#home), **Email**,
+The bar at the top switches between [**Home**](#home), [**Summary**](#summary), **Email**,
 **Calendar**, [**Tasks**](#tasks), [**Spam**](#spam), [**Assistant**](#assistant), [**Approvals**](#action-queue-and-approvals) and **Control plane**. In
-Email and Calendar you can filter by mailbox (the tray icon), search, and open any record. An email
+Email and Calendar you can filter by mailbox or [mailbox group](#mailbox-groups) (the tray icon), search, and open any record. An email
 opens on its **Content** tab, with its sender, recipients and other fields on **Head**;
 an event shows its fields on **Details**. Both have the whole record on a **JSON** tab. Calendar can also show only upcoming events. In Email, point at or click the funnel
 icon at the start of the second row and tick any of **Action**, **Info** and **Clean** to show only emails with
 those [triage labels](#triage). The drawer icon in the same row, **No Drawer**, is on to begin
 with: it leaves out emails in the Drawer folder or label, and its icon is struck through.
-Click it to see them. The Home page's **Show all** button turns it off, to match its
+Click it to see them. The Summary page's **Show all** button turns it off, to match its
 count. The date range (the calendar icon in the second row, after the funnel in Email) offers
 **Any date**, **Today**, **3 days**, **7 days**, **30 days** (the default), **90 days**,
 **120 days**, **240 days** and **Custom dates**: Email looks at the last days and Calendar at the next ones, both including today.
@@ -305,6 +305,15 @@ those furthest in the future last. In Email, each email starts with a tag
 naming its folder or label, such as **Inbox**. Folder tags, and the mailbox tags on emails and
 events, each have their own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
+
+### Mailbox groups
+
+With many mailboxes, put each in a group with the **Group** list on the
+[Control plane](#control-plane): **Focus**, **Spare** or **No group**. The mailbox filters
+of Email, the Calendar **List**, [Tasks](#tasks) and [Spam](#spam) then offer **Focus group**
+and **Spare group**, which show the mail of all the group's mailboxes together. A group is
+offered once it has a mailbox in the list. Grouping only filters what you see: every mailbox
+is still pulled, and nothing in it changes.
 
 ### Telegram
 
@@ -421,8 +430,13 @@ extra is saved, so this also works for emails pulled earlier.
 
 ### Home
 
-The page the app opens on; the **Home** tab and the **My Agenda** title both lead to
-it. It sums up the saved emails and events of all mailboxes for the chosen date range:
+The welcome page the app opens on; the **Home** tab and the **My Agenda** title both lead to
+it. It shows only a welcome and **Last sign-in**, the time you last signed in to the app, in
+your browser's time zone. A local server has no sign-in, so it shows only the welcome.
+
+### Summary
+
+It sums up the saved emails and events of all mailboxes for the chosen date range:
 **Today**, **3 days**, **7 days** (the default), **90 days**, **120 days**, **240 days** or
 **Custom dates**.
 
@@ -494,7 +508,7 @@ keys it needs.
 ### Tasks
 
 Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes, from all their task
-lists. Filter by mailbox, status (open, completed or all) or words in the title and notes.
+lists. Filter by mailbox or group, status (open, completed or all) or words in the title and notes.
 Tick a task to complete it, open it to change or delete it, or add one with **New task**.
 Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (here or
 on the Control plane) reads them again, and the scheduled pull does too. A task that has gone
@@ -509,7 +523,7 @@ mail and calendar work as before. After updating from a version without tasks, r
 ### Spam
 
 Lists the emails saved by **Pull spam** on the Control plane, newest first. You can
-filter by mailbox and label, and open one to read it. Spam is shown only as plain text,
+filter by mailbox or group and label, and open one to read it. Spam is shown only as plain text,
 so nothing in it loads or runs. Ctrl-click and Shift-click select several emails, as in
 the [other lists](#changes-you-can-make).
 
@@ -547,11 +561,15 @@ saved spam and nothing else. Publish the Function App, then deploy it with
 
 It has two tabs: **Mailboxes**, and **Colors** for the [tag colors](#tag-colors).
 **Mailboxes** lists every mailbox, with when it was last fetched
-and whether the latest pull worked. **Pull now** fetches one mailbox straight away, and
-**Pull all** does each in turn. A mailbox shows **Never** until it is pulled
-successfully.
+and whether the latest pull worked. **Pull now** fetches one mailbox straight away. A
+mailbox shows **Never** until it is pulled successfully. **Group** puts it in a
+[mailbox group](#mailbox-groups).
 
-**Pull emails from** sets how far back **Pull now** and **Pull all** read: the last 7,
+The pull icon above the list pulls every mailbox in turn. Its menu has **Pull all** (email,
+calendar, spam and tasks), **Email and calendar**, **Spam** and **Tasks** (Outlook and
+Hotmail only).
+
+**Pull emails from** sets how far back **Pull now** and the pull menu read: the last 7,
 30, 90, 120 or 240 days, or custom dates, by when each email was received. It does not change the
 scheduled pull, which reads the last 7 days, or which events are read. A row shows the
 counts of its latest pull, and nothing already saved is removed by a shorter range. A
@@ -561,7 +579,7 @@ it in pieces.
 **Pull spam** reads a mailbox's spam folder (Outlook: Junk Email) for the same dates and
 saves it to the `spam` container in Cosmos DB. It is kept apart, so spam never appears
 in Email or Home and the email agent does not read it; see it on the [Spam](#spam) tab.
-The scheduled pull and **Pull all** leave spam alone. Outlook
+The scheduled pull leaves spam alone. Outlook
 and Gmail delete old spam themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
@@ -800,7 +818,7 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `POST /api/pull` | Pull all mailboxes, or one with `?account=<name>`; returns counts. An optional body `{"since","before","folder"}` sets which emails to read (UTC times), `"folder":"spam"` pulls only spam and `"folder":"tasks"` only [tasks](#tasks) |
 | `GET /api/snapshot?account=<name>` | Return the mailbox's last successful pull. `account` is optional with one mailbox |
 | `mailScheduledPull` | Pull all mailboxes every 15 minutes, and send [alerts](#telegram) |
-| `GET /api/mailboxes` | List the mailboxes with their last fetch; used by the control plane |
+| `GET`, `POST /api/mailboxes` | List the mailboxes with their group and last fetch, or put one in a [group](#mailbox-groups) (`account`, and `group`: `Focus`, `Spare` or empty); used by the control plane |
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars, or with `&tasks=true` its task lists |
 | `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
@@ -846,15 +864,15 @@ Every query of the saved data, so that the web app and the agents never query Co
 
 | API | Returns |
 | --- | --- |
-| `GET /api/data/items` | A page of 50 emails and events. Filters: `type`, `mailbox`, `q`, `category` (repeatable), `noDrawer`, `upcoming`, `order`, `offset`, and a date range `from`, `to`, `fromDay`, `toDay` |
+| `GET /api/data/items` | A page of 50 emails and events. Filters: `type`, `mailbox`, `group`, `q`, `category` (repeatable), `noDrawer`, `upcoming`, `order`, `offset`, and a date range `from`, `to`, `fromDay`, `toDay` |
 | `GET /api/data/items/<email or calendar>/<id>` | One saved item, or its copy in the archive if deleted |
 | `GET /api/data/summary?from=&to=&fromDay=&toDay=` | The emails and events of those days, and email totals by label |
 | `POST /api/data/emails/search` | Emails matching an [agent filter](#agent-input), as summaries; `offset` and `limit` page them |
 | `GET /api/data/events` | Calendar events, by `since` (now by default), `before`, `search` and `limit` (up to 50) |
-| `GET /api/data/spam`, `GET /api/data/spam/<id>` | A page of pulled spam, filtered by `mailbox` and `label`; or one of them in full |
-| `GET /api/data/tasks`, `GET /api/data/tasks/<id>` | A page of tasks, filtered by `mailbox`, `status` (`open` by default, `completed` or `all`) and `q`; or one of them in full |
+| `GET /api/data/spam`, `GET /api/data/spam/<id>` | A page of pulled spam, filtered by `mailbox`, `group` and `label`; or one of them in full |
+| `GET /api/data/tasks`, `GET /api/data/tasks/<id>` | A page of tasks, filtered by `mailbox`, `group`, `status` (`open` by default, `completed` or `all`) and `q`; or one of them in full |
 | `POST /api/data/spam/search` | The ID and subject of all spam matching `ids`, `mailbox` and `unlabelledOnly` |
-| `GET /api/data/mailboxes` | The mailboxes that have saved items |
+| `GET /api/data/mailboxes` | The mailboxes that have saved items, with their group |
 | `GET /api/data/status` | Every mailbox with its last fetch and error |
 | `GET /api/data/approvals` | Changes waiting for review, failed ones, and recent ones |
 | `GET /api/data/colors` | The tag colors |
@@ -1070,7 +1088,7 @@ A pull creates new items, rewrites changed ones and leaves the rest untouched.
 A pull never deletes items, so an event removed in your calendar app stays in Cosmos DB,
 with the category **Orphan** added to say it is no longer there. Only events that have not
 ended are checked, as a pull does not read past ones. An event moved beyond the next 30 days
-is updated, not marked, and one that reappears loses the label at the next pull. The Home page
+is updated, not marked, and one that reappears loses the label at the next pull. The Summary page
 leaves orphans out. Delete an orphan to remove its record; nothing in the mailbox changes.
 Deleting in the web app is a soft delete: the item moves from `events` to `archive`
 (same partition key), with `itemId` (its old `id`), `archivedFrom` (the container it was
@@ -1085,7 +1103,8 @@ The `config` container holds one item per mailbox (`id` is its name, partition k
 `lastFetchedAt` (last successful pull), `lastAttemptAt`, `lastError`, and the
 `emails` and `events` counts, and a `spam` object with the same for the last spam pull.
 It also holds one item of type `account` for each mailbox:
-`provider`, `clientId` and `addedAt`, and the `address` if added from the Control plane.
+`provider`, `clientId` and `addedAt`, the `address` if added from the Control plane, and
+the `group` if it is in one.
 The item `colors` of type `settings` holds the web app's [tag colors](#tag-colors).
 
 The `chats` container holds the [assistant](#assistant) chats (partition key `/type` is

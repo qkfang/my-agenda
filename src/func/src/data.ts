@@ -1,5 +1,6 @@
 // The data APIs: every query of Cosmos DB that the web app and the agents need, so none of them
 // reads the database itself. They change nothing, beyond saving the default colors the first time.
+import { parseGroup } from "./accounts.js";
 import { invalid } from "./actions.js";
 import { parseTriage } from "./agent.js";
 import type { EmailFilter } from "./agent.js";
@@ -45,8 +46,8 @@ export interface DataDependencies {
   data(): DataStore;
   /** The configured tag colors. */
   colors(): Promise<object>;
-  /** Every configured mailbox, with how its last pull went. */
-  status(): Promise<object[]>;
+  /** Every configured mailbox, with its group and how its last pull went. */
+  status(): Promise<{ name: string; group?: string | undefined }[]>;
 }
 
 export interface DataRequest {
@@ -88,6 +89,15 @@ function taskStore({ data }: DataDependencies) {
 const page = (items: object[], { offset, limit }: { offset: number; limit: number }) =>
   ({ items, next: items.length === limit ? offset + limit : null });
 
+/** A list's filter, with the "group" asked for as the names of its mailboxes. */
+async function grouped<T extends object>(filter: T, query: URLSearchParams, { status }: DataDependencies) {
+  const asked = query.get("group");
+  if (!asked) return filter;
+  const group = parseGroup(asked);
+  const mailboxes = (await status()).filter((mailbox) => mailbox.group === group).map(({ name }) => name);
+  return { ...filter, mailboxes };
+}
+
 async function search({ path, body }: DataRequest, dependencies: DataDependencies): Promise<object> {
   if (path === "emails/search") {
     const { filter, offset, limit } = parseSearch("triage", body);
@@ -122,8 +132,13 @@ export async function readData(request: DataRequest, dependencies: DataDependenc
       return dependencies.colors();
     case "status":
       return dependencies.status();
-    case "mailboxes":
-      return dependencies.data().mailboxes();
+    case "mailboxes": {
+      const [saved, configured] = await Promise.all([dependencies.data().mailboxes(), dependencies.status()]);
+      return (saved as { name: string }[]).map((mailbox) => {
+        const group = configured.find(({ name }) => name === mailbox.name)?.group;
+        return { ...mailbox, ...(group && { group }) };
+      });
+    }
     case "approvals":
       return dependencies.data().approvals();
     case "summary": {
@@ -132,17 +147,17 @@ export async function readData(request: DataRequest, dependencies: DataDependenc
       return dependencies.data().summary(range, TRIAGE_LABELS);
     }
     case "items": {
-      const filter = parseFilter(query);
+      const filter = await grouped(parseFilter(query), query, dependencies);
       return page(await dependencies.data().list(filter), filter);
     }
     case "events":
       return { items: await dependencies.data().searchEvents(parseEventSearch(query)) };
     case "tasks": {
-      const filter = parseTaskFilter(query);
+      const filter = await grouped(parseTaskFilter(query), query, dependencies);
       return page(await taskStore(dependencies).list(filter), filter);
     }
     case "spam": {
-      const filter = parseSpamFilter(query);
+      const filter = await grouped(parseSpamFilter(query), query, dependencies);
       return page(await spamStore(dependencies).list(filter), filter);
     }
     default:
