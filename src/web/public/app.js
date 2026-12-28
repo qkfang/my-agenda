@@ -2278,7 +2278,10 @@ function renderCard(entry) {
     ? draftDetails(action.draft)
     : [
       element("p", action.event ? eventSummary(action.event) : target.subject),
-      ...(action.action === "create" ? [placeLine("Calendar", target.mailbox, "calendars", action.calendarId)] : []),
+      ...(action.action === "create" && action.type === "calendar"
+        ? [placeLine("Calendar", target.mailbox, "calendars", action.calendarId)] : []),
+      ...(action.task
+        ? [element("p", taskSummary({ ...action.task, title: undefined, list: action.list }), "about")] : []),
     ];
   const state = element("div", undefined, "row");
   state.append(entryControls(entry));
@@ -2371,7 +2374,7 @@ async function followChat(id, request) {
       if (!shown || !chat.running) renderChat(chat);
       shown = true;
       if (!chat.running) {
-        // An event added without approval is not in the lists yet.
+        // An event added without approval is not in the lists yet. The Tasks tab loads when it is opened.
         if (waited && chat.messages.at(-1)?.actions.some(({ status }) => status === "done")) load();
         break;
       }

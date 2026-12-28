@@ -337,8 +337,8 @@ To disconnect, run `.\script\register-telegram.ps1 -Off`. The assistant takes ti
 
 **Chat with the assistant.** Ask it anything you can ask on the [Assistant](#assistant)
 tab; the conversation is listed there too. Send `/new` to start a new one. Use Telegram's
-**Reply** on an alert to ask about it. New calendar events are added at once; other changes
-it proposes are approved in the web app. It reads text messages only.
+**Reply** on an alert to ask about it. New calendar events and tasks are added at once; other
+changes it proposes are approved in the web app. It reads text messages only.
 
 **Alerts.** The bot also messages you by itself:
 
@@ -453,14 +453,16 @@ without running scripts or signing in, and some sites block automated readers; i
 says so, and you can paste the text instead.
 
 It adds a **calendar event** without attendees, once or [repeating](#repeating-events), in a
-mailbox's default calendar unless you name another, **at once without your approval**. It is
-still recorded in the [action queue](#action-queue-and-approvals) and shown under the reply;
-to undo it, delete the event on the Calendar tab.
+mailbox's default calendar unless you name another, and a [task](#tasks), **at once without
+your approval**. Each is still recorded in the [action queue](#action-queue-and-approvals) and
+shown under the reply; to undo it, delete the event on the Calendar tab or the task on the
+Tasks tab.
 
-It can propose **email drafts** and [task](#tasks) changes. Each appears under its reply with
-**Approve** and **Reject**, and also on the [Approvals](#action-queue-and-approvals) tab.
-Nothing happens until you approve. An approved draft is saved in the mailbox's Drafts
-folder, for you to check and send from your mail app; nothing is ever sent.
+It can propose **email drafts**, and changing, completing, reopening or deleting a task. Each
+appears under its reply with **Approve** and **Reject**, and also on the
+[Approvals](#action-queue-and-approvals) tab. Nothing happens until you approve. An approved
+draft is saved in the mailbox's Drafts folder, for you to check and send from your mail app;
+nothing is ever sent.
 
 Times are read in your browser's time zone. Enter sends a message and Shift+Enter starts a
 new line.
@@ -475,9 +477,9 @@ Explorer in the portal).
 
 - The agent only holds the keys of the `mailProposals` and `mailMessages` functions, so it
   cannot approve its own proposals, even if an email it reads tries to instruct it. New
-  events are the exception: the Function App approves them, so an email that fools the agent
-  could add one. The second key only sends messages to your own [Telegram](#telegram). Read a
-  draft and its recipients before you approve it.
+  events and tasks are the exception: the Function App approves them, so an email that fools
+  the agent could add one. The second key only sends messages to your own
+  [Telegram](#telegram). Read a draft and its recipients before you approve it.
 - Email content that the agent reads is sent to GitHub Copilot, and anyone who may call
   agents in the Foundry project can ask it about your mail.
 
@@ -678,7 +680,7 @@ the approved ones.
 | From | Approval | Carried out by |
 | --- | --- | --- |
 | Web app, or the `change_mailbox` [MCP tool](#mcp-server) | Automatic; saved with `immediate: true` | The API call that added it, at once |
-| The [assistant](#assistant), for a new calendar event (`requestedBy` is `assistant-agent`) | Automatic; saved with `immediate: true` | The API call that added it, at once |
+| The [assistant](#assistant), for a new calendar event or task (`requestedBy` is `assistant-agent`) | Automatic; saved with `immediate: true` | The API call that added it, at once |
 | Any other change from an agent | Waits on the **Approvals** tab until you approve or reject it | The change feed trigger |
 
 The Approvals tab also has a **Failed** section, with the latest 50 failed actions and
@@ -802,7 +804,7 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `GET /api/options?account=<name>` | List the mailbox's folders and writable calendars, or with `&tasks=true` its task lists |
 | `GET /api/body?account=<name>&id=<message ID>` | An email's HTML with inline images embedded; used by the web app |
 | `POST /api/actions` | Queue one change as `immediate` and carry it out; used by the web app |
-| `POST /api/proposals` | Queue one change for review; used by agents. The assistant's new events are [carried out at once](#action-queue-and-approvals) |
+| `POST /api/proposals` | Queue one change for review; used by agents. The assistant's new events and tasks are [carried out at once](#action-queue-and-approvals) |
 | `POST /api/decisions` | Approve or reject a proposed change, or retry or clear a failed one (`id`, `decision`) |
 | `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
 | `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"spam"` checks spam; returns its run ID at once |

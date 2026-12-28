@@ -110,10 +110,11 @@ async function describe(action: Action, { items, spam, tasks }: Items): Promise<
   };
 }
 
-/** A new event from the assistant has no attendees and was asked for in its chat, so it needs no review. */
+/** A new event or task from the assistant involves no one else and was asked for in its chat, so it needs no review. */
 function autoApproved(action: Action, requester: Requester) {
   if (requester.source === "web") return true;
-  return requester.requestedBy === "assistant-agent" && action.type === "calendar" && action.action === "create";
+  return requester.requestedBy === "assistant-agent" && action.action === "create" &&
+    (action.type === "calendar" || action.type === "task");
 }
 
 export async function enqueue(

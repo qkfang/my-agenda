@@ -1,5 +1,5 @@
 """Tools that reach the Function App: proposing changes, which the user approves before anything happens
-except for new calendar events, and messaging the user's phone."""
+except for new calendar events and tasks, and messaging the user's phone."""
 
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -42,9 +42,9 @@ async def propose(action: dict) -> dict:
         return {"error": error}
     status = (reply.get("action") or {}).get("status")
     if status == "done":
-        return {"status": "Saved to the calendar. It needed no approval."}
+        return {"status": "Saved. It needed no approval."}
     if status in ("approved", "running"):
-        return {"status": "Approved without the user. It will be saved to the calendar shortly."}
+        return {"status": "Approved without the user. It will be saved shortly."}
     return {"status": "Waiting for the user's approval. Nothing has changed yet."}
 
 
@@ -116,7 +116,8 @@ async def change_task(
     importance: Annotated[str, "low, normal or high"] = "",
     list_name: Annotated[str, "Only for create: a task list's name; empty for the default list"] = "",
 ) -> dict:
-    """Propose creating, changing, completing, reopening or deleting a task, for the user to approve.
+    """Create a task, which is saved at once, or propose changing, completing, reopening or deleting one,
+    for the user to approve.
 
     For update, give only what changes."""
     task = {key: value for key, value in
