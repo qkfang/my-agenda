@@ -601,6 +601,25 @@ function mailboxAgentMenu(name) {
   return [trigger, menu];
 }
 
+/** A mailbox's own pull button, with the same menu as the one above the list. */
+function mailboxPullMenu(mailbox) {
+  const menu = pullMenu.cloneNode(true);
+  menu.id = `mailbox-pull-${mailbox.name}`;
+  menu.querySelector('[data-pull="tasks"]').disabled = mailbox.provider !== "outlook";
+  for (const option of menu.querySelectorAll("button")) {
+    option.addEventListener("click", () => {
+      menu.hidePopover();
+      pullChosen(option.dataset.pull, [mailbox]);
+    });
+  }
+  const trigger = pullButton.cloneNode(true);
+  trigger.removeAttribute("id");
+  trigger.setAttribute("popovertarget", menu.id);
+  trigger.setAttribute("aria-label", `Pull ${mailbox.name}`);
+  trigger.disabled = pulling.has(mailbox.name);
+  return [trigger, menu];
+}
+
 // Microsoft To Do tasks have their own list too.
 let tasksNext = null;
 let tasksRequest = 0;
@@ -933,7 +952,7 @@ async function loadSpam(offset = 0) {
     spamNext = page.next;
     spamMore.hidden = spamNext === null;
     spamStatus.textContent = spamItems.size ? `${spamItems.size} shown`
-      : "No spam here. Use Pull spam on the Control plane to fetch some.";
+      : "No spam here. Choose Spam in a pull menu on the Control plane to fetch some.";
   } catch (error) {
     if (request !== spamRequest) return;
     spamStatus.textContent = `Could not load: ${error.message}`;
@@ -1870,22 +1889,7 @@ function mailboxRow({ name, address, provider, group, lastFetchedAt, lastError, 
 
   const action = element("td");
   const buttons = element("div", undefined, "row");
-  const run = button("Pull now", () => pull(name));
-  run.disabled = pulling.has(name);
-  run.setAttribute("aria-label", `Pull ${name} now`);
-  const runSpam = button("Pull spam", () => pull(name, "spam"));
-  runSpam.disabled = pulling.has(name);
-  runSpam.title = "Read the spam or junk folder for the chosen dates, apart from your other email";
-  runSpam.setAttribute("aria-label", `Pull spam from ${name}`);
-  buttons.append(run, runSpam);
-  // Tasks are Microsoft To Do, for Outlook and Hotmail accounts.
-  if (provider === "outlook") {
-    const runTasks = button("Pull tasks", () => pull(name, "tasks"));
-    runTasks.disabled = pulling.has(name);
-    runTasks.setAttribute("aria-label", `Pull tasks from ${name}`);
-    buttons.append(runTasks);
-  }
-  buttons.append(...mailboxAgentMenu(name));
+  buttons.append(...mailboxPullMenu({ name, provider }), ...mailboxAgentMenu(name));
   const connect = button("Sign in", () => signIn({ account: name }));
   connect.title = "Sign in to this mailbox, or renew its sign-in";
   connect.setAttribute("aria-label", `Sign in to ${name}`);
@@ -2003,6 +2007,22 @@ async function pull(name, folder = "inbox") {
   if (folder !== "inbox") return;
   load();
   loadMailboxes();
+}
+
+/** Pulls from each of these mailboxes what a pull menu's choice lists, such as "inbox spam". */
+async function pullChosen(choice, accounts) {
+  const folders = choice.split(" ");
+  // Checked once here, as a later tasks pull would clear the message.
+  if (folders.some((folder) => folder !== "tasks") && !chosenDays(pullRange, false)) {
+    controlStatus.textContent = "Choose the dates to pull emails from.";
+    return;
+  }
+  // One request per mailbox and folder, so each shows its own progress and stays within the request time limit.
+  for (const { name, provider } of accounts) {
+    for (const folder of folders) {
+      if (folder !== "tasks" || provider === "outlook") await pull(name, folder);
+    }
+  }
 }
 
 const ACTION_TITLES = {
@@ -3127,20 +3147,9 @@ addForm.addEventListener("submit", (event) => {
 pullRange.addEventListener("input", () => showDates(pullRange));
 pullRange.addEventListener("submit", (event) => event.preventDefault());
 for (const option of pullMenu.querySelectorAll("button")) {
-  option.addEventListener("click", async () => {
+  option.addEventListener("click", () => {
     pullMenu.hidePopover();
-    const folders = option.dataset.pull.split(" ");
-    // Checked once here, as a later tasks pull would clear the message.
-    if (folders.some((folder) => folder !== "tasks") && !chosenDays(pullRange, false)) {
-      controlStatus.textContent = "Choose the dates to pull emails from.";
-      return;
-    }
-    // One request per mailbox and folder, so each shows its own progress and stays within the request time limit.
-    for (const { name, provider } of statuses) {
-      for (const folder of folders) {
-        if (folder !== "tasks" || provider === "outlook") await pull(name, folder);
-      }
-    }
+    pullChosen(option.dataset.pull, statuses);
   });
 }
 addEventListener("hashchange", navigate);

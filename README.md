@@ -510,8 +510,8 @@ keys it needs.
 Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes, from all their task
 lists. Filter by mailbox or group, status (open, completed or all) or words in the title and notes.
 Tick a task to complete it, open it to change or delete it, or add one with **New task**.
-Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (here or
-on the Control plane) reads them again, and the scheduled pull does too. A task that has gone
+Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (or
+**Tasks** in a pull menu on the Control plane) reads them again, and the scheduled pull does too. A task that has gone
 from To Do moves to the `archive` container. Microsoft 365 and Gmail mailboxes have no tasks
 here.
 
@@ -522,7 +522,7 @@ mail and calendar work as before. After updating from a version without tasks, r
 
 ### Spam
 
-Lists the emails saved by **Pull spam** on the Control plane, newest first. You can
+Lists the emails saved by **Spam** pulls on the Control plane, newest first. You can
 filter by mailbox or group and label, and open one to read it. Spam is shown only as plain text,
 so nothing in it loads or runs. Ctrl-click and Shift-click select several emails, as in
 the [other lists](#changes-you-can-make).
@@ -561,22 +561,21 @@ saved spam and nothing else. Publish the Function App, then deploy it with
 
 It has two tabs: **Mailboxes**, and **Colors** for the [tag colors](#tag-colors).
 **Mailboxes** lists every mailbox, with when it was last fetched
-and whether the latest pull worked. **Pull now** fetches one mailbox straight away. A
-mailbox shows **Never** until it is pulled successfully. **Group** puts it in a
-[mailbox group](#mailbox-groups).
+and whether the latest pull worked. A mailbox shows **Never** until it is pulled
+successfully. **Group** puts it in a [mailbox group](#mailbox-groups).
 
-The pull icon above the list pulls every mailbox in turn. Its menu has **Pull all** (email,
-calendar, spam and tasks), **Email and calendar**, **Spam** and **Tasks** (Outlook and
-Hotmail only).
+The pull icon on a mailbox's row fetches that mailbox straight away, and the one above the
+list pulls every mailbox in turn. Both have the same menu: **Pull all** (email, calendar,
+spam and tasks), **Email and calendar**, **Spam** and **Tasks** (Outlook and Hotmail only).
 
-**Pull emails from** sets how far back **Pull now** and the pull menu read: the last 7,
+**Pull emails from** sets how far back the pull menus read: the last 7,
 30, 90, 120 or 240 days, or custom dates, by when each email was received. It does not change the
 scheduled pull, which reads the last 7 days, or which events are read. A row shows the
 counts of its latest pull, and nothing already saved is removed by a shorter range. A
 very long range can outlast the request, or pass the limit of 5,000 Outlook emails; pull
 it in pieces.
 
-**Pull spam** reads a mailbox's spam folder (Outlook: Junk Email) for the same dates and
+**Spam** in a pull menu reads the spam folder (Outlook: Junk Email) for the same dates and
 saves it to the `spam` container in Cosmos DB. It is kept apart, so spam never appears
 in Email or Home and the email agent does not read it; see it on the [Spam](#spam) tab.
 The scheduled pull leaves spam alone. Outlook
