@@ -9,3 +9,55 @@ local.settings.json
 __pycache__/
 __azurite*
 .azurite/
+
+# Environment files
+!.env.example
+
+# Local app config and secrets
+appsettings.*.json
+!appsettings.template.json
+*.local.json
+secrets.json
+*.pfx
+*.pem
+*.key
+*.publishsettings
+
+# Python
+*.py[cod]
+venv/
+env/
+*.egg-info/
+.python_packages/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Node
+.next/
+.npm/
+.pnpm-store/
+.yarn/cache/
+*.tsbuildinfo
+npm-debug.log*
+yarn-error.log*
+coverage/
+
+# .NET
+bin/
+obj/
+packages/
+*.nupkg
+*.snupkg
+.vs/
+*.user
+*.suo
+TestResults/
+
+# Build output and logs
+build/
+out/
+publish/
+*.log

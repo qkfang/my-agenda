@@ -42,6 +42,8 @@ pull.
 | `deploy` | Scripts that create the Azure resources and publish the apps and the agent |
 | `.github/workflows` | [GitHub Actions](#deploy-with-github-actions) that run those scripts |
 | `script` | Registration scripts, and `run.ps1`, which runs the web app on your computer |
+| `.sdlc` | Project settings in `config.json` |
+| `docs/sdlc` | [Project rules](docs/sdlc/rules.md) |
 
 ## Set up
 

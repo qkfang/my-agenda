@@ -48,6 +48,9 @@ test("when hosted, visitors who are not signed in get only the login screen", as
   assert.equal(login.status, 200);
   assert.match(await login.text(), /href="\/\.auth\/login\/aad\?/);
   assert.equal((await fetch(`${base}/style.css`)).status, 200);
+  // Without its own icon, Android Chrome offers only a shortcut, not an install.
+  const icon = await fetch(`${base}/favicon.svg`);
+  assert.deepEqual([icon.status, icon.headers.get("content-type")], [200, "image/svg+xml"]);
 
   for (const path of ["/app.js", "/calendar.js", "/api/items", `/api/items/email/${id}`, "/api/mailboxes",
     "/api/approvals", "/api/control/mailboxes", "/api/options?mailbox=home", "/constructor"]) {

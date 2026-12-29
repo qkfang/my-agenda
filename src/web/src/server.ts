@@ -8,11 +8,13 @@ const FILES: Record<string, [file: string, type: string]> = {
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/calendar.js": ["calendar.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
+  "/favicon.svg": ["favicon.svg", "image/svg+xml"],
 };
 // All that is served when no one is signed in.
 const LOGIN_FILES: typeof FILES = {
   "/": ["login.html", "text/html; charset=utf-8"],
   "/style.css": FILES["/style.css"]!,
+  "/favicon.svg": FILES["/favicon.svg"]!,
 };
 // Read by the Function App's data APIs, which have the same paths under "data/".
 const DATA =

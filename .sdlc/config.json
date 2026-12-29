@@ -1,0 +1,22 @@
+{
+  "$schema": "./config.schema.json",
+  "project": {
+    "name": "my-agenda",
+    "abbr": "myag",
+    "description": "Pulls emails and calendar events from several mailboxes into Azure Cosmos DB and shows them in a private web app."
+  },
+  "components": ["assistant-agent", "email-agent", "func", "spam-agent", "web"],
+  "environmentMode": "single",
+  "defaultEnvironment": "dev",
+  "environments": {
+    "dev": {
+      "resourceGroup": "rg-my-agenda",
+      "location": "australiaeast",
+      "variables": {}
+    }
+  },
+  "variables": {
+    "AZURE_SERVICE_PRINCIPAL": "sp-github-01",
+    "AZURE_CREDENTIALS_KEYVAULT": "/subscriptions/ec393ab8-9125-4b62-9772-2588207ebc95/resourceGroups/rg-my-common/providers/Microsoft.KeyVault/vaults/kv-mcm"
+  }
+}
