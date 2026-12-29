@@ -2,8 +2,14 @@
 <div class="split">
   <section id="tasks-list" aria-labelledby="tasks-title">
     <div class="row">
+      <button type="button" class="side-toggle" popovertarget="side" aria-label="Navigation">☰</button>
       <h2 id="tasks-title">Tasks</h2>
+      <span class="layouts" role="group" aria-label="Layout">
+        <button type="button" data-layout="list">List</button>
+        <button type="button" data-layout="grid">Grid</button>
+      </span>
       <form id="task-filters">
+        <input name="tag" type="hidden">
         <select name="mailbox" aria-label="Mailbox">
           <option value="">All mailboxes</option>
         </select>
@@ -16,11 +22,35 @@
       </form>
     </div>
     <div class="row">
+      <label><input class="select-all" type="checkbox" aria-label="Select all shown tasks" disabled> Select all</label>
       <button id="task-new" type="button" disabled>New task</button>
       <button id="tasks-pull" type="button" disabled>Pull tasks</button>
     </div>
+    <div id="task-bulk" class="bulk" role="group" aria-label="Actions for selected tasks" hidden>
+      <span id="task-count"></span>
+      <span class="bulk-tags">
+        <input maxlength="200" size="14" placeholder="Tags" aria-label="Tags" autocomplete="off">
+        <button type="button" data-tags="add">Add tag</button>
+        <button type="button" data-tags="remove">Remove tag</button>
+      </span>
+      <button id="task-delete" class="danger" type="button">Delete</button>
+      <select id="task-bulk-done" aria-label="Done or reopen">
+        <option value="">Keep status</option>
+        <option value="true">Done</option>
+        <option value="false">Reopen</option>
+      </select>
+      <select id="task-bulk-importance" aria-label="Change importance">
+        <option value="">Keep importance</option>
+        <option value="low">Low</option>
+        <option value="normal">Normal</option>
+        <option value="high">High</option>
+      </select>
+      <button id="task-apply" type="button">Apply</button>
+    </div>
+    <p id="task-bulk-status" role="status"></p>
     <p id="tasks-status" role="status"></p>
     <ul id="task-items"></ul>
+    <div id="task-grid" class="grid" hidden></div>
     <button id="tasks-more" type="button" hidden>Load more</button>
   </section>
   <article id="task-detail" aria-label="Task" hidden></article>

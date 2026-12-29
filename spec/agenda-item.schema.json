@@ -39,6 +39,12 @@
     "agent": {
       "$ref": "#/$defs/agentReview",
       "description": "How the email agent judged the email. Only on emails it has labelled."
+    },
+    "tags": {
+      "type": "array",
+      "maxItems": 20,
+      "items": { "type": "string", "minLength": 1, "maxLength": 50, "pattern": "^[^,]+$" },
+      "description": "The app's own tags, each once ignoring letter case. Not saved in the mailbox; pulls keep them."
     }
   },
   "allOf": [

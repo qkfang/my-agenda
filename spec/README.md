@@ -35,6 +35,9 @@
   with its decision, reasoning, the label and the hosted agent session. The Function App writes it
   (`src/func/src/actions.ts`); pulls keep it. It stays if you later change the
   email's labels, and a new review replaces it.
+- `tags` are the app's own, on items of any container. The Function App writes them
+  (`src/func/src/tags.ts`); pulls, actions and moves out of `spam` keep them, and the archive
+  keeps those an item had.
 - A pull adds `Orphan` to `data.categories` of a saved event that has gone from its
   calendar (`markOrphans` in `src/func/src/items.ts`). Deleting an orphan changes nothing in
   the mailbox.

@@ -7,6 +7,7 @@ const FILES: Record<string, [file: string, type: string]> = {
   "/": ["index.html", "text/html; charset=utf-8"],
   "/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/calendar.js": ["calendar.js", "text/javascript; charset=utf-8"],
+  "/grid.js": ["grid.js", "text/javascript; charset=utf-8"],
   "/style.css": ["style.css", "text/css; charset=utf-8"],
   "/favicon.svg": ["favicon.svg", "image/svg+xml"],
 };
@@ -18,7 +19,7 @@ const LOGIN_FILES: typeof FILES = {
 };
 // Read by the Function App's data APIs, which have the same paths under "data/".
 const DATA =
-  /^\/api\/((?:colors|mailboxes|summary|approvals|items|spam|tasks)|items\/(?:email|calendar)\/[0-9a-f]{64}|(?:spam|tasks)\/[0-9a-f]{64})$/;
+  /^\/api\/((?:colors|mailboxes|summary|approvals|items|spam|tasks)|facets\/(?:items|spam|tasks)|items\/(?:email|calendar)\/[0-9a-f]{64}|(?:spam|tasks)\/[0-9a-f]{64})$/;
 const SECURITY_HEADERS = {
   "Cache-Control": "no-store",
   "Content-Security-Policy": "default-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -160,7 +161,8 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
   }
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
-    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/control/group", "/api/chat"];
+    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/control/group", "/api/chat",
+    "/api/tags", "/api/spam-labels"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request, url.pathname === "/api/control/triage" ? MAX_AGENT_REQUEST : MAX_REQUEST);
@@ -169,6 +171,8 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
     if (url.pathname === "/api/decisions") return forward(response, options, "decisions", body);
     if (url.pathname === "/api/control/triage") return forward(response, options, "triage", body);
     if (url.pathname === "/api/chat") return forward(response, options, "chat", body);
+    if (url.pathname === "/api/tags") return forward(response, options, "tags", body);
+    if (url.pathname === "/api/spam-labels") return forward(response, options, "spam-labels", body);
     if (url.pathname === "/api/control/colors") return forward(response, options, "colors", body);
     if (url.pathname === "/api/control/group") return forward(response, options, "mailboxes", body);
     if (url.pathname.startsWith("/api/control/connect")) {

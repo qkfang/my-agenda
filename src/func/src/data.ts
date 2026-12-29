@@ -5,9 +5,12 @@ import { invalid } from "./actions.js";
 import { parseTriage } from "./agent.js";
 import type { EmailFilter } from "./agent.js";
 import { IntegrationError } from "./errors.js";
-import { TRIAGE_LABELS } from "./items.js";
-import { parseEventSearch, parseFilter, parseRange, parseSpamFilter, parseTaskFilter } from "./queries.js";
+import { mergeTags, TRIAGE_LABELS } from "./items.js";
+import { NO_CATEGORY, parseEventSearch, parseFilter, parseRange, parseSpamFilter, parseTaskFilter } from "./queries.js";
 import type { EmailSearch, EventSearch, Filter, Range, SpamFilter, TaskFilter } from "./queries.js";
+
+/** What the navigation counts of one saved item. */
+export type FacetRow = { type?: string; folder?: string; categories?: string[]; tags?: string[]; label?: string };
 
 export interface Summary {
   /** The date and categories of each email received in the range. */
@@ -22,18 +25,21 @@ export interface DataStore {
   /** The spam pulled on request, kept apart from the agenda. Missing when there is no spam container. */
   spam?: {
     list(filter: SpamFilter): Promise<object[]>;
+    facets(filter: SpamFilter): Promise<FacetRow[]>;
     get(id: string): Promise<object | undefined>;
     search(filter: EmailFilter): Promise<object[]>;
   };
   /** Microsoft To Do tasks. Missing when there is no tasks container. */
   tasks?: {
     list(filter: TaskFilter): Promise<object[]>;
+    facets(filter: TaskFilter): Promise<FacetRow[]>;
     get(id: string): Promise<object | undefined>;
   };
   summary(range: Range, labels: string[]): Promise<Summary>;
   /** The mailboxes that have saved items. */
   mailboxes(): Promise<object[]>;
   list(filter: Filter): Promise<object[]>;
+  facets(filter: Filter): Promise<FacetRow[]>;
   /** A saved item, or else its latest copy in the archive. */
   get(id: string, type: string): Promise<object | undefined>;
   searchEmails(search: EmailSearch): Promise<object[]>;
@@ -88,6 +94,48 @@ function taskStore({ data }: DataDependencies) {
 
 const page = (items: object[], { offset, limit }: { offset: number; limit: number }) =>
   ({ items, next: items.length === limit ? offset + limit : null });
+
+/** How many times each name appears, ignoring case, in name order. */
+function counted(names: string[]) {
+  const all = names.map((name) => name.toLowerCase());
+  return mergeTags(names).sort((a, b) => a.localeCompare(b))
+    .map((name) => ({ name, count: all.filter((each) => each === name.toLowerCase()).length }));
+}
+
+const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+const tagged = (tag: string | undefined) => (row: FacetRow) => !tag || Boolean(row.tags?.some((each) => same(each, tag)));
+const isDrawer = (folder: string) => folder.split("/").at(-1)!.toLowerCase() === "drawer";
+const triaged = (row: FacetRow, label: string) => Boolean(row.categories?.some((each) => same(each, label)));
+const inCategory = (row: FacetRow, category: string) => category === NO_CATEGORY
+  ? row.type !== "calendar" && !TRIAGE_LABELS.some((label) => triaged(row, label)) : triaged(row, category);
+
+/** Each count is of what choosing that entry would show, with the list's other filters. */
+export function itemFacets({ type, folder, categories, tag, noDrawer }: Filter, rows: FacetRow[]) {
+  const email = type !== "calendar";
+  // Events have no folder or category, so they count only towards tags.
+  const isEmail = (row: FacetRow) => row.type !== "calendar";
+  const folderOf = (row: FacetRow) => row.folder ?? "Inbox";
+  const inFolder = (row: FacetRow) => folder ? isEmail(row) && same(folderOf(row), folder)
+    : !noDrawer || !isDrawer(folderOf(row));
+  const chosen = (row: FacetRow) => !categories || categories.some((category) => inCategory(row, category));
+  const emails = rows.filter(isEmail);
+  const others = emails.filter((row) => inFolder(row) && tagged(tag)(row));
+  return {
+    folders: email ? counted(emails.filter((row) => chosen(row) && tagged(tag)(row)).map(folderOf)) : [],
+    categories: email ? [...TRIAGE_LABELS, NO_CATEGORY]
+      .map((name) => ({ name, count: others.filter((row) => inCategory(row, name)).length })) : [],
+    tags: counted(rows.filter((row) => inFolder(row) && chosen(row)).flatMap((row) => mergeTags(row.tags))),
+  };
+}
+
+export function spamFacets({ label, tag }: SpamFilter, rows: FacetRow[]) {
+  const labelled = (row: FacetRow, name: string) => (row.label ?? "none") === name;
+  return {
+    labels: ["Spam", "Normal", "none"]
+      .map((name) => ({ name, count: rows.filter((row) => labelled(row, name) && tagged(tag)(row)).length })),
+    tags: counted(rows.filter((row) => !label || labelled(row, label)).flatMap((row) => mergeTags(row.tags))),
+  };
+}
 
 /** A list's filter, with the "group" asked for as the names of its mailboxes. */
 async function grouped<T extends object>(filter: T, query: URLSearchParams, { status }: DataDependencies) {
@@ -149,6 +197,19 @@ export async function readData(request: DataRequest, dependencies: DataDependenc
     case "items": {
       const filter = await grouped(parseFilter(query), query, dependencies);
       return page(await dependencies.data().list(filter), filter);
+    }
+    case "facets/items": {
+      const filter = await grouped(parseFilter(query), query, dependencies);
+      return itemFacets(filter, await dependencies.data().facets(filter));
+    }
+    case "facets/tasks": {
+      const filter = await grouped(parseTaskFilter(query), query, dependencies);
+      const rows = await taskStore(dependencies).facets(filter);
+      return { tags: counted(rows.flatMap((row) => mergeTags(row.tags))) };
+    }
+    case "facets/spam": {
+      const filter = await grouped(parseSpamFilter(query), query, dependencies);
+      return spamFacets(filter, await spamStore(dependencies).facets(filter));
     }
     case "events":
       return { items: await dependencies.data().searchEvents(parseEventSearch(query)) };

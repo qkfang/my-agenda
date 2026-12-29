@@ -5,7 +5,7 @@ import { IntegrationError } from "./errors.js";
 import { getAll, GRAPH } from "./graph.js";
 import { sendJson } from "./http.js";
 import type { RequestOptions } from "./http.js";
-import { changeItem, saveItems, toItem } from "./items.js";
+import { changeItem, replaceItem, saveItems, toItem } from "./items.js";
 import type { AgendaItem, ItemStore, Mailbox } from "./items.js";
 
 const MAX_NOTES = 20_000;
@@ -188,7 +188,7 @@ export async function applyTaskAction(action: TaskAction, { tasks, openTasks, no
       : lists[0];
     if (!list) throw invalid("this mailbox has no such task list");
     const item = toTaskItem(mailbox, list, await writer.create(list.id, action.task), changedAt);
-    if (!await tasks.create(item)) await tasks.replace(item);
+    if (!await tasks.create(item)) return { item: await replaceItem(item, tasks) };
     return { item };
   }
 
@@ -209,6 +209,5 @@ export async function applyTaskAction(action: TaskAction, { tasks, openTasks, no
   const changed = changeItem({ ...item, data }, {}, changedAt);
   const due = (data as { due?: string }).due;
   const updated = { ...changed, ...(due && { dateTime: `${due}T00:00:00Z` }) };
-  await tasks.replace(updated);
-  return { item: updated };
+  return { item: await replaceItem(updated, tasks) };
 }

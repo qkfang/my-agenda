@@ -1,6 +1,7 @@
 // The spam agent's labels, saved on items in the spam container. The mailbox is not changed.
 import { agentNote, invalid } from "./actions.js";
 import { IntegrationError } from "./errors.js";
+import { replaceItem } from "./items.js";
 import type { ItemStore } from "./items.js";
 
 export const SPAM_LABELS = ["Spam", "Normal"];
@@ -19,6 +20,5 @@ export async function labelSpam(
   const item = await store.read(id, "email");
   if (!item) throw new IntegrationError("That spam email is not saved.", 404);
   const labelled = { ...item, agent: { ...agent, decision: label, label, decidedAt: now.toISOString() } };
-  await store.replace(labelled);
-  return labelled;
+  return replaceItem(labelled, store);
 }

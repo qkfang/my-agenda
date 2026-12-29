@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { markOrphans, saveItems, toItems } from "../dist/items.js";
+import { changeTags, parseTagChange } from "../dist/tags.js";
 
 const snapshot = (pulledAt, subject = "Lunch") => ({
   pulledAt,
@@ -75,6 +76,48 @@ test("labels saved events that have gone from the calendar, but not ones only mo
   await saveItems(toItems(third, mailbox), store);
   assert.equal(await check(third), 0);
   assert.deepEqual([looked, saved("gone").data.categories], [["moved"], undefined]);
+});
+
+test("tags are changed ignoring letter case, and only over the tags they were read with", async () => {
+  const store = memoryStore();
+  await saveItems(toItems(snapshot("2026-12-26T00:00:00Z"), mailbox), store);
+  const [email] = [...store.saved.values()];
+  const change = (body) => changeTags(parseTagChange({ type: "email", id: email.id, ...body }), { items: store });
+
+  assert.deepEqual((await change({ add: [" Family ", "trip"] })).tags, ["Family", "trip"]);
+  assert.deepEqual((await change({ add: ["FAMILY"], remove: ["Trip"] })).tags, ["Family"]);
+  await assert.rejects(change({ tags: ["x"], was: [] }), (error) => error.status === 409);
+  assert.deepEqual((await change({ tags: [], was: ["family"] })).tags, []);
+  assert.equal("tags" in store.saved.get(email.id), false);
+  for (const bad of [{}, { add: ["a,b"] }, { add: [""] }, { tags: "a" }, { type: "chat", add: ["a"] }]) {
+    assert.throws(() => parseTagChange({ type: "email", id: email.id, ...bad }), (error) => error.status === 400,
+      JSON.stringify(bad));
+  }
+});
+
+test("a pull keeps the tags, also those set while it was saving", async () => {
+  const store = memoryStore();
+  await saveItems(toItems(snapshot("2026-12-26T00:00:00Z"), mailbox), store);
+  const [id, event] = [...store.saved].find(([, item]) => item.type === "calendar");
+  store.saved.set(id, { ...event, tags: ["Family"], _etag: "1" });
+  // Another tag arrives between the read and the write, so the first write is refused.
+  const replace = store.replace;
+  const versions = [];
+  store.replace = async (item, ifMatch) => {
+    versions.push(ifMatch);
+    if (versions.length > 1) return replace(item);
+    store.saved.set(id, { ...store.saved.get(id), tags: ["Family", "Trip"], _etag: "2" });
+    return false;
+  };
+
+  await saveItems(toItems(snapshot("2026-12-26T01:00:00Z", "Dinner"), mailbox), store);
+  assert.deepEqual(versions, ["1", "2"]);
+  assert.deepEqual([store.saved.get(id).data.subject, store.saved.get(id).tags], ["Dinner", ["Family", "Trip"]]);
+
+  // An email moved out of spam brings its tags to the copy already saved.
+  const [emailItem] = toItems(snapshot("2026-12-26T02:00:00Z"), mailbox);
+  await saveItems([{ ...emailItem, tags: ["Kept"] }], store);
+  assert.deepEqual(store.saved.get(emailItem.id).tags, ["Kept"]);
 });
 
 test("creates new items once and rewrites only changed ones, keeping the first fetch time", async () => {

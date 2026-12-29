@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { readData } from "../dist/data.js";
 import { toRequest, toResult } from "../dist/mcp.js";
-import { emailSearchQuery, listQuery, parseFilter, spamQuery, summaryQueries, taskQuery } from "../dist/queries.js";
+import {
+  emailSearchQuery, facetQuery, listQuery, parseFilter, parseTaskFilter, spamQuery, summaryQueries, taskQuery,
+} from "../dist/queries.js";
 import { APIS } from "../dist/tools.js";
 
 const id = "a".repeat(64);
@@ -74,6 +76,66 @@ test("an agent's email search applies every condition, and pages only when asked
   const names = parameters.map(({ name }) => name);
   assert.equal(new Set(names).size, names.length);
   assert.match(emailSearchQuery({ limit: 5 }).query, /OFFSET @offset LIMIT @limit$/);
+});
+
+test("lists filter by folder, tag and no category, with parameters", () => {
+  const list = (text) => listQuery(parseFilter(new URLSearchParams(text)));
+  const values = ({ parameters }) => parameters.slice(2).map(({ value }) => value);
+
+  const chosen = list("type=email&folder=x'%20OR%201=1&tag=Family&noDrawer=true&category=None&category=Info");
+  assert.ok(!chosen.query.includes("OR 1=1"));
+  assert.deepEqual(values(chosen), ["email", "Info", "Action", "Info", "Clean", "x' OR 1=1", "Family"]);
+  // "No category" is of emails only.
+  assert.match(chosen.query,
+    /\(EXISTS\(.*\) OR \(c\.type = 'email' AND NOT EXISTS\(.*\)\)\) AND \(STRINGEQUALS\(c\.data\.folder\.name, @folder/);
+  assert.match(chosen.query, /FROM tag IN c\.tags WHERE STRINGEQUALS\(tag, @tag, true\)/);
+  // A chosen folder is shown even if it is Drawer, and Inbox takes emails without one.
+  assert.ok(!chosen.query.includes("'Drawer'"));
+  assert.match(list("folder=Inbox").query, /NOT IS_STRING\(c\.data\.folder\.name\)\) OR STRINGEQUALS/);
+  assert.match(taskQuery(parseTaskFilter(new URLSearchParams("tag=a&notes=true"))).query,
+    /c\.data\.body AS notes FROM c WHERE .*@tag/);
+});
+
+test("counts what each navigation entry would show, keeping the other filters", async () => {
+  const rows = [
+    { folder: "Inbox", categories: ["Info"], tags: ["Trip"] },
+    { folder: "Bills", categories: ["Action"], tags: ["trip", "Pay"] },
+    { folder: "Inbox/Drawer", categories: [] },
+    {},
+  ];
+  const asked = [];
+  const facets = async (filter) => { asked.push(facetQuery(filter).query); return rows; };
+  const stores = dependencies({ facets, spam: { facets: async () => [{ label: "Spam", tags: ["a"] }, {}] } });
+
+  const found = await read("facets/items", { query: "type=email&folder=Bills&noDrawer=true" }, stores);
+  // Folders ignore the chosen folder; the rest count within it.
+  assert.deepEqual(found.folders.map(({ name, count }) => [name, count]),
+    [["Bills", 1], ["Inbox", 2], ["Inbox/Drawer", 1]]);
+  assert.deepEqual(found.categories.map(({ count }) => count), [1, 0, 0, 0]);
+  assert.deepEqual(found.tags, [{ name: "Pay", count: 1 }, { name: "trip", count: 1 }]);
+  assert.ok(!/@folder|OFFSET|Drawer/.test(asked[0]));
+
+  const all = await read("facets/items", { query: "type=email&noDrawer=true&tag=TRIP" }, stores);
+  assert.deepEqual(all.categories.map(({ count }) => count), [1, 1, 0, 0]);
+  assert.deepEqual(all.tags, [{ name: "Pay", count: 1 }, { name: "Trip", count: 2 }]);
+  assert.deepEqual((await read("facets/spam", { query: "label=Spam" }, stores)).labels.map(({ count }) => count),
+    [1, 0, 1]);
+});
+
+test("without a type, events are not counted in folders or categories", async () => {
+  const rows = [
+    { type: "email", categories: [] },
+    { type: "calendar", tags: ["Trip"] },
+    { type: "calendar", categories: ["Orphan"] },
+  ];
+  const stores = dependencies({ facets: async () => rows });
+  const count = async (query) => read("facets/items", { query }, stores);
+
+  const found = await count("");
+  assert.deepEqual(found.folders, [{ name: "Inbox", count: 1 }]);
+  assert.deepEqual(found.categories.map(({ count }) => count), [0, 0, 0, 1]);
+  assert.deepEqual(found.tags, [{ name: "Trip", count: 1 }]);
+  for (const query of ["folder=Inbox", "category=None"]) assert.deepEqual((await count(query)).tags, [], query);
 });
 
 function dependencies(data = {}) {

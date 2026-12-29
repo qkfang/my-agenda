@@ -30,6 +30,16 @@
   <!-- include pages/assistant.html -->
   <!-- include pages/approvals.html -->
   <!-- include pages/control.html -->
+  <!-- The navigation of the lists. app.js puts it in the page shown. -->
+  <aside id="side" popover aria-label="Navigation">
+    <button type="button" class="side-close" popovertarget="side" popovertargetaction="hide" aria-label="Close">×</button>
+    <div class="sections"></div>
+  </aside>
+  <div id="side-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Resize the navigation"
+    title="Drag to resize, double-click to reset"></div>
+  <!-- A record opened over the list or grid. -->
+  <dialog id="popup" aria-label="Item"></dialog>
+  <div id="toast" role="status"></div>
   <dialog id="confirm" aria-labelledby="confirm-text">
     <form method="dialog">
       <p id="confirm-text"></p>

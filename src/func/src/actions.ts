@@ -1,6 +1,6 @@
 import { IntegrationError } from "./errors.js";
 import { INBOX } from "./graph.js";
-import { changeItem, isOrphan, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
+import { changeItem, isOrphan, replaceItem, saveItems, toEventItem, TRIAGE_LABELS } from "./items.js";
 import type { AgendaItem, AgentReview, ItemStore, ItemType, Mailbox } from "./items.js";
 import { applyTaskAction, taskInput } from "./tasks.js";
 import type { TaskAction, TaskDependencies } from "./tasks.js";
@@ -290,7 +290,7 @@ export async function applyAction(action: Action, dependencies: Dependencies) {
     const { writer, mailbox } = await open(action.mailbox);
     const calendar = find(await writer.calendars(), action.calendarId, "calendarId");
     const item = toEventItem(mailbox, calendar, await writer.createEvent(calendar.id, action.event), changedAt);
-    if (!await store.create(item)) await store.replace(item);
+    if (!await store.create(item)) return { item: await replaceItem(item, store) };
     return { item };
   }
 
@@ -352,10 +352,7 @@ export async function applyAction(action: Action, dependencies: Dependencies) {
   }
   const { writer } = await open(item.mailbox.name);
   const data = item.data as { calendar?: Place; folder?: Place };
-  const save = async (changed: AgendaItem) => {
-    await store.replace(changed);
-    return { item: changed };
-  };
+  const save = async (changed: AgendaItem) => ({ item: await replaceItem(changed, store) });
   const change = (changes: object) => save(changeItem(item, changes, changedAt));
 
   switch (action.action) {

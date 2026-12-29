@@ -8,7 +8,8 @@ import type { Chat, ChatMessage, ChatStore, ChatSummary } from "./assistant.js";
 import type { Colors, ColorStore } from "./colors.js";
 import type { DataStore } from "./data.js";
 import {
-  emailSearchQuery, eventSearchQuery, listQuery, spamQuery, spamSearchQuery, summaryQueries, taskQuery,
+  emailSearchQuery, eventSearchQuery, facetQuery, listQuery, spamFacetQuery, spamQuery, spamSearchQuery,
+  summaryQueries, taskFacetQuery, taskQuery,
 } from "./queries.js";
 import type { AgendaItem, AgendaStore, ItemStore } from "./items.js";
 import type { MailboxStatus, StatusStore } from "./mailboxes.js";
@@ -170,8 +171,15 @@ export function containerStore(items: Container, archive?: Container): ItemStore
         throw error;
       }
     },
-    async replace(item) {
-      await items.item(item.id, item.type).replace(item);
+    async replace(item, ifMatch) {
+      try {
+        await items.item(item.id, item.type).replace(item,
+          ifMatch ? { accessCondition: { type: "IfMatch", condition: ifMatch } } : undefined);
+        return true;
+      } catch (error) {
+        if (ifMatch && error instanceof Error && "code" in error && error.code === 412) return false;
+        throw error;
+      }
     },
     ...(archive && {
       async archive(item: AgendaItem, deletedAt: string) {
@@ -258,12 +266,14 @@ export function dataStore(): DataStore | undefined {
     ...(tasks && {
       tasks: {
         list: (filter) => all(taskQuery(filter), tasks),
+        facets: (filter) => all(taskFacetQuery(filter), tasks),
         get: async (id) => (await tasks.item(id, "task").read()).resource,
       },
     }),
     ...(spam && {
       spam: {
         list: (filter) => all(spamQuery(filter), spam),
+        facets: (filter) => all(spamFacetQuery(filter), spam),
         get: async (id) => (await spam.item(id, "email").read()).resource,
         search: (filter) => all(spamSearchQuery(filter), spam),
       },
@@ -280,6 +290,7 @@ export function dataStore(): DataStore | undefined {
     },
     mailboxes: () => all("SELECT DISTINCT VALUE c.mailbox FROM c"),
     list: (filter) => all(listQuery(filter)),
+    facets: (filter) => all(facetQuery(filter)),
     searchEmails: (search) => all(emailSearchQuery(search)),
     searchEvents: (search) => all(eventSearchQuery(search)),
     async get(id, type) {

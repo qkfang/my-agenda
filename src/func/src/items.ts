@@ -52,13 +52,18 @@ export type AgendaItem = {
   contentHash: string;
   data: object;
   agent?: AgentReview;
+  /** The app's own tags. Kept beside data, so a pull does not lose them. */
+  tags?: string[];
+  /** Set by Cosmos DB. */
+  _etag?: string;
 };
 
 export interface ItemStore {
   read(id: string, type: ItemType): Promise<AgendaItem | undefined>;
   /** Returns false when an item with this ID already exists. */
   create(item: AgendaItem): Promise<boolean>;
-  replace(item: AgendaItem): Promise<void>;
+  /** With `ifMatch`, saves only if the item still has that version, and otherwise returns false. */
+  replace(item: AgendaItem, ifMatch?: string): Promise<boolean | void>;
   /**
    * Moves an item to the archive container, marked as deleted, so nothing is lost. There is no other
    * way to remove one. Missing when there is no archive to move it to.
@@ -112,6 +117,30 @@ export function changeItem(item: AgendaItem, changes: object, now: string): Agen
   return { ...item, data, updatedAt: now, contentHash: hash(JSON.stringify([item.mailbox, data])) };
 }
 
+/** All the tags of the lists, each once whatever its letter case, written as it first appears. */
+export function mergeTags(...lists: (string[] | undefined)[]): string[] {
+  const found = new Map<string, string>();
+  for (const tag of lists.flatMap((list) => list ?? [])) {
+    if (!found.has(tag.toLowerCase())) found.set(tag.toLowerCase(), tag);
+  }
+  return [...found.values()];
+}
+
+/**
+ * Replaces a saved item, keeping the tags it has by now, also those set while the change was being
+ * made. `added` tags are added to them.
+ */
+export async function replaceItem(item: AgendaItem, store: ItemStore, added?: string[]): Promise<AgendaItem> {
+  const { tags: _, _etag: __, ...rest } = item;
+  for (let attempt = 1; ; attempt++) {
+    const saved = await store.read(item.id, item.type);
+    const tags = mergeTags(saved?.tags, added);
+    const next = { ...rest, ...(tags.length && { tags }) };
+    // The last try is unconditional, so the change is not lost.
+    if (await store.replace(next, attempt < 3 ? saved?._etag : undefined) !== false) return next;
+  }
+}
+
 /** Items saved for the first time are also added to "added". */
 export async function saveItems(items: AgendaItem[], store: ItemStore, added?: AgendaItem[]) {
   const counts = { created: 0, updated: 0, unchanged: 0 };
@@ -122,9 +151,11 @@ export async function saveItems(items: AgendaItem[], store: ItemStore, added?: A
       const created = await store.create(item);
       counts[created ? "created" : "unchanged"]++;
       if (created) added?.push(item);
-    } else if (existing.contentHash !== item.contentHash) {
-      // The mail service knows nothing of the agent's review, so it is carried over.
-      await store.replace({ ...item, fetchedAt: existing.fetchedAt, ...(existing.agent && { agent: existing.agent }) });
+    } else if (existing.contentHash !== item.contentHash ||
+        mergeTags(existing.tags, item.tags).length > mergeTags(existing.tags).length) {
+      // The mail service knows nothing of the agent's review or the tags, so they are carried over.
+      await replaceItem(
+        { ...item, fetchedAt: existing.fetchedAt, ...(existing.agent && { agent: existing.agent }) }, store, item.tags);
       counts.updated++;
     } else {
       counts.unchanged++;
@@ -162,7 +193,7 @@ export async function markOrphans(
       await saveItems([toEventItem(mailbox, data.calendar, event, pulledAt)], store);
     } else {
       // Also when it can still be read but is not listed, as from Outlook's Deleted Items.
-      await store.replace(changeItem(item, { categories: [...data.categories ?? [], ORPHAN] }, pulledAt));
+      await replaceItem(changeItem(item, { categories: [...data.categories ?? [], ORPHAN] }, pulledAt), store);
       orphaned++;
     }
   }

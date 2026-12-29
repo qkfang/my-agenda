@@ -31,6 +31,7 @@ import {
 } from "./storage.js";
 import type { TextFile } from "./storage.js";
 import { labelSpam, parseSpamLabel } from "./spam.js";
+import { changeTags, parseTagChange } from "./tags.js";
 import { hasTasks } from "./tasks.js";
 import { answer, isFromTelegram, readUpdate } from "./telegramChat.js";
 import { APIS } from "./tools.js";
@@ -338,6 +339,12 @@ api("mailDecisions", async (request, context) => {
   if (decision === "reject" || decision === "clear") return { jsonBody: { action } };
   if (decision === "retry") await runAction(id, worker(context));
   return outcome(id);
+});
+
+// The app's own tags, so nothing in the mailbox changes and they are saved at once.
+api("mailTags", async (request) => {
+  const change = parseTagChange(await requestBody(request));
+  return { jsonBody: await changeTags(change, { items: itemStore(), spam: spamStore(), tasks: taskStore() }) };
 });
 
 let credential: DefaultAzureCredential | undefined;

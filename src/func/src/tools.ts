@@ -129,6 +129,17 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
       "Only do this when the user has decided.",
     args: [required("id", "Action ID"), required("decision", "approve, reject, retry or clear")],
   }] },
+  mailTags: { route: "tags", tools: [{
+    name: "set_tags", method: "POST",
+    description: "Change the app's own tags on a saved item. The mailbox is not changed.",
+    args: [
+      required("type", "email, calendar, task or spam"),
+      itemId,
+      list(arg("add", "Tags to add")),
+      list(arg("remove", "Tags to remove")),
+      list(arg("tags", "Instead of add and remove: all the item's tags")),
+    ],
+  }] },
   mailTriage: { route: "triage", tools: [{
     name: "start_triage", method: "POST",
     description: "Start an agent run that triages emails, or checks spam. Returns its run ID.",
@@ -204,7 +215,8 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
       description: "Page through saved emails and events, 50 at a time.",
       args: [
         arg("type", "email or calendar"), mailbox, group, arg("q", "Word or phrase to find"),
-        list(arg("category", "Action, Info or Clean")),
+        list(arg("category", "Action, Info, Clean, or None for emails without these")),
+        arg("folder", "Only emails in the folder of this name"), arg("tag", "Only with this tag"),
         arg("noDrawer", "Leave out the Drawer folder", "boolean"),
         arg("upcoming", "Only from now on", "boolean"),
         arg("order", "newest (default) or oldest"),
@@ -213,6 +225,14 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
         arg("fromDay", "First day, such as 2026-12-27"),
         arg("toDay", "Day after the last"),
         offset,
+      ],
+    },
+    {
+      name: "count_items", method: "GET", path: "facets/{list}",
+      description: "Count the saved items by folder, category, spam label and tag.",
+      args: [
+        required("list", "items, tasks or spam"), arg("type", "For items: email or calendar"), mailbox, group,
+        arg("status", "For tasks: open (default), completed or all"),
       ],
     },
     {
@@ -242,7 +262,7 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
       name: "list_tasks", method: "GET", path: "tasks",
       description: "Page through the saved Outlook and Hotmail tasks, 50 at a time.",
       args: [mailbox, group, arg("status", "open (default), completed or all"), arg("q", "Word or phrase to find"),
-        offset],
+        arg("tag", "Only with this tag"), offset],
     },
     {
       name: "get_task", method: "GET", path: "tasks/{id}",
@@ -251,7 +271,7 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
     {
       name: "list_spam", method: "GET", path: "spam",
       description: "Page through the emails pulled from spam folders, 50 at a time.",
-      args: [mailbox, group, arg("label", "Spam, Normal or none"), offset],
+      args: [mailbox, group, arg("label", "Spam, Normal or none"), arg("tag", "Only with this tag"), offset],
     },
     {
       name: "search_spam", method: "POST", path: "spam/search",

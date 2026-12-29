@@ -308,6 +308,24 @@ naming its folder or label, such as **Inbox**. Folder tags, and the mailbox tags
 events, each have their own [background colors](#tag-colors). To save space, lists show addresses without their domain; point at one
 to see it whole.
 
+### Lists and grids
+
+Email, the Calendar **List**, [Tasks](#tasks) and [Spam](#spam) show as a **Grid** or a **List**,
+as last chosen (top left). The grid saves each cell as you change it: email read, flag,
+category and folder; event title, times and location; task title, done, due, importance and
+notes; the spam label; and tags on all four. Other fields are read-only. A row that was not
+saved turns red and says why. Click a column header to sort the rows shown.
+
+The pencil on a row opens it in a popup. In the grid, a record always opens there.
+
+The panel on the left filters by folder, category and tag (spam: by label and tag), with
+counts of everything the other filters match, not only of the rows loaded. Drag its edge to
+resize it. Drag a row's open icon (in a list, the row) onto an entry to move, categorize, label
+or tag it; ticked rows go together. On a narrow screen the panel opens with **☰**.
+
+**Tags** are the app's own: they are saved with the item, not in the mailbox, and pulls keep
+them. Type several with commas between; letter case does not matter.
+
 ### Mailbox groups
 
 With many mailboxes, put each in a group with the **Group** list on the
@@ -511,7 +529,7 @@ keys it needs.
 
 Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes, from all their task
 lists. Filter by mailbox or group, status (open, completed or all) or words in the title and notes.
-Tick a task to complete it, open it to change or delete it, or add one with **New task**.
+A task's round button completes or reopens it; open it to change or delete it, or add one with **New task**.
 Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (or
 **Tasks** in a pull menu on the Control plane) reads them again, and the scheduled pull does too. A task that has gone
 from To Do moves to the `archive` container. Microsoft 365 and Gmail mailboxes have no tasks
@@ -627,28 +645,31 @@ agent boxes and buttons also need the [agent deployed](#deploy-it).
 | Email | Mark read or unread, flag (Gmail star), set the Action, Info or Clean category, remove categories, move to a folder, delete, and on the [Spam](#spam) tab, move to the Inbox or report as phishing |
 | Calendar | Create, edit and delete events |
 | [Tasks](#tasks) | Create, edit, complete, reopen and delete |
+| All | Add and remove the app's own [tags](#lists-and-grids) |
 
-An opened email has the same read, flag, category and move icons as the toolbar, described
-below, and a **×** on each category to remove it.
+An opened email has read, flag, category and move icons, and a **×** on each category to
+remove it.
 
-To change several items at once, tick their checkboxes in the list, or the one beside
-the shown count to select all of those shown (the count of ticked items appears there
-too), then use the actions below the search bar. The envelope, flag, tag and folder icons
-open the read, flag, category and move choices. Choosing a category replaces any other of
-**Action**, **Info** and **Clean**, and **None** removes all three. Ctrl-click (Cmd-click on a
-Mac) an item to add or remove just that one without opening it. Shift-click a checkbox
-or an item to select everything from the last one you clicked to it; Shift-clicking a
-ticked checkbox unticks the range instead. Changing a filter or tab clears the selection.
+To change several items at once, tick their checkboxes, or the one that selects all of those
+shown. Ctrl-click (Cmd-click on a Mac) a row to add or remove just that one without opening it,
+and Shift-click to select everything from the last one you clicked to it. A bar then shows how
+many are selected, in both list and grid:
 
-With nothing ticked, the toolbar acts on the highlighted row, the one you clicked to open.
-Ticked items take priority over it. This works the same on the [Spam](#spam) tab and in the
-Approvals tab's **Failed** section.
+- Email: **Keep folder** and **Keep category** choices, applied with **Apply** (**No category**
+  removes Action, Info and Clean), tags, flag, delete, read and the agent.
+- Calendar: tags and delete.
+- Tasks: tags, delete, and done or reopen and importance with **Apply**.
+- Spam: tags, delete, **Not spam** and **Report phishing**.
 
-The move menu starts with **Drawer**, the folder or label for emails you have reviewed and
-want to keep. It has the focus when the menu opens, so Enter moves there. A mailbox needs
+It waits for rows still being saved, does not run while a row is red, and says how many
+changed. Changing a filter or tab clears the selection. With nothing ticked, it acts on the
+highlighted row, the one you clicked to open.
+
+The folder choices start with **Drawer**, the folder or label for emails you have reviewed and
+want to keep; in an opened email it has the focus, so Enter moves there. A mailbox needs
 its own folder or label named Drawer, which can be inside another folder; the app does not
-create it. With emails from several mailboxes selected, the menu lists only the folders
-they all have, matched by name, and moves each email within its own mailbox.
+create it. With emails from several mailboxes selected, only the folders
+they all have are offered, matched by name, and each email moves within its own mailbox.
 
 Every change goes through the [action queue](#action-queue-and-approvals). Yours are
 approved automatically, made in the mailbox itself and saved to Cosmos DB at once.
@@ -828,7 +849,8 @@ Invoke-RestMethod "$base/snapshot?account=qkfang" -Headers @{ "x-functions-key" 
 | `POST /api/connect`, `POST /api/connect/finish` | Start and finish a mailbox sign-in; used by the control plane |
 | `POST /api/triage` | Start an [agent session](#agent-input) that triages emails, or with `"task":"spam"` checks spam; returns its run ID at once |
 | `GET /api/triage/<id>` | The run's `status`, and its `report` when completed. Add `?task=spam` for a spam agent run |
-| `POST /api/spam-labels` | Save the spam agent's `Spam` or `Normal` label |
+| `POST /api/spam-labels` | Save the spam agent's `Spam` or `Normal` label, or one set in the web app |
+| `POST /api/tags` | Change the app's own [tags](#lists-and-grids) on one item: `type` (`email`, `calendar`, `task` or `spam`), `id`, and `add` and `remove`, or `tags` with the `was` it replaces. Saved at once, without the action queue |
 | `GET /api/chat` | The saved [assistant](#assistant) chats, latest first |
 | `POST /api/chat` | Send the assistant a message (`message`, `timeZone`, and to continue a chat, `chatId`); returns the chat's `id` at once |
 | `GET /api/chat/<id>` | The chat's messages with their proposed changes, and whether a reply is still `running`. Saves a finished reply |
@@ -865,13 +887,14 @@ Every query of the saved data, so that the web app and the agents never query Co
 
 | API | Returns |
 | --- | --- |
-| `GET /api/data/items` | A page of 50 emails and events. Filters: `type`, `mailbox`, `group`, `q`, `category` (repeatable), `noDrawer`, `upcoming`, `order`, `offset`, and a date range `from`, `to`, `fromDay`, `toDay` |
+| `GET /api/data/items` | A page of 50 emails and events. Filters: `type`, `mailbox`, `group`, `q`, `category` (repeatable; `None` for no triage label), `folder` (name), `tag`, `noDrawer`, `upcoming`, `order`, `offset`, and a date range `from`, `to`, `fromDay`, `toDay` |
+| `GET /api/data/facets/<items, tasks or spam>` | Counts by folder, category, label and tag, for the same filters |
 | `GET /api/data/items/<email or calendar>/<id>` | One saved item, or its copy in the archive if deleted |
 | `GET /api/data/summary?from=&to=&fromDay=&toDay=` | The emails and events of those days, and email totals by label |
 | `POST /api/data/emails/search` | Emails matching an [agent filter](#agent-input), as summaries; `offset` and `limit` page them |
 | `GET /api/data/events` | Calendar events, by `since` (now by default), `before`, `search` and `limit` (up to 50) |
-| `GET /api/data/spam`, `GET /api/data/spam/<id>` | A page of pulled spam, filtered by `mailbox`, `group` and `label`; or one of them in full |
-| `GET /api/data/tasks`, `GET /api/data/tasks/<id>` | A page of tasks, filtered by `mailbox`, `group`, `status` (`open` by default, `completed` or `all`) and `q`; or one of them in full |
+| `GET /api/data/spam`, `GET /api/data/spam/<id>` | A page of pulled spam, filtered by `mailbox`, `group`, `label` and `tag`; or one of them in full |
+| `GET /api/data/tasks`, `GET /api/data/tasks/<id>` | A page of tasks, filtered by `mailbox`, `group`, `status` (`open` by default, `completed` or `all`), `tag` and `q`, with full notes if `notes=true`; or one of them in full |
 | `POST /api/data/spam/search` | The ID and subject of all spam matching `ids`, `mailbox` and `unlabelledOnly` |
 | `GET /api/data/mailboxes` | The mailboxes that have saved items, with their group |
 | `GET /api/data/status` | Every mailbox with its last fetch and error |
@@ -1084,6 +1107,7 @@ Every email and calendar event is one item. See [the schema](spec/README.md).
 | `contentHash` | Used to detect changes |
 | `data` | The email or event; email bodies are cut at 400,000 characters |
 | `agent` | Only on emails the [email agent](#email-agent) labelled: its decision and reasoning |
+| `tags` | The app's own [tags](#lists-and-grids), only when it has any. Pulls keep them |
 
 A pull creates new items, rewrites changed ones and leaves the rest untouched.
 A pull never deletes items, so an event removed in your calendar app stays in Cosmos DB,

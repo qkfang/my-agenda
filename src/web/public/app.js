@@ -1,5 +1,8 @@
 // Mail content is untrusted, so it is only ever added as text. Its HTML is shown only in a sandboxed frame.
 import { createCalendarView } from "./calendar.js";
+import {
+  createGrid, createPopup, createSaves, createSide, parseTags, pencil, selectable, toast,
+} from "./grid.js";
 
 const filters = document.querySelector("#filters");
 const list = document.querySelector("#items");
@@ -31,9 +34,10 @@ const addColor = document.querySelector("#add-color");
 const saveColors = document.querySelector("#save-colors");
 const discardColors = document.querySelector("#discard-colors");
 const bulk = document.querySelector("#bulk");
-const selectAll = document.querySelector("#select-all");
 const selectedCount = document.querySelector("#selected-count");
-const moveMenu = document.querySelector("#menu-move");
+const bulkFolder = document.querySelector("#bulk-folder");
+const bulkCategory = document.querySelector("#bulk-category");
+const bulkApply = document.querySelector("#bulk-apply");
 const bulkDelete = document.querySelector("#bulk-delete");
 const bulkStatus = document.querySelector("#bulk-status");
 const agentStatus = document.querySelector("#agent-status");
@@ -76,7 +80,6 @@ const spamMore = document.querySelector("#spam-more");
 const spamStatus = document.querySelector("#spam-status");
 const spamAgentStatus = document.querySelector("#spam-agent-status");
 const spamDetail = document.querySelector("#spam-detail");
-const spamSelectAll = document.querySelector("#spam-select-all");
 const spamCheck = document.querySelector("#spam-check");
 const spamNot = document.querySelector("#spam-not");
 const spamReport = document.querySelector("#spam-report");
@@ -89,6 +92,29 @@ const tasksStatus = document.querySelector("#tasks-status");
 const taskDetail = document.querySelector("#task-detail");
 const taskNew = document.querySelector("#task-new");
 const tasksPull = document.querySelector("#tasks-pull");
+const itemsGridRoot = document.querySelector("#items-grid");
+const taskGridRoot = document.querySelector("#task-grid");
+const spamGridRoot = document.querySelector("#spam-grid");
+const spamPane = document.querySelector("#spam-list");
+const spamBulk = document.querySelector("#spam-bulk");
+const spamCount = document.querySelector("#spam-count");
+const spamBulkStatus = document.querySelector("#spam-bulk-status");
+const tasksPane = document.querySelector("#tasks-list");
+const taskBulk = document.querySelector("#task-bulk");
+const taskCount = document.querySelector("#task-count");
+const taskBulkStatus = document.querySelector("#task-bulk-status");
+const taskBulkDone = document.querySelector("#task-bulk-done");
+const taskBulkImportance = document.querySelector("#task-bulk-importance");
+const taskBulkApply = document.querySelector("#task-apply");
+const taskBulkDelete = document.querySelector("#task-delete");
+const side = document.querySelector("#side");
+const sideSplitter = document.querySelector("#side-splitter");
+const popupDialog = document.querySelector("#popup");
+// A list or a grid, as last chosen on this browser.
+let layout = localStorage.getItem("layout") === "list" ? "list" : "grid";
+const saves = createSaves();
+// Set when the page reloads itself, which needs no warning.
+let leaving = false;
 
 // The saved chat open on the Assistant tab; null until a new one's first message is saved.
 let chatId = null;
@@ -124,6 +150,8 @@ const items = new Map();
 const selected = new Set();
 let bulkBusy = false;
 let folderChoices = "";
+// The folders the bulk bar offers, with their ID in each of the selected mailboxes.
+let bulkFolders = { names: [], folders: [] };
 // The item last clicked, where a Shift-click range starts.
 let anchor = null;
 // The record open in the detail panel, unless it is being loaded or edited.
@@ -215,6 +243,7 @@ async function api(path, body) {
     : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   if (response.status === 401) {
     // The session has ended, and reloading shows the login screen.
+    leaving = true;
     location.reload();
     throw new Error("Signed out.");
   }
@@ -333,18 +362,29 @@ function filterQuery(form) {
   return query;
 }
 
+const appTags = (item) => (item.tags ?? []).map((tag) => element("span", tag, "tag app"));
+
+/** A list's row: a tick box, the item, and its pencil. It can be dragged onto the navigation. */
+function listLine(id, entry, checked, subject, chooseRow, edit, ...before) {
+  const box = element("input", undefined, "pick");
+  box.type = "checkbox";
+  box.checked = checked;
+  box.setAttribute("aria-label", `Select ${subject}`);
+  const check = element("label", undefined, "check");
+  check.append(box);
+  const line = element("li");
+  line.dataset.row = id;
+  // A narrow screen has no panel to drop on, and there the open record goes inside its row.
+  line.draggable = !narrow.matches;
+  line.dataset.drag = id;
+  line.append(check, ...before, entry, pencil(subject, edit));
+  return line;
+}
+
 function row(item) {
   items.set(item.id, item);
-  const entry = button(undefined, (event) => {
-    if (event.shiftKey) {
-      choose(item.id, true, true);
-    } else if (event.ctrlKey || event.metaKey) {
-      choose(item.id, !selected.has(item.id), false);
-    } else {
-      anchor = item.id;
-      open(item);
-    }
-  }, item.type === "calendar" ? "item event" : item.isRead === false ? "item unread" : "item");
+  const entry = button(undefined, () => open(item),
+    item.type === "calendar" ? "item event" : item.isRead === false ? "item unread" : "item");
   entry.dataset.id = item.id;
   const account = accountTag(item);
   const meta = element("span", undefined, "meta");
@@ -355,6 +395,7 @@ function row(item) {
     ...(item.type === "email" ? [senderName(item)] : []),
     ...(item.categories ?? []).map((name) => element("span", name, "tag category")),
     ...(item.isFlagged ? [element("span", "⚑ Flagged", "flag")] : []),
+    ...appTags(item),
   );
   meta.append(tags, element("time", when(item.dateTime, item.isAllDay)));
   const details = item.type === "email" ? ""
@@ -363,38 +404,41 @@ function row(item) {
     ...(details ? [element("span", details, "about")] : []));
   // An event's line cuts off what does not fit, so pointing at it shows the whole.
   if (item.type === "calendar") entry.title = [item.subject, details].filter(Boolean).join(" · ");
-  const box = element("input");
-  box.type = "checkbox";
-  box.checked = selected.has(item.id);
-  box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
-  box.addEventListener("click", (event) => choose(item.id, box.checked, event.shiftKey));
-  const check = element("label", undefined, "check");
-  check.append(box);
-  const line = element("li");
-  line.append(check, entry);
-  return line;
+  return listLine(item.id, entry, selected.has(item.id), item.subject || "(no subject)", choose,
+    () => openInPopup(item));
 }
 
-/** Ticks or unticks a list's row, or with `from` every row from that one to it. */
+/** Ticks or unticks a list's or grid's row, or with `from` every row from that one to it. */
 function tick(container, chosen, id, checked, from) {
-  const rows = [...container.querySelectorAll("[data-id]")];
-  const ids = rows.map((node) => node.dataset.id);
+  const rows = [...container.querySelectorAll("[data-row]")];
+  const ids = rows.map((node) => node.dataset.row);
   const to = ids.indexOf(id);
   let start = ids.indexOf(from);
   if (start < 0) start = to;
   for (const node of rows.slice(Math.min(start, to), Math.max(start, to) + 1)) {
-    if (checked) chosen.add(node.dataset.id);
-    else chosen.delete(node.dataset.id);
-    node.parentElement.querySelector("input").checked = checked;
+    if (checked) chosen.add(node.dataset.row);
+    else chosen.delete(node.dataset.row);
+    node.querySelector("input.pick").checked = checked;
   }
 }
 
 /** Ticks or unticks one item, or with `range` every item from the last one clicked to it. */
 function choose(id, checked, range) {
-  tick(list, selected, id, checked, range ? anchor : null);
+  tick(listPane, selected, id, checked, range ? anchor : null);
   anchor = id;
   renderBulk();
 }
+
+/** Shows how much of a list is ticked, on each of its select-all boxes. */
+function showSelectAll(container, ticked, total) {
+  for (const all of container.querySelectorAll(".select-all")) {
+    all.disabled = total === 0;
+    all.checked = ticked > 0 && ticked === total;
+    all.indeterminate = ticked > 0 && ticked < total;
+  }
+}
+
+const shownText = (count, more) => `${count} shown${more === null ? "" : ", more can be loaded"}`;
 
 /** What a list's toolbar acts on: the ticked rows, or with none ticked the highlighted one. */
 function targetIds(ticked, highlighted) {
@@ -412,41 +456,54 @@ function selection(type) {
 }
 
 /**
- * Lists the folders that all these mailboxes have, matched by name, in a menu. Drawer, for emails
- * reviewed and to be kept, comes first and has the focus, so Enter chooses it. `move` is given
- * a function for the chosen folder's ID in each mailbox.
+ * The folders that all these mailboxes have, matched by name, each with its ID in each of them. Drawer,
+ * for emails reviewed and to be kept, comes first; it may be inside another folder, as in Inbox/Drawer.
+ */
+async function commonFolders(mailboxNames) {
+  const found = await Promise.all(mailboxNames.map(mailboxChoices));
+  const drawers = found.map(({ folders }) =>
+    folders.find((folder) => folder.name.split("/").at(-1).toLowerCase() === "drawer"));
+  const drawer = drawers.every(Boolean);
+  const byName = found.map(({ folders }) => new Map(folders.map((folder) => [folder.name.toLowerCase(), folder])));
+  const others = found[0].folders
+    .filter((folder) => !drawer || folder !== drawers[0])
+    .map((folder) => byName.map((folders) => folders.get(folder.name.toLowerCase())))
+    .filter((matches) => matches.every(Boolean));
+  return [...(drawer ? [drawers] : []), ...others].map((matches, index) => ({
+    name: drawer && index === 0 && mailboxNames.length > 1 ? "Drawer" : matches[0].name,
+    ids: matches.map((folder) => folder.id),
+    drawer: drawer && index === 0,
+  }));
+}
+
+/**
+ * Lists those folders in a menu. Drawer has the focus, so Enter chooses it. `move` is given a function
+ * for the chosen folder's ID in each mailbox.
  */
 function folderMenu(menu, mailboxNames, move) {
   const loading = element("span", "Loading folders…", "about");
   menu.replaceChildren(loading);
-  return Promise.all(mailboxNames.map(mailboxChoices)).then((found) => {
+  return commonFolders(mailboxNames).then((found) => {
     // The menu may have been filled for other mailboxes meanwhile.
     if (loading.parentNode !== menu) return;
     const where = mailboxNames.length > 1 ? "every selected mailbox" : "this mailbox";
-    // Takes the folder to use in each mailbox, in the order of the names.
-    const option = (label, folders) => button(label, () => {
-      menu.hidePopover();
-      move((mailbox) => folders[mailboxNames.indexOf(mailbox)].id);
+    const options = found.map(({ name, ids, drawer }) => {
+      const option = button(name, () => {
+        menu.hidePopover();
+        move((mailbox) => ids[mailboxNames.indexOf(mailbox)]);
+      });
+      if (drawer) {
+        option.className = "default";
+        option.autofocus = true;
+      }
+      return option;
     });
-    // It may be inside another folder, as in Inbox/Drawer.
-    const drawers = found.map(({ folders }) =>
-      folders.find((folder) => folder.name.split("/").at(-1).toLowerCase() === "drawer"));
-    const drawer = drawers.every(Boolean);
-    let first = element("span", `No Drawer folder in ${where}`, "about");
-    if (drawer) {
-      first = option(mailboxNames.length > 1 ? "Drawer" : drawers[0].name, drawers);
-      first.className = "default";
-      first.autofocus = true;
+    if (!found[0]?.drawer) {
+      options.unshift(element("span", found.length ? `No Drawer folder in ${where}`
+        : "These mailboxes have no folders in common", "about"));
     }
-    const byName = found.map(({ folders }) => new Map(folders.map((folder) => [folder.name.toLowerCase(), folder])));
-    const others = found[0].folders
-      .filter((folder) => !drawer || folder !== drawers[0])
-      .map((folder) => byName.map((folders) => folders.get(folder.name.toLowerCase())))
-      .filter((matches) => matches.every(Boolean))
-      .map((matches) => option(matches[0].name, matches));
-    if (!drawer && !others.length) first.textContent = "These mailboxes have no folders in common";
-    menu.replaceChildren(first, ...others);
-    if (drawer && menu.matches(":popover-open")) first.focus();
+    menu.replaceChildren(...options);
+    if (found[0]?.drawer && menu.matches(":popover-open")) options[0].focus();
   }).catch((error) => {
     if (loading.parentNode === menu) loading.textContent = `No folders: ${error.message}`;
     throw error;
@@ -460,28 +517,32 @@ function renderFolders(emails) {
   const wanted = names.join("*");
   if (wanted === folderChoices) return;
   folderChoices = wanted;
-  if (!names.length) {
-    moveMenu.replaceChildren();
-    return;
-  }
-  folderMenu(moveMenu, names, (folderId) => bulkAct(selection("email"),
-    (item) => [{ action: "move", folderId: folderId(item.mailbox.name) }])).catch(() => {
+  const chosen = bulkFolder.value;
+  bulkFolders = { names: [], folders: [] };
+  bulkFolder.replaceChildren(new Option("Keep folder", ""));
+  if (!names.length) return;
+  commonFolders(names).then((folders) => {
+    if (folderChoices !== wanted) return;
+    bulkFolders = { names, folders };
+    bulkFolder.append(...folders.map(({ name }) => new Option(name, name)));
+    bulkFolder.value = chosen;
+    if (bulkFolder.selectedIndex < 0) bulkFolder.value = "";
+  }).catch((error) => {
     // Asked for again at the next change of selection.
-    if (folderChoices === wanted) folderChoices = undefined;
+    if (folderChoices !== wanted) return;
+    folderChoices = undefined;
+    bulkStatus.textContent = `No folders: ${error.message}`;
   });
 }
 
 function renderBulk() {
   const ticked = [...selected].filter((id) => items.has(id)).length;
   const emails = selection("email");
-  selectAll.disabled = items.size === 0;
-  selectAll.checked = ticked > 0 && ticked === items.size;
-  selectAll.indeterminate = ticked > 0 && ticked < items.size;
-  selectedCount.textContent = ticked ? `${ticked} selected` : "";
-  for (const control of bulk.querySelectorAll("[data-action], .menu-button")) {
-    control.disabled = bulkBusy || emails.length === 0;
-  }
-  bulkDelete.disabled = bulkBusy || selection().length === 0;
+  const targets = selection().length;
+  showSelectAll(listPane, ticked, items.size);
+  selectedCount.textContent = `${targets} selected`;
+  bulk.hidden = targets === 0;
+  for (const control of bulk.querySelectorAll("button, select, input")) control.disabled = bulkBusy || targets === 0;
   // One agent run at a time, whether started from the toolbar or the open email.
   if (agentBusy) bulk.querySelector('[popovertarget="menu-agent"]').disabled = true;
   const recordAgent = detail.querySelector('[popovertarget="record-menu-agent"]');
@@ -628,6 +689,11 @@ let taskShown = null;
 let tasksTyping;
 // The mailboxes that have tasks.
 let taskMailboxes = [];
+// The tasks in the list, and the IDs ticked among them.
+const tasks = new Map();
+const taskSelected = new Set();
+let taskAnchor = null;
+let taskBusy = false;
 
 const dueText = (due) => (due ? `Due ${when(`${due}T00:00:00Z`, true)}` : "");
 
@@ -663,42 +729,79 @@ function taskRow(item) {
   if (item.id === taskShown) entry.setAttribute("aria-current", "true");
   const tags = element("span", undefined, "tags");
   tags.append(element("span", item.list?.name, "tag"), accountTag(item),
-    ...(item.importance === "high" ? [element("span", "High importance", "flag")] : []));
+    ...(item.importance === "high" ? [element("span", "High importance", "flag")] : []), ...appTags(item));
   const meta = element("span", undefined, "meta");
   meta.append(tags, element("time", dueText(item.due)));
-  entry.append(meta, element("strong", item.subject || "(no title)"),
-    ...(item.preview ? [element("span", item.preview, "about")] : []));
-  const box = element("input");
-  box.type = "checkbox";
-  box.checked = item.isCompleted;
-  box.setAttribute("aria-label", `Completed: ${item.subject || "(no title)"}`);
-  box.addEventListener("change", async () => {
-    box.disabled = true;
-    if (await changeTask({ action: "complete", id: item.id, value: box.checked })) return;
-    box.checked = item.isCompleted;
-    box.disabled = false;
-  });
-  const check = element("label", undefined, "check");
-  check.append(box);
-  const line = element("li");
-  line.append(check, entry);
-  return line;
+  const title = item.subject || "(no title)";
+  entry.append(meta, element("strong", title), ...(item.preview ? [element("span", item.preview, "about")] : []));
+  // A round button, so that completing a task does not look like selecting it.
+  const done = button(item.isCompleted ? "✓" : "", async () => {
+    done.disabled = true;
+    if (!await changeTask({ action: "complete", id: item.id, value: !item.isCompleted })) done.disabled = false;
+  }, "done");
+  done.setAttribute("aria-pressed", item.isCompleted);
+  done.setAttribute("aria-label", `Completed: ${title}`);
+  done.title = item.isCompleted ? "Reopen" : "Mark done";
+  return listLine(item.id, entry, taskSelected.has(item.id), title, chooseTask, () => {
+    popUp(taskDetail);
+    openTask(item.id);
+  }, done);
+}
+
+function renderTaskControls() {
+  const ticked = taskSelected.size;
+  const targets = taskTargets().length;
+  showSelectAll(tasksPane, ticked, tasks.size);
+  taskBulk.hidden = targets === 0;
+  taskCount.textContent = `${targets} selected`;
+  for (const control of taskBulk.querySelectorAll("button, select, input")) control.disabled = taskBusy;
+}
+
+function chooseTask(id, checked, range) {
+  tick(tasksPane, taskSelected, id, checked, range ? taskAnchor : null);
+  taskAnchor = id;
+  renderTaskControls();
+}
+
+function taskTargets() {
+  return targetIds(taskSelected, highlightedRow(taskList)).map((id) => tasks.get(id)).filter(Boolean);
+}
+
+function renderTasks() {
+  const grid = layout === "grid";
+  taskList.hidden = grid;
+  taskGridRoot.hidden = !grid;
+  if (grid) {
+    taskList.replaceChildren();
+    taskGrid.render([...tasks.values()]);
+  } else {
+    taskGrid.clear();
+    taskList.replaceChildren(...[...tasks.values()].map(taskRow));
+  }
+  renderTaskControls();
 }
 
 async function loadTasks(offset = 0) {
   const request = ++tasksRequest;
   const query = filterQuery(taskFilters);
   query.set("offset", offset);
+  // The grid edits the notes, so they are read whole.
+  query.set("notes", "true");
   tasksStatus.textContent = "Loading…";
   tasksMore.hidden = true;
+  if (offset === 0) loadFacets();
   try {
     const page = await api(`/api/tasks?${query}`);
     if (request !== tasksRequest) return;
-    if (offset === 0) taskList.replaceChildren();
-    taskList.append(...page.items.map(taskRow));
+    if (offset === 0) tasks.clear();
+    for (const item of page.items) tasks.set(item.id, item);
+    if (offset === 0) {
+      for (const id of taskSelected) if (!tasks.has(id)) taskSelected.delete(id);
+    }
     tasksNext = page.next;
     tasksMore.hidden = tasksNext === null;
-    tasksStatus.textContent = taskList.children.length ? `${taskList.children.length} shown`
+    renderTasks();
+    tasksStatus.textContent = tasks.size ? shownText(tasks.size, tasksNext)
       : "No tasks here. Use Pull tasks to fetch them from an Outlook or Hotmail mailbox.";
   } catch (error) {
     if (request !== tasksRequest) return;
@@ -741,6 +844,7 @@ function closeTask() {
   taskShown = null;
   taskDetail.hidden = true;
   taskList.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  renderTaskControls();
 }
 
 /** The form for a saved task, or with no record for a new one. */
@@ -778,7 +882,9 @@ function taskForm(record) {
   }
   const buttons = element("div", undefined, "row");
   const save = element("button", record ? "Save" : "Create");
-  buttons.append(save, button("Cancel", closeTask));
+  const cancel = button("Cancel", closeTask);
+  cancel.dataset.cancel = "";
+  buttons.append(save, cancel);
   if (record) {
     buttons.append(button("Delete", async () => {
       const name = data.subject || "(no title)";
@@ -797,30 +903,45 @@ function taskForm(record) {
       if (task.due === (data.due ?? null)) delete task.due;
       if (task.importance === data.importance) delete task.importance;
       if (task.notes === data.body) delete task.notes;
-      if (Object.keys(task).length === 0) return closeTask();
+      if (Object.keys(task).length === 0) {
+        if (await saveTypedTags(taskDetail)) closeTask();
+        return;
+      }
     }
     save.disabled = true;
     const change = record ? { action: "update", id: record.id, task }
       : { action: "create", mailbox: mailbox.value, ...(list.value && { listId: list.value }), task };
-    if (await changeTask(change)) closeTask();
+    // Tags typed below are saved too, so closing does not lose them.
+    if (await changeTask(change) && await saveTypedTags(taskDetail)) closeTask();
     else save.disabled = false;
   });
   return form;
 }
 
 function showTask(record) {
+  usePopup(taskDetail);
   taskDetail.hidden = false;
   taskDetail.replaceChildren(closeButton(closeTask), element("h2", record ? "Edit task" : "New task"),
     ...(record ? [element("p", `${record.mailbox.name} · ${record.data.list?.name}`, "about")] : []),
-    taskForm(record));
+    taskForm(record), ...(record ? [tagsForm("task", record, (tags) => {
+      const item = tasks.get(record.id);
+      if (!item) return;
+      tasks.set(record.id, { ...item, tags });
+      renderTasks();
+      refreshSide();
+    })] : []));
   taskDetail.scrollTop = 0;
 }
 
 async function openTask(id) {
   const request = ++taskDetailRequest;
+  await saves.settled();
+  if (request !== taskDetailRequest) return;
+  usePopup(taskDetail);
   taskShown = id;
   taskList.querySelector("[aria-current]")?.removeAttribute("aria-current");
   taskList.querySelector(`.item[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
+  renderTaskControls();
   taskDetail.hidden = false;
   taskDetail.replaceChildren(element("p", "Loading…"));
   try {
@@ -871,10 +992,11 @@ function spamTargets() {
 
 function renderSpamControls() {
   const ticked = spamSelected.size;
-  spamSelectAll.disabled = spamItems.size === 0;
-  spamSelectAll.checked = ticked > 0 && ticked === spamItems.size;
-  spamSelectAll.indeterminate = ticked > 0 && ticked < spamItems.size;
+  showSelectAll(spamPane, ticked, spamItems.size);
   const chosen = spamTargets().length;
+  spamBulk.hidden = chosen === 0;
+  spamCount.textContent = `${chosen} selected`;
+  for (const control of spamBulk.querySelectorAll(".bulk-tags input, .bulk-tags button")) control.disabled = spamBusy;
   spamCheck.textContent = chosen ? `Check ${chosen} with spam agent` : "Check new with spam agent";
   spamCheck.disabled = spamBusy;
   for (const { button: control, label } of Object.values(SPAM_CHANGES)) {
@@ -885,40 +1007,49 @@ function renderSpamControls() {
 
 function spamRow(item) {
   spamItems.set(item.id, item);
-  const entry = button(undefined, (event) => {
-    if (event.shiftKey) {
-      chooseSpam(item.id, true, true);
-    } else if (event.ctrlKey || event.metaKey) {
-      chooseSpam(item.id, !spamSelected.has(item.id), false);
-    } else {
-      spamAnchor = item.id;
-      openSpam(item.id);
-    }
-  }, "item");
+  const entry = button(undefined, () => openSpam(item.id), "item");
   entry.dataset.id = item.id;
   const tags = element("span", undefined, "tags");
-  tags.append(verdictTag(item.label), accountTag({ mailbox: item.mailbox, type: "email" }), senderName(item));
+  tags.append(verdictTag(item.label), accountTag({ mailbox: item.mailbox, type: "email" }), senderName(item),
+    ...appTags(item));
   const meta = element("span", undefined, "meta");
   meta.append(tags, element("time", when(item.dateTime)));
   entry.append(meta, element("strong", item.subject || "(no subject)"),
     ...(item.reason ? [element("span", item.reason, "about")] : []));
   if (item.id === spamShown) entry.setAttribute("aria-current", "true");
-  const box = element("input");
-  box.type = "checkbox";
-  box.checked = spamSelected.has(item.id);
-  box.setAttribute("aria-label", `Select ${item.subject || "(no subject)"}`);
-  box.addEventListener("click", (event) => chooseSpam(item.id, box.checked, event.shiftKey));
-  const check = element("label", undefined, "check");
-  check.append(box);
-  const line = element("li");
-  line.append(check, entry);
-  return line;
+  return listLine(item.id, entry, spamSelected.has(item.id), item.subject || "(no subject)", chooseSpam, () => {
+    popUp(spamDetail);
+    openSpam(item.id);
+  });
 }
 
 function chooseSpam(id, checked, range) {
-  tick(spamList, spamSelected, id, checked, range ? spamAnchor : null);
+  tick(spamPane, spamSelected, id, checked, range ? spamAnchor : null);
   spamAnchor = id;
   renderSpamControls();
+}
+
+function renderSpam() {
+  const grid = layout === "grid";
+  spamList.hidden = grid;
+  spamGridRoot.hidden = !grid;
+  if (grid) {
+    spamList.replaceChildren();
+    spamGrid.render([...spamItems.values()]);
+  } else {
+    spamGrid.clear();
+    spamList.replaceChildren(...[...spamItems.values()].map(spamRow));
+  }
+  renderSpamControls();
+}
+
+// The label is only saved here; the mailbox is not changed.
+const SPAM_NOTE = { name: "you", reasoning: "Set in the web app." };
+
+async function setSpamLabel(id, label) {
+  await api("/api/spam-labels", { id, label, agent: SPAM_NOTE });
+  const item = spamItems.get(id);
+  if (item) spamItems.set(id, { ...item, label, reason: SPAM_NOTE.reasoning });
 }
 
 function renderSpamMailboxes() {
@@ -941,17 +1072,19 @@ async function loadSpam(offset = 0) {
     spamItems.clear();
     spamList.replaceChildren();
     renderSpamControls();
+    loadFacets();
   }
   try {
     const page = await api(`/api/spam?${query}`);
     if (request !== spamRequest) return;
-    spamList.append(...page.items.map(spamRow));
+    for (const item of page.items) spamItems.set(item.id, item);
     if (offset === 0) {
       for (const id of spamSelected) if (!spamItems.has(id)) spamSelected.delete(id);
     }
     spamNext = page.next;
     spamMore.hidden = spamNext === null;
-    spamStatus.textContent = spamItems.size ? `${spamItems.size} shown`
+    renderSpam();
+    spamStatus.textContent = spamItems.size ? shownText(spamItems.size, spamNext)
       : "No spam here. Choose Spam in a pull menu on the Control plane to fetch some.";
   } catch (error) {
     if (request !== spamRequest) return;
@@ -967,11 +1100,28 @@ function closeSpam() {
   renderSpamControls();
 }
 
-function showSpam(record) {
+function showSpam(record, typed) {
   const { data, agent } = record;
   const close = closeButton(closeSpam);
   const verdict = element("p");
-  verdict.append(verdictTag(agent?.label), ...(agent ? [` ${agent.reasoning}`] : []));
+  const showVerdict = (review) => verdict.replaceChildren(verdictTag(review?.label),
+    ...(review ? [` ${review.reasoning}`] : []));
+  showVerdict(agent);
+  const label = element("select");
+  label.append(new Option("Not checked", ""), new Option("Spam", "Spam"), new Option("Normal", "Normal"));
+  label.options[0].disabled = true;
+  label.value = agent?.label ?? "";
+  label.addEventListener("change", async () => {
+    try {
+      await setSpamLabel(record.id, label.value);
+      showVerdict({ label: label.value, ...SPAM_NOTE });
+      renderSpam();
+      refreshSide();
+      toast("Saved.");
+    } catch (error) {
+      toast(error.message);
+    }
+  });
   const move = button("Not spam", () => changeSpam("notSpam", [record.id], data.subject));
   move.title = "Report this email as not spam, and move it to your Inbox";
   const report = button("Report phishing", () => changeSpam("reportPhishing", [record.id], data.subject), "danger");
@@ -991,7 +1141,14 @@ function showSpam(record) {
     ["Folder", data.folder?.name],
     ["Checked by", agent && [agent.name, agent.model, when(agent.decidedAt)].filter(Boolean).join(" · ")],
   ]);
-  const parts = [close, element("h2", data.subject || "(no subject)"), verdict, actions, head];
+  const parts = [close, element("h2", data.subject || "(no subject)"), verdict, actions,
+    labelled("Label", label), tagsForm("spam", record, (tags) => {
+      const item = spamItems.get(record.id);
+      if (!item) return;
+      spamItems.set(record.id, { ...item, tags });
+      renderSpam();
+      refreshSide();
+    }, typed), head];
   if (data.webLink?.startsWith("https://")) {
     const link = element("a", "Open in mailbox");
     link.href = data.webLink;
@@ -1005,16 +1162,21 @@ function showSpam(record) {
 
 async function openSpam(id) {
   const request = ++spamDetailRequest;
+  await saves.settled();
+  if (request !== spamDetailRequest) return;
+  usePopup(spamDetail);
   spamShown = id;
   spamList.querySelector("[aria-current]")?.removeAttribute("aria-current");
   spamList.querySelector(`[data-id="${CSS.escape(id)}"]`)?.setAttribute("aria-current", "true");
   renderSpamControls();
+  // It is read again after the agent's check, under tags that may be typed.
+  const typed = typedTags(spamDetail, id);
   spamDetail.hidden = false;
   spamDetail.replaceChildren(element("p", "Loading…"));
   try {
     const record = await api(`/api/spam/${id}`);
     if (request !== spamDetailRequest || spamShown !== id) return;
-    showSpam(record);
+    showSpam(record, typed);
   } catch (error) {
     if (request !== spamDetailRequest) return;
     spamDetail.replaceChildren(element("p", `Could not load: ${error.message}`));
@@ -1039,7 +1201,7 @@ async function releaseSpam() {
 
 /** Has the spam agent label the given emails, or without any, the chosen mailboxes' unchecked ones. */
 async function checkSpam(ids) {
-  if (spamBusy) return;
+  if (spamBusy || !await readyForBulk(spamGrid, spamBulkStatus) || spamBusy) return;
   const choice = spamFilters.elements.mailbox.value;
   const group = choice.startsWith(GROUP_PREFIX);
   // A run takes one mailbox, so a group has one for each of its mailboxes.
@@ -1062,7 +1224,8 @@ async function checkSpam(ids) {
 /** Moves, reports or deletes emails in their mailboxes, one at a time, so one failure does not stop the others. */
 async function changeSpam(action, ids, subject = spamItems.get(ids[0])?.subject) {
   const change = SPAM_CHANGES[action];
-  if (spamBusy) return;
+  if (spamBusy || !await readyForBulk(spamGrid, spamBulkStatus) || spamBusy) return;
+  spamBulkStatus.textContent = "";
   if (change.question) {
     const what = ids.length === 1 ? `"${subject || "(no subject)"}"` : `${ids.length} emails`;
     if (!await ask(change.question(what), change.label) || spamBusy) return;
@@ -1131,16 +1294,27 @@ function groupList() {
 }
 
 // The list holds a flattened copy of each record.
-function replaceRow(record) {
-  const old = rowFor(record.id);
-  if (old) {
-    const current = old.querySelector("[aria-current]");
-    const { data, ...rest } = record;
-    old.replaceWith(row({ ...rest, ...data, sender: data.from, endTime: data.end }));
-    if (current) highlight(record.id);
-    // The old row may have held the panel.
-    placeDetail();
+const flatten = ({ data, ...rest }) => ({ ...rest, ...data, sender: data.from, endTime: data.end });
+
+/** Shows an item's new values in the list or grid. While more saves of it wait, the grid keeps what it has. */
+function updateItem(item) {
+  if (!items.has(item.id)) return;
+  items.set(item.id, item);
+  if (layout === "grid") {
+    if (!saves.more(item.id)) itemsGrid.update(item);
+    return;
   }
+  const old = rowFor(item.id);
+  if (!old) return;
+  const current = old.querySelector("[aria-current]");
+  old.replaceWith(row(item));
+  if (current) highlight(item.id);
+  // The old row may have held the panel.
+  placeDetail();
+}
+
+function replaceRow(record) {
+  updateItem(flatten(record));
   if (shownId === record.id && !detail.hidden) show(record);
 }
 
@@ -1149,11 +1323,12 @@ function removeRow(id) {
   selected.delete(id);
   if (!items.delete(id)) return;
   rowFor(id)?.remove();
+  itemsGrid.remove(id);
   placeDetail();
   groupList();
   // The following page starts one item earlier now.
   if (next !== null) next--;
-  status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
+  status.textContent = items.size ? shownText(items.size, next) : "Nothing found.";
 }
 
 /** An email has one triage label, so choosing one removes the others. "" removes them all. */
@@ -1166,37 +1341,673 @@ function categoryChanges(item, category) {
   ];
 }
 
-/** Sends each target's changes in turn, so one failure does not stop the others. */
+/** Row saves are waited for, and a failed one stops a bulk action until it is fixed. */
+async function readyForBulk(grid, say) {
+  await saves.settled();
+  if (!grid.hasFailed()) return true;
+  say.textContent = "Fix the row that was not saved first.";
+  // Also seen over a popup.
+  toast(say.textContent);
+  return false;
+}
+
+/** Runs each target's change in turn, so one failure does not stop the others, and says how it went.
+ * Gives how many failed. */
+async function eachTarget(targets, say, change) {
+  const failures = [];
+  let queued = 0;
+  for (const [index, target] of targets.entries()) {
+    say.textContent = `Saving ${index + 1} of ${targets.length}…`;
+    try {
+      // True when the change is still in the queue.
+      if (await change(target)) queued++;
+    } catch (error) {
+      failures.push(error.message);
+    }
+  }
+  const done = targets.length - failures.length - queued;
+  say.textContent = [
+    done && `${done} done.`,
+    queued && `${queued} queued; will be applied shortly.`,
+    failures.length && `${failures.length} failed: ${failures[0]}`,
+  ].filter(Boolean).join(" ");
+  return failures.length;
+}
+
+/** Sends each target's changes in turn. `change` is one, or gives those of a target. */
 async function bulkAct(targets, change) {
   if (bulkBusy || targets.length === 0) return;
   bulkBusy = true;
   renderBulk();
-  const failures = [];
-  let queued = 0;
-  for (const [index, target] of targets.entries()) {
-    const { id, type } = target;
-    bulkStatus.textContent = `Saving ${index + 1} of ${targets.length}…`;
-    try {
+  if (await readyForBulk(itemsGrid, bulkStatus)) {
+    await eachTarget(targets, bulkStatus, async ({ id, type }) => {
+      // Read again, as saves made since may have changed it.
+      const target = items.get(id) ?? targets.find((each) => each.id === id);
       let waiting = false;
-      for (const each of typeof change === "function" ? change(target) : [change]) {
+      for (const each of typeof change === "function" ? await change(target) : [change]) {
         const result = await api("/api/actions", { type, id, ...each });
         if (result.item) replaceRow(result.item);
         else if (result.deleted) removeRow(id);
         else waiting = true;
       }
-      if (waiting) queued++;
-    } catch (error) {
-      failures.push(error.message);
-    }
+      return waiting;
+    });
+    refreshSide();
   }
   bulkBusy = false;
-  const done = targets.length - failures.length - queued;
-  bulkStatus.textContent = [
-    done && `${done} done.`,
-    queued && `${queued} queued; will be applied shortly.`,
-    failures.length && `${failures.length} failed: ${failures[0]}`,
-  ].filter(Boolean).join(" ");
   renderBulk();
+}
+
+/** The move of an email to the folder of this name in its own mailbox, unless it is there. */
+async function moveTo(item, name) {
+  const { folders } = await mailboxChoices(item.mailbox.name);
+  const folder = folders.find((each) => each.name.toLowerCase() === name.toLowerCase())
+    ?? (name.toLowerCase() === "drawer" && folders.find((each) => each.name.toLowerCase().endsWith("/drawer")));
+  if (!folder) throw new Error(`${item.mailbox.name} has no folder ${name}.`);
+  return folder.id === item.folder?.id ? [] : [{ action: "move", folderId: folder.id }];
+}
+
+// The kinds of list that take tags: what is ticked, and how a row is shown with its new tags.
+const TAGGED = {
+  items: {
+    grid: () => itemsGrid, status: () => bulkStatus, type: (item) => item.type, data: () => items,
+    update: (item) => updateItem(item), busy: () => bulkBusy,
+    hold: (busy) => { bulkBusy = busy; renderBulk(); },
+  },
+  tasks: {
+    grid: () => taskGrid, status: () => taskBulkStatus, type: () => "task", data: () => tasks,
+    update: (item) => { tasks.set(item.id, item); renderTasks(); }, busy: () => taskBusy,
+    hold: (busy) => { taskBusy = busy; renderTaskControls(); },
+  },
+  spam: {
+    grid: () => spamGrid, status: () => spamBulkStatus, type: () => "spam", data: () => spamItems,
+    update: (item) => { spamItems.set(item.id, item); renderSpam(); }, busy: () => spamBusy,
+    hold: (busy) => { spamBusy = busy; renderSpamControls(); },
+  },
+};
+
+/** What a kind of list's bulk bar acts on. */
+function targetsOf(kind) {
+  if (kind === "tasks") return taskTargets();
+  if (kind === "spam") return spamTargets().map((id) => spamItems.get(id)).filter(Boolean);
+  return selection();
+}
+
+/** Adds or removes tags on each target, given as {add} or {remove}. */
+async function bulkTags(kind, targets, change) {
+  const list = TAGGED[kind];
+  if (list.busy() || targets.length === 0) return;
+  if (!(change.add ?? change.remove).length) {
+    list.status().textContent = "Enter a tag.";
+    return;
+  }
+  list.hold(true);
+  let failed = true;
+  if (await readyForBulk(list.grid(), list.status())) {
+    failed = await eachTarget(targets, list.status(), async (target) => {
+      const { tags } = await api("/api/tags", { type: list.type(target), id: target.id, ...change });
+      const item = list.data().get(target.id);
+      if (item) list.update({ ...item, tags });
+    });
+    refreshSide();
+  }
+  list.hold(false);
+  return !failed;
+}
+
+/** Saves a grid cell, after the row's earlier saves. `send` gives how to show the result. */
+function saveRow(grid, id, failed, saved, send) {
+  saves.add(id, async () => {
+    try {
+      const { queued, apply } = await send();
+      // Before the row is redrawn, so it shows what is now saved.
+      grid.mark(id, saved);
+      apply?.();
+      toast(queued ? "Queued; it will be applied shortly." : "Saved.");
+      refreshSide();
+    } catch (error) {
+      grid.mark(id, failed, error.message);
+      toast(error.message);
+    }
+  });
+}
+
+/** Makes a row's changes in its mailbox or To Do, one after another. */
+async function runChanges(type, id, changes, apply) {
+  let queued = false;
+  let record;
+  for (const change of changes) {
+    const reply = await api("/api/actions", { type, id, ...change });
+    if (reply.item) record = reply.item;
+    else queued = true;
+  }
+  return { queued, apply: record && (() => apply(record)) };
+}
+
+/** Saves the tags typed in a row, unless they have changed since the row was read. */
+async function saveTags(type, data, item, tags, update) {
+  // A search may have left the item out of the list while it was being edited.
+  const latest = () => data.get(item.id) ?? item;
+  const saved = await api("/api/tags", { type, id: item.id, tags, was: latest().tags ?? [] });
+  return { apply: () => update({ ...latest(), tags: saved.tags }) };
+}
+
+const CALENDAR_FIELDS = ["title", "start", "end", "location"];
+
+/** The event as a calendar grid row now has it. */
+function rowEvent(item, control) {
+  const cells = control.closest("tr");
+  const value = (field) => cells.querySelector(`[data-field="${field}"]`).dataset.saved;
+  const utc = (time) => (time ? `${new Date(time).toISOString().slice(0, 19)}Z` : "");
+  const day = (date) => (date ? `${date}T00:00:00Z` : "");
+  return {
+    subject: value("title"),
+    location: value("location"),
+    isAllDay: Boolean(item.isAllDay),
+    start: item.isAllDay ? day(value("start")) : utc(value("start")),
+    end: item.isAllDay ? value("end") && addDays(day(value("end")), 1) : utc(value("end")),
+  };
+}
+
+function commitItem(item, field, control) {
+  const { id, type } = item;
+  const value = control.dataset.saved;
+  // An event is saved whole, so saving any of its fields saves them all.
+  const whole = type === "calendar" && field !== "tags";
+  // Read now, as the row may be redrawn before the save runs.
+  const event = whole ? rowEvent(item, control) : undefined;
+  saveRow(itemsGrid, id, [field], whole ? CALENDAR_FIELDS : [field], () => {
+    if (field === "tags") return saveTags(type, items, item, parseTags(value), updateItem);
+    const latest = items.get(id) ?? item;
+    const changes = whole ? [{ action: "update", event }]
+      : field === "category" ? categoryChanges(latest, value)
+      : field === "folder" ? (value === latest.folder?.id ? [] : [{ action: "move", folderId: value }])
+      : [{ action: field, value: value === "true" }];
+    return runChanges(type, id, changes, replaceRow);
+  });
+}
+
+const flattenTask = ({ id, mailbox, dateTime, tags, data }) => ({
+  id, mailbox, dateTime, tags, subject: data.subject, list: data.list, isCompleted: data.isCompleted,
+  importance: data.importance, due: data.due, preview: data.body?.slice(0, 200), notes: data.body,
+});
+
+function updateTask(item) {
+  if (!tasks.has(item.id)) return;
+  tasks.set(item.id, item);
+  if (!saves.more(item.id)) taskGrid.update(item);
+}
+
+function commitTask(item, field, control) {
+  const { id } = item;
+  const value = control.dataset.saved;
+  saveRow(taskGrid, id, [field], [field], () => {
+    if (field === "tags") return saveTags("task", tasks, item, parseTags(value), updateTask);
+    const change = field === "done" ? { action: "complete", value: value === "true" }
+      : { action: "update", task: { [field]: field === "due" ? value || null : value } };
+    return runChanges("task", id, [change], (record) => updateTask(flattenTask(record)));
+  });
+}
+
+function updateSpam(item) {
+  if (!spamItems.has(item.id)) return;
+  spamItems.set(item.id, item);
+  if (!saves.more(item.id)) spamGrid.update(item);
+}
+
+function commitSpam(item, field, control) {
+  const { id } = item;
+  const value = control.dataset.saved;
+  saveRow(spamGrid, id, [field], [field], async () => {
+    if (field === "tags") return saveTags("spam", spamItems, item, parseTags(value), updateSpam);
+    await setSpamLabel(id, value);
+    return { apply: () => spamItems.has(id) && updateSpam(spamItems.get(id)) };
+  });
+}
+
+/** Labels spam emails by hand, as when they are dropped on a label. */
+async function bulkLabel(ids, label) {
+  if (spamBusy) return;
+  holdSpam("Saving…");
+  if (await readyForBulk(spamGrid, spamBulkStatus)) {
+    await eachTarget(ids, spamBulkStatus, (id) => setSpamLabel(id, label));
+  }
+  spamAgentStatus.textContent = "";
+  await releaseSpam();
+}
+
+// The cells of the grids. Those with "data-field" are saved when changed.
+function textInput(field, value, label, type = "text") {
+  const node = element("input");
+  node.type = type;
+  node.value = value ?? "";
+  node.dataset.field = field;
+  node.setAttribute("aria-label", label);
+  node.autocomplete = "off";
+  return node;
+}
+
+function selectInput(field, options, value, label) {
+  const node = element("select");
+  node.append(...options.map(([option, text]) => new Option(text, option)));
+  node.value = value;
+  node.dataset.field = field;
+  node.setAttribute("aria-label", label);
+  return node;
+}
+
+/** A tick box, or with a symbol a button that is pressed or not. */
+function toggleInput(field, checked, label, symbol) {
+  const box = element("input");
+  box.type = "checkbox";
+  box.checked = checked;
+  box.dataset.field = field;
+  box.setAttribute("aria-label", label);
+  const node = element("label", undefined, symbol ? `toggle symbol ${field}` : "toggle");
+  node.title = label;
+  node.append(box, ...(symbol ? [element("span", symbol)] : []));
+  return node;
+}
+
+/** The icon that opens a row's item, and by which the row is dragged onto the navigation. */
+function openIcon(item, symbol, onOpen) {
+  const link = element("a", symbol, "open");
+  link.href = location.hash || "#";
+  link.draggable = true;
+  link.dataset.drag = item.id;
+  link.title = "Open, or drag onto the navigation";
+  link.setAttribute("aria-label", `Open ${item.subject || "(no subject)"}`);
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    onOpen();
+  });
+  return link;
+}
+
+const openColumn = (symbol, onOpen) => ({
+  key: "open", label: "Open", className: "narrow", cell: (item) => openIcon(item, symbol, () => onOpen(item)),
+});
+const subjectColumn = (cell) => ({
+  key: "title", label: "Subject", className: "title", value: (item) => item.subject, cell,
+});
+const fromColumn = {
+  key: "from", label: "From", value: (item) => item.sender?.name || item.sender?.address, cell: senderName,
+};
+const receivedColumn = {
+  key: "date", label: "Received", value: (item) => item.dateTime, cell: (item) => element("time", when(item.dateTime)),
+};
+const mailboxColumn = {
+  key: "mailbox", label: "Mailbox", value: (item) => item.mailbox.address || item.mailbox.name, cell: accountTag,
+};
+const textColumn = (key, label, value) => ({ key, label, value, cell: (item) => element("span", value(item)) });
+const tagsColumn = {
+  key: "tags", label: "Tags", className: "tags-cell", value: (item) => (item.tags ?? []).join(", "),
+  cell: (item) => Object.assign(textInput("tags", (item.tags ?? []).join(", "), "Tags"), { maxLength: 1100 }),
+};
+
+const triageLabel = (item) => TRIAGE_LABELS.find((label) =>
+  item.categories?.some((name) => name.toLowerCase() === label.toLowerCase())) ?? "";
+
+/** A choice of the email's mailbox folders, with only its own until they are read. */
+function folderSelect(item) {
+  const current = item.folder ?? { id: "", name: "Inbox" };
+  const select = selectInput("folder", [[current.id, current.name]], current.id, "Folder");
+  mailboxChoices(item.mailbox.name).then(({ folders }) => {
+    const chosen = select.value;
+    const match = folders.find((folder) => folder.id === current.id)
+      ?? folders.find((folder) => folder.name === current.name);
+    const options = folders.map((folder) => new Option(folder.name, folder === match ? current.id : folder.id));
+    if (!match) options.unshift(new Option(current.name, current.id));
+    select.replaceChildren(...options);
+    select.value = chosen;
+  }).catch(() => {});
+  return select;
+}
+
+function emailColumns() {
+  return [
+    {
+      key: "flag", label: "Flag", heading: "⚑", className: "narrow", value: (item) => (item.isFlagged ? "0" : "1"),
+      cell: (item) => toggleInput("flag", Boolean(item.isFlagged), "Flag", "⚑"),
+    },
+    openColumn("✉", openInPopup),
+    subjectColumn((item) => element("span", item.subject || "(no subject)", item.isRead === false ? "unread" : "")),
+    fromColumn,
+    {
+      key: "read", label: "Read", className: "narrow", value: (item) => (item.isRead === false ? "0" : "1"),
+      cell: (item) => toggleInput("read", item.isRead !== false, "Read"),
+    },
+    receivedColumn,
+    mailboxColumn,
+    // The view of one category or folder hides its column.
+    ...(categoryList.querySelectorAll(":checked").length === 1 ? [] : [{
+      key: "category", label: "Category", value: triageLabel,
+      cell: (item) => [
+        selectInput("category", [["", "None"], ...TRIAGE_LABELS.map((label) => [label, label])], triageLabel(item),
+          "Category"),
+        ...(item.categories ?? []).filter((name) => !TRIAGE_LABELS.includes(name))
+          .map((name) => element("span", name, "tag category")),
+      ],
+    }]),
+    ...(filters.elements.folder.value ? [] : [{
+      key: "folder", label: "Folder", value: (item) => item.folder?.name ?? "Inbox", cell: folderSelect,
+    }]),
+    tagsColumn,
+  ];
+}
+
+function calendarColumns() {
+  // An orphan has gone from the calendar, so there is nothing to change there.
+  const locked = (item, control) => Object.assign(control, { disabled: isOrphan(item) });
+  const times = (field, label, value, date) => ({
+    key: field, label, value,
+    cell: (item) => locked(item, item.isAllDay
+      ? textInput(field, date(item), label, "date")
+      : textInput(field, localInput(value(item)), label, "datetime-local")),
+  });
+  return [
+    openColumn("▦", openInPopup),
+    {
+      key: "title", label: "Title", className: "title", value: (item) => item.subject,
+      cell: (item) => [
+        locked(item, Object.assign(textInput("title", item.subject, "Title"), { maxLength: 255 })),
+        ...(isOrphan(item) ? [element("span", "Orphan", "tag category")] : []),
+        ...(item.isCancelled ? [element("span", "Cancelled", "tag")] : []),
+      ],
+    },
+    times("start", "Starts", (item) => item.dateTime, (item) => item.dateTime.slice(0, 10)),
+    // An all-day event is shown with its last day, not the midnight after it.
+    times("end", "Ends", (item) => item.endTime, (item) => addDays(item.endTime, -1).slice(0, 10)),
+    textColumn("allDay", "All day", (item) => (item.isAllDay ? "Yes" : "")),
+    {
+      key: "location", label: "Location", value: (item) => item.location,
+      cell: (item) => locked(item, Object.assign(textInput("location", item.location, "Location"), { maxLength: 255 })),
+    },
+    textColumn("calendar", "Calendar", (item) => item.calendar?.name),
+    mailboxColumn,
+    tagsColumn,
+  ];
+}
+
+const IMPORTANCE = [["low", "Low"], ["normal", "Normal"], ["high", "High"]];
+
+function taskColumns() {
+  return [
+    openColumn("☑", (item) => openTaskPopup(item.id)),
+    {
+      key: "title", label: "Title", className: "title", value: (item) => item.subject,
+      cell: (item) => Object.assign(textInput("title", item.subject, "Title"), { maxLength: 255 }),
+    },
+    {
+      key: "done", label: "Done", className: "narrow", value: (item) => (item.isCompleted ? "1" : "0"),
+      cell: (item) => toggleInput("done", Boolean(item.isCompleted), "Done", "✓"),
+    },
+    { key: "due", label: "Due", value: (item) => item.due, cell: (item) => textInput("due", item.due, "Due", "date") },
+    {
+      key: "importance", label: "Importance",
+      value: (item) => String(IMPORTANCE.findIndex(([value]) => value === item.importance)),
+      cell: (item) => selectInput("importance", IMPORTANCE, item.importance ?? "normal", "Importance"),
+    },
+    {
+      key: "notes", label: "Notes", className: "notes", value: (item) => item.notes,
+      cell: (item) => {
+        const node = element("textarea");
+        Object.assign(node, { rows: 1, maxLength: 20_000, value: item.notes ?? "" });
+        node.dataset.field = "notes";
+        node.setAttribute("aria-label", "Notes");
+        return node;
+      },
+    },
+    textColumn("list", "List", (item) => item.list?.name),
+    mailboxColumn,
+    tagsColumn,
+  ];
+}
+
+function spamColumns() {
+  return [
+    openColumn("✉", (item) => openSpamPopup(item.id)),
+    subjectColumn((item) => {
+      const node = element("span", item.subject || "(no subject)");
+      node.title = item.reason ?? "";
+      return node;
+    }),
+    fromColumn,
+    receivedColumn,
+    mailboxColumn,
+    ...(spamFilters.elements.label.value ? [] : [{
+      key: "label", label: "Label", value: (item) => item.label,
+      cell: (item) => {
+        const select = selectInput("label", [["", "Not checked"], ["Spam", "Spam"], ["Normal", "Normal"]],
+          item.label ?? "", "Label");
+        select.options[0].disabled = true;
+        return select;
+      },
+    }]),
+    tagsColumn,
+  ];
+}
+
+function openTaskPopup(id) {
+  popUp(taskDetail);
+  openTask(id);
+}
+
+function openSpamPopup(id) {
+  popUp(spamDetail);
+  openSpam(id);
+}
+
+const itemsGrid = createGrid(itemsGridRoot, {
+  name: () => filters.elements.type.value,
+  columns: () => (filters.elements.type.value === "calendar" ? calendarColumns() : emailColumns()),
+  selected, onCommit: commitItem, onEdit: (id) => items.has(id) && openInPopup(items.get(id)),
+  onRender: () => renderBulk(),
+});
+const taskGrid = createGrid(taskGridRoot, {
+  name: () => "tasks", columns: taskColumns, selected: taskSelected, onCommit: commitTask, onEdit: openTaskPopup,
+  onRender: () => renderTaskControls(),
+});
+const spamGrid = createGrid(spamGridRoot, {
+  name: () => "spam", columns: spamColumns, selected: spamSelected, onCommit: commitSpam, onEdit: openSpamPopup,
+  onRender: () => renderSpamControls(),
+});
+const popup = createPopup(popupDialog, ask);
+// Dragging a ticked row takes all the ticked rows.
+const sidePanel = createSide(side, sideSplitter, (id) => {
+  const ticked = !tasksPage.hidden ? taskSelected : !spamPage.hidden ? spamSelected : selected;
+  return ticked.has(id) ? [...ticked] : [id];
+});
+
+function renderItems() {
+  const grid = layout === "grid";
+  list.hidden = grid;
+  itemsGridRoot.hidden = !grid;
+  // Taken out before the rows go.
+  if (list.contains(detail)) splitter.after(detail);
+  if (grid) {
+    list.replaceChildren();
+    itemsGrid.render([...items.values()]);
+  } else {
+    itemsGrid.clear();
+    list.replaceChildren(...[...items.values()].map(row));
+    groupList();
+  }
+  placeDetail();
+  renderBulk();
+}
+
+function setLayout(value) {
+  if (value === layout) return;
+  layout = value;
+  localStorage.setItem("layout", value);
+  // A record open beside a list closes, unless it holds changes, which move to the popup.
+  for (const [panel, close] of [[detail, closeDetail], [taskDetail, closeTask], [spamDetail, closeSpam]]) {
+    if (panel.hidden) continue;
+    if (panel.querySelector("form[data-dirty]")) popUp(panel);
+    else close();
+  }
+  showLayout();
+  renderItems();
+  renderTasks();
+  renderSpam();
+}
+
+// The navigation panel, for the page shown. Its counts come from the server, so they cover every page of a list.
+const facets = {};
+// The folder names of each mailbox, once read.
+const folderNames = new Map();
+let facetRequest = 0;
+let sideTimer;
+
+function currentList() {
+  if (!tasksPage.hidden) return "tasks";
+  if (!spamPage.hidden) return "spam";
+  return agendaPage.hidden ? undefined : filters.elements.type.value;
+}
+
+function itemsQuery() {
+  const query = filterQuery(filters);
+  // Emails are looked back over, and events ahead.
+  const days = chosenDays(filters, filters.elements.type.value === "calendar");
+  if (days) for (const [name, value] of Object.entries(rangeQuery(...days))) query.set(name, value);
+  return query;
+}
+
+async function loadFacets() {
+  const current = currentList();
+  if (!current) return;
+  const request = ++facetRequest;
+  renderSide();
+  const kind = current === "tasks" || current === "spam" ? current : "items";
+  const query = kind === "items" ? itemsQuery() : filterQuery(kind === "tasks" ? taskFilters : spamFilters);
+  try {
+    const found = await api(`/api/facets/${kind}?${query}`);
+    if (request !== facetRequest) return;
+    facets[current] = found;
+  } catch {
+    // The entries still filter, without counts.
+    if (request !== facetRequest) return;
+    delete facets[current];
+  }
+  renderSide();
+}
+
+function refreshSide() {
+  clearTimeout(sideTimer);
+  sideTimer = setTimeout(loadFacets, 500);
+}
+
+const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
+const countOf = (counts, name) => counts && (counts.find((each) => sameName(each.name, name))?.count ?? 0);
+
+function tagSection(found, chosen, choose, drop) {
+  const names = found?.tags.map(({ name }) => name) ?? [];
+  if (chosen && !names.some((name) => sameName(name, chosen))) names.push(chosen);
+  return {
+    key: "tags", title: "Tags", entries: [
+      { label: "All tags", current: !chosen, choose: () => choose("") },
+      ...names.map((name) => ({
+        label: name, count: countOf(found?.tags, name), current: Boolean(chosen) && sameName(name, chosen),
+        choose: () => choose(chosen && sameName(name, chosen) ? "" : name), drop: (ids) => drop(name, ids),
+      })),
+    ],
+  };
+}
+
+const itemsFor = (ids) => ids.map((id) => items.get(id)).filter(Boolean);
+
+function folderSection(found) {
+  const chosen = filters.elements.folder.value;
+  const mailbox = new FormData(filters).get("mailbox");
+  // One mailbox lists all its folders, also those with nothing saved.
+  const single = mailbox && !mailbox.startsWith(GROUP_PREFIX) ? mailbox : undefined;
+  if (single && !folderNames.has(single)) {
+    folderNames.set(single, []);
+    mailboxChoices(single).then(({ folders }) => {
+      folderNames.set(single, folders.map(({ name }) => name));
+      renderSide();
+    }).catch(() => folderNames.delete(single));
+  }
+  const names = [...(folderNames.get(single) ?? [])];
+  for (const name of [...(found?.folders ?? []).map((each) => each.name), ...(chosen ? [chosen] : [])]) {
+    if (!names.some((each) => sameName(each, name))) names.push(name);
+  }
+  const choose = (name) => {
+    filters.elements.folder.value = name;
+    filtersChanged(0);
+  };
+  return {
+    key: "folders", title: "Folders", entries: [
+      { label: "All folders", current: !chosen, choose: () => choose("") },
+      ...names.map((name) => ({
+        label: name.split("/").at(-1), title: name, depth: name.split("/").length - 1,
+        count: countOf(found?.folders, name), current: Boolean(chosen) && sameName(name, chosen),
+        choose: () => choose(name), drop: (ids) => bulkAct(itemsFor(ids), (item) => moveTo(item, name)),
+      })),
+    ],
+  };
+}
+
+function categorySection(found) {
+  const chosen = [...categoryList.querySelectorAll(":checked")].map((box) => box.value);
+  const choose = (name) => {
+    for (const box of categoryList.querySelectorAll("input")) box.checked = box.value === name;
+    filtersChanged(0);
+  };
+  return {
+    key: "categories", title: "Categories", entries: [
+      { label: "All categories", current: !chosen.length, choose: () => choose("") },
+      ...[...TRIAGE_LABELS, "None"].map((name) => ({
+        label: name === "None" ? "No category" : name, count: countOf(found?.categories, name),
+        current: chosen.length === 1 && chosen[0] === name, choose: () => choose(name),
+        drop: (ids) => bulkAct(itemsFor(ids), (item) => categoryChanges(item, name === "None" ? "" : name)),
+      })),
+    ],
+  };
+}
+
+function labelSection(found) {
+  const chosen = spamFilters.elements.label.value;
+  const choose = (label) => {
+    spamFilters.elements.label.value = label;
+    spamFiltersChanged();
+  };
+  return {
+    key: "labels", title: "Labels", entries: [
+      { label: "All labels", current: !chosen, choose: () => choose("") },
+      ...[["Spam", "Spam"], ["Normal", "Normal"], ["none", "Not checked"]].map(([value, label]) => ({
+        label, count: countOf(found?.labels, value), current: chosen === value, choose: () => choose(value),
+        // A label cannot be taken off again.
+        ...(value !== "none" && { drop: (ids) => bulkLabel(ids, value) }),
+      })),
+    ],
+  };
+}
+
+function renderSide() {
+  const current = currentList();
+  if (!current) return;
+  const found = facets[current];
+  const tags = (kind, form, changed) => tagSection(found, form.elements.tag.value,
+    (name) => {
+      form.elements.tag.value = name;
+      changed();
+    },
+    (name, ids) => bulkTags(kind, ids.map((id) => TAGGED[kind].data().get(id)).filter(Boolean), { add: [name] }));
+  sidePanel.render(
+    current === "tasks" ? [tags("tasks", taskFilters, taskFiltersChanged)]
+      : current === "spam" ? [labelSection(found), tags("spam", spamFilters, spamFiltersChanged)]
+      : [...(current === "email" ? [folderSection(found), categorySection(found)] : []),
+        tags("items", filters, () => filtersChanged(0))]);
+}
+
+/** Puts the navigation panel in the page shown. */
+function placeSide() {
+  const home = !tasksPage.hidden ? tasksPage.querySelector(".split")
+    : !spamPage.hidden ? spamPage.querySelector(".split")
+    : agendaPage.hidden ? undefined : agendaPage.querySelector("main");
+  if (home && side.parentElement !== home) home.prepend(side, sideSplitter);
 }
 
 function highlight(id) {
@@ -1211,6 +2022,10 @@ function highlight(id) {
  * which is also where it goes when the list has no row for the record or the calendar is shown.
  */
 function placeDetail() {
+  if (popup.holds(detail)) {
+    underRow = false;
+    return;
+  }
   const line = narrow.matches && !viewing() && openId && rowFor(openId);
   underRow = Boolean(line);
   if (line) {
@@ -1222,7 +2037,7 @@ function placeDetail() {
 
 /** Brings the row holding the panel, or above the calendar the panel itself, to the top of the screen. */
 function scrollToDetail() {
-  if (detail.hidden) return;
+  if (detail.hidden || popup.holds(detail)) return;
   if (list.contains(detail)) detail.parentElement.scrollIntoView();
   else if (narrow.matches && viewing()) detail.scrollIntoView();
 }
@@ -1231,10 +2046,15 @@ function scrollToDetail() {
 function showLayout() {
   const view = viewing();
   agendaPage.classList.toggle("viewing", view);
+  agendaPage.classList.toggle("gridded", layout === "grid" && !view);
+  for (const page of [tasksPage, spamPage]) page.classList.toggle("gridded", layout === "grid");
   agendaHeader.hidden = view;
   listPane.hidden = view;
   calendarPane.hidden = !view;
   for (const tab of calendarTabs.children) tab.setAttribute("aria-selected", tab.dataset.tab === calendarTab);
+  for (const toggle of document.querySelectorAll("[data-layout]")) {
+    toggle.setAttribute("aria-pressed", toggle.dataset.layout === layout);
+  }
 }
 
 /** Every event on the days from one up to another, a page at a time. */
@@ -1252,27 +2072,28 @@ async function load(offset = 0) {
   const request = ++listRequest;
   // The calendar shows the same events, so it is read again whenever the list starts over.
   if (offset === 0 && viewing()) calendarView.load();
-  const query = filterQuery(filters);
+  const query = itemsQuery();
   query.set("offset", offset);
-  // Emails are looked back over, and events ahead.
-  const days = chosenDays(filters, filters.elements.type.value === "calendar");
-  if (days) for (const [name, value] of Object.entries(rangeQuery(...days))) query.set(name, value);
   status.textContent = "Loading…";
   more.hidden = true;
   if (offset === 0) {
     items.clear();
-    // Taken out before the rows go.
-    if (list.contains(detail)) splitter.after(detail);
-    list.replaceChildren();
+    // The grid keeps its rows until the new ones arrive, so a cell being edited is not taken away.
+    if (layout === "list") {
+      // Taken out before the rows go.
+      if (list.contains(detail)) splitter.after(detail);
+      list.replaceChildren();
+    }
     renderBulk();
+    loadFacets();
   }
   try {
     const page = await api(`/api/items?${query}`);
     if (request !== listRequest) return;
-    list.append(...page.items.map(row));
-    groupList();
+    for (const item of page.items) items.set(item.id, item);
     const wasUnderRow = underRow;
-    placeDetail();
+    next = page.next;
+    renderItems();
     if (wasUnderRow && narrow.matches && !underRow) {
       // Its row has gone, so the record closes with it.
       detailRequest++;
@@ -1282,14 +2103,13 @@ async function load(offset = 0) {
       scrollToDetail();
     }
     // The rows are new, so the open record's is highlighted again.
-    if (!detail.hidden) highlight(openId);
+    if (!detail.hidden && !popup.holds(detail)) highlight(openId);
     if (offset === 0) {
       for (const id of selected) if (!items.has(id)) selected.delete(id);
     }
     renderBulk();
-    next = page.next;
     more.hidden = next === null;
-    status.textContent = items.size ? `${items.size} shown` : "Nothing found.";
+    status.textContent = items.size ? shownText(items.size, next) : "Nothing found.";
   } catch (error) {
     if (request !== listRequest) return;
     status.textContent = `Could not load: ${error.message}`;
@@ -1335,8 +2155,8 @@ const saved = ({ item }) => show(item, "Saved.");
 
 /** A copy of one of the toolbar's icon menus, for the open record. */
 function recordMenu(name, choose) {
-  const trigger = bulk.querySelector(`[popovertarget="menu-${name}"]`).cloneNode(true);
-  const menu = bulk.querySelector(`#menu-${name}`).cloneNode(true);
+  const trigger = agendaPage.querySelector(`[popovertarget="menu-${name}"]`).cloneNode(true);
+  const menu = agendaPage.querySelector(`#menu-${name}`).cloneNode(true);
   menu.id = `record-menu-${name}`;
   trigger.setAttribute("popovertarget", menu.id);
   trigger.removeAttribute("data-only");
@@ -1402,6 +2222,64 @@ function emailActions(record) {
 
   panel.append(toolbar, categories);
   return panel;
+}
+
+/**
+ * The app's own tags of a saved record, edited and saved apart from the rest. `typed` is what had been
+ * typed but not saved before the record was drawn again.
+ */
+function tagsForm(type, record, saved, typed) {
+  let tags = record.tags ?? [];
+  const input = element("input");
+  Object.assign(input, { value: typed ?? tags.join(", "), maxLength: 1100, autocomplete: "off" });
+  const save = element("button", "Save tags");
+  const note = element("span", "", "about");
+  note.setAttribute("role", "status");
+  const form = element("form", undefined, "row tag-form");
+  form.dataset.record = record.id;
+  if (typed !== undefined) form.dataset.dirty = "";
+  form.append(labelled("Tags", input), save, note);
+  input.addEventListener("input", () => { note.textContent = ""; });
+  // False if the tags could not be saved.
+  async function saveNow() {
+    save.disabled = true;
+    let done = false;
+    try {
+      tags = (await api("/api/tags", { type, id: record.id, tags: parseTags(input.value), was: tags })).tags;
+      record.tags = tags;
+      input.value = tags.join(", ");
+      delete form.dataset.dirty;
+      note.textContent = "Saved.";
+      saved(tags);
+      done = true;
+    } catch (error) {
+      note.textContent = error.message;
+      toast(error.message);
+    }
+    save.disabled = false;
+    return done;
+  }
+  form.addEventListener("submit", (submit) => {
+    submit.preventDefault();
+    saveNow();
+  });
+  form.saveTyped = async () => !("dirty" in form.dataset) || saveNow();
+  return form;
+}
+
+/** The tags typed but not saved for this record, in its open panel. */
+const typedTags = (panel, id) =>
+  panel.hidden ? undefined : panel.querySelector(`.tag-form[data-dirty][data-record="${id}"] input`)?.value;
+
+/** Saves the typed tags along with the rest of a record's form. False if they could not be. */
+const saveTypedTags = async (panel) => await panel.querySelector(".tag-form")?.saveTyped() ?? true;
+
+/** Keeps an item's row in step with tags saved in its open record. */
+function itemTagged(id, tags) {
+  const item = items.get(id);
+  if (!item) return;
+  updateItem({ ...item, tags });
+  refreshSide();
 }
 
 /** A saved event that a pull found has gone from its calendar. */
@@ -1552,6 +2430,8 @@ function repeatFields(start) {
 function eventForm(record, slot) {
   detailRequest++;
   shownId = null;
+  const typed = typedTags(detail, record?.id);
+  usePopup(detail);
   detail.hidden = false;
   openId = record?.id ?? null;
   placeDetail();
@@ -1609,8 +2489,9 @@ function eventForm(record, slot) {
   }
 
   const buttons = element("div", undefined, "row");
-  buttons.append(element("button", record ? "Save" : "Create"),
-    button("Cancel", () => { if (record) show(record); else detail.hidden = true; }));
+  const cancel = button("Cancel", () => { if (record) show(record); else detail.hidden = true; });
+  cancel.dataset.cancel = "";
+  buttons.append(element("button", record ? "Save" : "Create"), cancel);
   form.append(labelled("Subject", subject), labelled("All day", allDay), labelled("Starts", start),
     labelled(allDay.checked ? "Last day" : "Ends", end), labelled("Location", location));
   // Only a new event can be made to repeat.
@@ -1640,8 +2521,10 @@ function eventForm(record, slot) {
   });
 
   const note = data?.seriesMasterId ? [element("p", "Changes apply to this occurrence only.", "about")] : [];
-  detail.replaceChildren(element("h2", record ? "Edit event" : "New event"), ...note,
-    element("p", "", "message"), form);
+  // A cross, so that the popup of an edit can be closed as any other.
+  detail.replaceChildren(closeButton(() => { detail.hidden = true; }),
+    element("h2", record ? "Edit event" : "New event"), ...note, element("p", "", "message"), form,
+    ...(record ? [tagsForm("calendar", record, (tags) => itemTagged(record.id, tags), typed)] : []));
   detail.scrollTop = 0;
   scrollToDetail();
 }
@@ -1788,6 +2671,8 @@ function json(title, value) {
 
 function show(record, message = "") {
   detailRequest++;
+  // Tags typed but not saved stay typed, as the record is drawn again under them.
+  const typed = typedTags(detail, record.id);
   shownId = record.id;
   openId = record.id;
   detail.hidden = false;
@@ -1799,15 +2684,21 @@ function show(record, message = "") {
     element("h2", record.data.subject || "(no subject)"),
     record.type === "email" ? emailActions(record) : calendarActions(record),
     element("p", message, "message"),
+    tagsForm(record.type, record, (tags) => itemTagged(record.id, tags), typed),
     ...recordDetails(record),
   );
   detail.scrollTop = 0;
 }
 
-async function open(item) {
+/** Opens a record, or with `edit` an event's form. */
+async function open(item, edit = false) {
   const request = ++detailRequest;
   shownId = null;
   openId = item.id;
+  // The record is read after the grid's edits to it are saved.
+  await saves.settled();
+  if (request !== detailRequest) return;
+  usePopup(detail);
   highlight(item.id);
   detail.hidden = false;
   detail.replaceChildren(element("p", "Loading…"));
@@ -1817,11 +2708,49 @@ async function open(item) {
     const record = await api(`/api/items/${item.type}/${item.id}`);
     if (request !== detailRequest) return;
     show(record);
+    if (edit && record.type === "calendar" && !isOrphan(record.data)) eventForm(record);
     scrollToDetail();
   } catch (error) {
     if (request !== detailRequest) return;
-    detail.replaceChildren(element("p", `Could not load: ${error.message}`));
+    detail.replaceChildren(closeButton(() => { detail.hidden = true; }),
+      element("p", `Could not load: ${error.message}`));
   }
+}
+
+/** The pencil of a list or grid row. */
+function openInPopup(item) {
+  popUp(detail);
+  open(item, true);
+}
+
+function closeDetail() {
+  detailRequest++;
+  shownId = null;
+  openId = null;
+  detail.hidden = true;
+  list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+  calendarView.highlight(null);
+  renderBulk();
+}
+
+function popUp(panel) {
+  popup.open(panel, () => {
+    if (panel === detail) {
+      splitter.after(detail);
+      closeDetail();
+    } else if (panel === taskDetail) {
+      tasksPage.querySelector(".split").append(taskDetail);
+      closeTask();
+    } else {
+      spamPage.querySelector(".split").append(spamDetail);
+      closeSpam();
+    }
+  });
+}
+
+/** The grid has no panel beside it, so there a record opens in the popup. */
+function usePopup(panel) {
+  if (layout === "grid" && !(panel === detail && viewing())) popUp(panel);
 }
 
 /** Saves a mailbox's group, which the lists' mailbox filters then offer. */
@@ -2729,6 +3658,11 @@ function showType(type) {
   selected.clear();
   anchor = null;
   bulkStatus.textContent = "";
+  // A folder or tag of the other type would list nothing.
+  filters.elements.folder.value = "";
+  filters.elements.tag.value = "";
+  // The grid's rows are the other type's.
+  itemsGrid.clear();
   // Close the other type's record, including one still being loaded or saved.
   detailRequest++;
   shownId = null;
@@ -2755,6 +3689,8 @@ function navigate() {
     if (link.hash === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
+  placeSide();
+  if (listing && filters.elements.type.value === page.slice(1)) loadFacets();
   if (listing) showType(page.slice(1));
   // Another page was opened directly, so have the email list ready.
   else if (!filters.elements.type.value) showType("email");
@@ -2944,11 +3880,31 @@ function filtersChanged(delay) {
   showDates(filters, filterDates);
   selected.clear();
   anchor = null;
-  for (const box of list.querySelectorAll(".check input")) box.checked = false;
+  for (const box of listPane.querySelectorAll("input.pick")) box.checked = false;
   bulkStatus.textContent = "";
   renderBulk();
   clearTimeout(typing);
   typing = setTimeout(load, delay);
+}
+
+function taskFiltersChanged(delay = 0) {
+  // Never act on tasks chosen under a different filter.
+  taskSelected.clear();
+  taskAnchor = null;
+  for (const box of tasksPane.querySelectorAll("input.pick")) box.checked = false;
+  taskBulkStatus.textContent = "";
+  renderTaskControls();
+  clearTimeout(tasksTyping);
+  tasksTyping = setTimeout(loadTasks, delay);
+}
+
+function spamFiltersChanged() {
+  // Never act on emails chosen under a different filter.
+  spamSelected.clear();
+  spamAnchor = null;
+  spamAgentStatus.textContent = "";
+  spamBulkStatus.textContent = "";
+  loadSpam();
 }
 
 filters.addEventListener("input", () => filtersChanged(250));
@@ -2992,6 +3948,9 @@ if (localStorage.getItem("groupBy") === "") displayList.querySelector('[value=""
 document.querySelector("#reset-filters").addEventListener("click", () => {
   // The hidden type field keeps the tab's value.
   filters.reset();
+  // Resetting leaves hidden fields as they are.
+  filters.elements.folder.value = "";
+  filters.elements.tag.value = "";
   filtersChanged(0);
 });
 filters.addEventListener("submit", (event) => event.preventDefault());
@@ -3002,30 +3961,130 @@ summaryFilters.addEventListener("input", () => {
   clearTimeout(summaryTyping);
   summaryTyping = setTimeout(loadSummary, 250);
 });
-selectAll.addEventListener("change", () => {
-  for (const id of items.keys()) {
-    if (selectAll.checked) selected.add(id);
-    else selected.delete(id);
-  }
-  for (const box of list.querySelectorAll(".check input")) box.checked = selectAll.checked;
-  renderBulk();
-});
+// Each list's select-all boxes, above it and in its grid's header.
+for (const [container, data, chosen, render] of [
+  [listPane, items, selected, () => renderBulk()],
+  [tasksPane, tasks, taskSelected, () => renderTaskControls()],
+  [spamPane, spamItems, spamSelected, () => renderSpamControls()],
+]) {
+  container.addEventListener("change", (event) => {
+    if (!event.target.matches(".select-all")) return;
+    for (const id of data.keys()) {
+      if (event.target.checked) chosen.add(id);
+      else chosen.delete(id);
+    }
+    for (const box of container.querySelectorAll("input.pick")) box.checked = event.target.checked;
+    render();
+  });
+}
+selectable(listPane, { choose, mark: (id) => { anchor = id; } });
+selectable(tasksPane, { choose: chooseTask, mark: (id) => { taskAnchor = id; } });
+selectable(spamPane, { choose: chooseSpam, mark: (id) => { spamAnchor = id; } });
 for (const control of bulk.querySelectorAll("[data-action]")) {
   control.addEventListener("click", () => {
     // Closed here, because a button disabled by its own click no longer closes a popover.
     control.closest("[popover]").hidePopover();
     const { action, value } = control.dataset;
-    bulkAct(selection("email"), action === "category"
-      ? (item) => categoryChanges(item, value)
-      : { action, value: value === "true" });
+    bulkAct(selection("email"), { action, value: value === "true" });
   });
 }
 for (const option of bulk.querySelectorAll("#menu-agent button")) {
-  option.addEventListener("click", () => {
+  option.addEventListener("click", async () => {
     option.closest("[popover]").hidePopover();
-    processWithAgent(option.dataset.value, selection("email").map((item) => item.id));
+    const ids = selection("email").map((item) => item.id);
+    if (await readyForBulk(itemsGrid, bulkStatus)) processWithAgent(option.dataset.value, ids);
   });
 }
+// A blank choice keeps what each email has.
+bulkApply.addEventListener("click", async () => {
+  const category = bulkCategory.value;
+  const { names } = bulkFolders;
+  const folder = bulkFolders.folders.find(({ name }) => name === bulkFolder.value);
+  if (!category && !folder) {
+    bulkStatus.textContent = "Choose a folder or a category.";
+    return;
+  }
+  await bulkAct(selection("email"), (item) => {
+    const folderId = folder?.ids[names.indexOf(item.mailbox.name)];
+    return [
+      ...(category ? categoryChanges(item, category === "None" ? "" : category) : []),
+      ...(folderId && folderId !== item.folder?.id ? [{ action: "move", folderId }] : []),
+    ];
+  });
+  bulkFolder.value = bulkCategory.value = "";
+});
+for (const [kind, bar] of [["items", bulk], ["tasks", taskBulk], ["spam", spamBulk]]) {
+  const input = bar.querySelector(".bulk-tags input");
+  // The box is emptied once every item has the change.
+  const tag = async (action) => {
+    if (await bulkTags(kind, targetsOf(kind), { [action]: parseTags(input.value) })) input.value = "";
+  };
+  for (const control of bar.querySelectorAll("[data-tags]")) {
+    control.addEventListener("click", () => tag(control.dataset.tags));
+  }
+  // Enter adds.
+  input.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing) return;
+    event.preventDefault();
+    tag("add");
+  });
+}
+
+/** Sends each ticked task's changes to To Do, then lists the tasks again. */
+async function bulkTasks(targets, change) {
+  if (taskBusy || targets.length === 0) return;
+  taskBusy = true;
+  renderTaskControls();
+  if (await readyForBulk(taskGrid, taskBulkStatus)) {
+    await eachTarget(targets, taskBulkStatus, async (item) => {
+      let waiting = false;
+      for (const each of change(item)) {
+        const result = await api("/api/actions", { type: "task", id: item.id, ...each });
+        if (result.deleted) taskSelected.delete(item.id);
+        else if (!result.item) waiting = true;
+      }
+      return waiting;
+    });
+    await loadTasks();
+  }
+  taskBusy = false;
+  renderTaskControls();
+}
+
+taskBulkApply.addEventListener("click", async () => {
+  const done = taskBulkDone.value;
+  const importance = taskBulkImportance.value;
+  if (!done && !importance) {
+    taskBulkStatus.textContent = "Choose done or importance.";
+    return;
+  }
+  await bulkTasks(taskTargets(), (item) => [
+    ...(done && String(Boolean(item.isCompleted)) !== done ? [{ action: "complete", value: done === "true" }] : []),
+    ...(importance && item.importance !== importance ? [{ action: "update", task: { importance } }] : []),
+  ]);
+  taskBulkDone.value = taskBulkImportance.value = "";
+});
+taskBulkDelete.addEventListener("click", async () => {
+  const targets = taskTargets();
+  const what = targets.length === 1 ? `"${targets[0].subject || "(no title)"}"` : `${targets.length} selected tasks`;
+  const removed = targets.length === 1 ? "It is" : "They are";
+  if (await ask(`Delete ${what}? ${removed} removed from Microsoft To Do.`)) {
+    bulkTasks(targets, () => [{ action: "delete" }]);
+  }
+});
+for (const toggle of document.querySelectorAll("[data-layout]")) {
+  toggle.addEventListener("click", () => setLayout(toggle.dataset.layout));
+}
+// What is typed in a record is noted, so that it is not lost without asking.
+document.addEventListener("input", (event) => {
+  const form = event.target.closest?.("#detail form, #task-detail form, #spam-detail form");
+  if (form) form.dataset.dirty = "";
+});
+addEventListener("beforeunload", (event) => {
+  if (leaving) return;
+  if (saves.pending() || [itemsGrid, taskGrid, spamGrid].some((grid) => grid.unsaved()) ||
+    document.querySelector("article:not([hidden]) form[data-dirty]")) event.preventDefault();
+});
 bulkDelete.addEventListener("click", async () => {
   // The Email and Calendar tabs each select one type.
   const targets = selection();
@@ -3039,17 +4098,13 @@ bulkDelete.addEventListener("click", async () => {
   if (await ask(question)) bulkAct(targets, { action: "delete" });
 });
 narrow.addEventListener("change", placeDetail);
-// Shift-click selects items, not the text between them.
-for (const container of [list, spamList]) {
-  container.addEventListener("mousedown", (event) => {
-    if (event.shiftKey) event.preventDefault();
-  });
-}
 more.addEventListener("click", () => load(next));
 allAction.addEventListener("click", () => {
   location.hash = "#email";
   showType("email");
   filters.reset();
+  filters.elements.folder.value = "";
+  filters.elements.tag.value = "";
   categoryList.querySelector('[value="Action"]').checked = true;
   // The Summary page counts emails in Drawer too, so all of them are shown.
   filters.elements.noDrawer.checked = false;
@@ -3070,6 +4125,11 @@ for (const tab of calendarTabs.children) {
   tab.addEventListener("click", () => {
     calendarTab = tab.dataset.tab;
     showLayout();
+    // The grid has no panel beside it, so a record open beside the calendar closes or moves to the popup.
+    if (layout === "grid" && !viewing() && !detail.hidden) {
+      if (detail.querySelector("form[data-dirty]")) popUp(detail);
+      else closeDetail();
+    }
     placeDetail();
     if (viewing()) calendarView.load();
   });
@@ -3085,31 +4145,14 @@ chatForm.elements.message.addEventListener("keydown", (event) => {
   sendChat();
 });
 newChat.addEventListener("click", () => showChat(null));
-spamFilters.addEventListener("input", () => {
-  // Never act on emails chosen under a different filter.
-  spamSelected.clear();
-  spamAnchor = null;
-  spamAgentStatus.textContent = "";
-  loadSpam();
-});
+spamFilters.addEventListener("input", spamFiltersChanged);
 spamFilters.addEventListener("submit", (event) => event.preventDefault());
-spamSelectAll.addEventListener("change", () => {
-  for (const id of spamItems.keys()) {
-    if (spamSelectAll.checked) spamSelected.add(id);
-    else spamSelected.delete(id);
-  }
-  for (const box of spamList.querySelectorAll("input[type=checkbox]")) box.checked = spamSelectAll.checked;
-  renderSpamControls();
-});
 spamCheck.addEventListener("click", () => checkSpam(spamTargets()));
 for (const [action, { button: control }] of Object.entries(SPAM_CHANGES)) {
   control.addEventListener("click", () => changeSpam(action, spamTargets()));
 }
 spamMore.addEventListener("click", () => loadSpam(spamNext));
-taskFilters.addEventListener("input", () => {
-  clearTimeout(tasksTyping);
-  tasksTyping = setTimeout(loadTasks, 300);
-});
+taskFilters.addEventListener("input", () => taskFiltersChanged(300));
 taskFilters.addEventListener("submit", (event) => event.preventDefault());
 taskNew.addEventListener("click", () => {
   closeTask();
@@ -3181,8 +4224,8 @@ splitter.addEventListener("pointerdown", (event) => {
 });
 splitter.addEventListener("pointermove", (event) => {
   if (!splitter.hasPointerCapture(event.pointerId)) return;
-  const { left, width } = splitter.parentElement.getBoundingClientRect();
-  sizeList((event.clientX - left) / width * 100);
+  const { width } = splitter.parentElement.getBoundingClientRect();
+  sizeList((event.clientX - listPane.getBoundingClientRect().left) / width * 100);
 });
 splitter.addEventListener("dblclick", () => sizeList(0));
 splitter.addEventListener("keydown", (event) => {

@@ -62,10 +62,18 @@ main, .split { flex: 1; display: flex; min-height: 0; }
 #splitter:hover, #splitter:focus-visible { background-color: #2563eb33; }
 #splitter:has(+ #detail[hidden]) { display: none; }
 @media (min-width: 721px) {
-  main > #list:has(~ #detail:not([hidden])) { flex: 0 0 clamp(220px, var(--list-width, 42%), 100% - 320px); }
+  main > #list:has(~ #detail:not([hidden])) { flex: 0 0 clamp(220px, var(--list-width, 42%), 100% - 320px - var(--side-width, 200px)); }
 }
 ul { list-style: none; margin: 0; padding: 0; }
-#bulk { display: flex; flex: 1 1 120px; min-width: 0; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bulk {
+  display: flex; min-width: 0; flex-wrap: wrap; gap: 8px; align-items: center; padding: 4px 8px;
+  border-radius: 8px; background: #2563eb1a;
+}
+.toolbar .bulk { flex: 1 1 120px; }
+#selected-count, #spam-count, #task-count { font-weight: 600; }
+.bulk-tags { display: flex; flex-wrap: wrap; gap: 8px; }
+#spam-bulk, #task-bulk { margin-bottom: 8px; }
+.bulk[hidden], .grid[hidden] { display: none; }
 .icon {
   width: 16px; height: 16px; vertical-align: -3px;
   fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
@@ -79,7 +87,8 @@ ul { list-style: none; margin: 0; padding: 0; }
 .options button { text-align: left; background: none; color: inherit; border: 0; border-radius: 4px; cursor: pointer; }
 .options button:hover:enabled { background: #2563eb1a; }
 .options button:disabled { opacity: 0.5; cursor: default; }
-#bulk-status:empty, #agent-status:empty { display: none; }
+#bulk-status:empty, #agent-status:empty, #spam-bulk-status:empty, #task-bulk-status:empty { display: none; }
+#spam-bulk-status, #task-bulk-status { margin: 0 0 4px; }
 #items li, #spam-items li, #task-items li { display: flex; border-bottom: 1px solid var(--line); }
 .check { padding: 10px 8px 0 4px; cursor: pointer; }
 /* Stays at the top of the list while it scrolls. */
@@ -89,7 +98,6 @@ ul { list-style: none; margin: 0; padding: 0; }
 }
 .summary .check { padding-block: 0; }
 .summary p { margin: 0; }
-#selected-count:not(:empty)::before { content: "· "; }
 .summary .hover-menu { margin-left: auto; }
 #items .group { padding: 14px 4px 4px; }
 .group h3 { margin: 0; font-size: 13px; }
@@ -192,7 +200,7 @@ ul { list-style: none; margin: 0; padding: 0; }
 .about { font-size: 13px; opacity: 0.75; }
 .close { float: right; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: inherit; font-size: 26px; line-height: 1; cursor: pointer; }
 .close:hover:enabled { background: #2563eb1a; }
-#detail form:not(.row), #task-detail form { display: block; }
+#detail form:not(.row), #task-detail form:not(.row) { display: block; }
 .actions { margin-bottom: 8px; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .row:empty { display: none; }
@@ -300,11 +308,108 @@ td .row { margin: 0; }
 .hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 dialog { max-width: min(420px, 90vw); padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
 dialog::backdrop { background: #0006; }
-dialog form { display: block; }
-dialog p { margin: 0 0 16px; overflow-wrap: anywhere; }
-dialog .row { justify-content: flex-end; margin: 0; }
+#confirm form { display: block; }
+#confirm p { margin: 0 0 16px; overflow-wrap: anywhere; }
+#confirm .row { justify-content: flex-end; margin: 0; }
+
+/* List and grid */
+.layouts { display: inline-flex; }
+.layouts button { border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
+.layouts button:first-child { border-radius: 8px 0 0 8px; }
+.layouts button:last-child { border-left: 0; border-radius: 0 8px 8px 0; }
+.layouts button[aria-pressed="true"] { background: #2563eb1a; color: var(--accent); font-weight: 600; }
+.tag.app { border-style: dashed; font-size: 12px; }
+button.edit { flex: none; align-self: center; padding: 4px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font-size: 16px; cursor: pointer; }
+button.edit:hover { background: #2563eb1a; }
+/* Round, so that completing a task does not look like selecting it. */
+button.done, .toggle.done span {
+  flex: none; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 2px solid #8888;
+  border-radius: 50%; background: none; font-size: 13px; cursor: pointer;
+}
+button.done { align-self: flex-start; margin: 10px 6px 0 0; color: #16a34a; }
+.tag-form { align-items: flex-end; }
+.tag-form .field { flex: 1 1 220px; margin: 0; }
+.gridded #list, .gridded #spam-list, .gridded #tasks-list { display: flex; flex-direction: column; overflow: hidden; }
+/* The grid has no panel beside it: a record opens in the popup. */
+.gridded #splitter, .gridded #detail, .gridded #spam-detail, .gridded #task-detail { display: none; }
+.gridded .summary { position: static; margin-top: 0; padding-top: 0; }
+/* The grid's header has its own select-all box. */
+.gridded .summary .check, .gridded .row > label:has(> .select-all) { display: none; }
+.gridded #more, .gridded #spam-more, .gridded #tasks-more { align-self: flex-start; margin-top: 6px; }
+.grid { flex: 1; min-height: 0; overflow: auto; }
+.grid table { width: max-content; min-width: 100%; max-width: none; }
+.grid th, .grid td { padding: 3px 4px; vertical-align: middle; white-space: nowrap; overflow-wrap: normal; }
+/* The header row and the edit column stay in view while the grid scrolls. */
+.grid th { position: sticky; top: 0; z-index: 1; background: Canvas; font-size: 12px; font-weight: 600; }
+.grid .edit-cell { position: sticky; right: 0; background: Canvas; }
+.grid th.edit-cell { z-index: 2; }
+.grid .sort { padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.grid th[aria-sort="ascending"] .sort::after { content: " ▲" / ""; }
+.grid th[aria-sort="descending"] .sort::after { content: " ▼" / ""; }
+.grid th.narrow, .grid td.narrow, .grid .pick { width: 1px; text-align: center; }
+.grid input[type="checkbox"].pick, .grid input.select-all { width: 16px; height: 16px; }
+.grid input:not([type="checkbox"]), .grid select, .grid textarea {
+  border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit;
+}
+.grid td :is(input, select, textarea):is(:hover:enabled, :focus) { border-color: var(--line); }
+.grid select option { background: Canvas; color: CanvasText; }
+.grid .title input { width: 28ch; }
+.grid .title span:not(.tag) { display: inline-block; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.grid span.unread { font-weight: 700; }
+.grid td .from, .grid td .tag.account { display: inline-block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
+.grid .notes textarea { display: block; width: 24ch; min-height: 2rem; max-height: 8rem; field-sizing: content; }
+.grid .tags-cell input { width: 18ch; }
+.grid a.open { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; cursor: grab; }
+.grid tr:has(input.pick:checked) td { background: linear-gradient(#2563eb1a, #2563eb1a) Canvas; }
+.grid tr.failed td { background: linear-gradient(#dc262640, #dc262640) Canvas; }
+#items li:has(> .check input:checked), #spam-items li:has(> .check input:checked), #task-items li:has(> .check input:checked) { background: #2563eb0d; }
+.toggle.symbol { position: relative; display: inline-grid; place-items: center; width: 28px; height: 26px; cursor: pointer; }
+.toggle.symbol input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.toggle.symbol span { pointer-events: none; }
+.toggle.flag input + span { opacity: 0.25; }
+.toggle.flag input:checked + span { color: #dc2626; opacity: 1; }
+.toggle.done input + span { color: transparent; }
+.toggle.done input:checked + span { color: #16a34a; }
+.toggle input:focus-visible + span { outline: 2px solid var(--accent); }
+
+/* The popup of a record. */
+#popup { width: min(64rem, calc(100vw - 32px)); max-width: none; height: min(44rem, calc(100vh - 32px)); max-height: none; padding: 0; overflow: hidden; background: Canvas; color: CanvasText; }
+#popup[open] { display: flex; flex-direction: column; }
+#popup > article { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; border: 0; }
+#toast { position: fixed; bottom: 24px; left: 50%; translate: -50% 0; max-width: 90vw; padding: 8px 16px; border-radius: 8px; background: CanvasText; color: Canvas; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+#toast.show { opacity: 1; }
+
+/* The navigation panel. It is a popover for narrow screens; wider ones show it in place. */
+#side {
+  position: static; display: flex; flex: none; flex-direction: column; width: clamp(140px, var(--side-width, 200px), 40vw);
+  height: auto; margin: 0; padding: 8px; overflow-y: auto; border: 0; background: Canvas; color: inherit;
+}
+#side-splitter {
+  flex: none; width: 7px; cursor: col-resize; touch-action: none;
+  background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat;
+}
+#side-splitter:hover, #side-splitter:focus-visible { background-color: #2563eb33; }
+body > #side, body > #side-splitter, .viewing #side, .viewing #side-splitter { display: none; }
+.side-toggle, .side-close { display: none; }
+#side summary { padding: 6px 6px 2px; font-size: 12px; font-weight: 600; opacity: 0.75; cursor: pointer; }
+#side ul button { display: flex; gap: 6px; width: 100%; padding: 3px 8px; text-align: left; background: none; color: inherit; border: 0; border-radius: 6px; cursor: pointer; }
+#side ul button > span:first-child { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#side .count { margin-left: auto; font-size: 12px; opacity: 0.6; }
+#side ul button:hover, #side ul button[aria-current] { background: #2563eb1a; }
+#side ul button[aria-current] { font-weight: 600; }
+#side .drop-target { background: #2563eb40; outline: 2px dashed var(--accent); outline-offset: -2px; }
+#side .depth-1 { padding-left: 20px; }
+#side .depth-2 { padding-left: 32px; }
+#side .depth-3 { padding-left: 44px; }
 
 @media (max-width: 720px) {
+  .side-toggle, .side-close { display: inline-block; }
+  .side-close { align-self: flex-end; border: 0; background: none; color: inherit; font-size: 24px; }
+  #side { position: fixed; inset: 0 auto 0 0; display: none; width: min(18rem, 85vw); height: 100%; box-shadow: 0 0 32px #0006; }
+  #side:popover-open { display: flex; }
+  #side::backdrop { background: #0006; }
+  #side-splitter { display: none; }
+  .grid { flex: none; max-height: 75vh; }
   body { height: auto; }
   main, .split { flex-direction: column-reverse; }
   #detail, #action-detail, #spam-detail, #task-detail { border-left: 0; border-bottom: 1px solid var(--line); }

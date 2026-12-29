@@ -207,8 +207,7 @@ test("forwards the assistant chat only for this site and well-formed run IDs", a
     [["chat", "POST", '{"message":"Hi"}'], ["chat/caresp_1", "GET", undefined], ["chat", "GET", undefined]]);
 });
 
-test("saves tag colors and forwards mailbox sign-ins only for requests made by this site", async () => {
-  const { functionApp, sent } = fake();
+test("saves tag colors and forwards mailbox sign-ins only for requests made by this site", async () => {  const { functionApp, sent } = fake();
   const base = await start({ hosted: false, functionApp });
 
   for (const path of ["/api/control/colors", "/api/control/connect", "/api/control/connect/finish",
@@ -244,6 +243,20 @@ test("serves an email's HTML as a locked-down page, or an empty one without it",
   }
   assert.equal((await fetch(`${base}/api/items/email/${"b".repeat(64)}/html`)).status, 404);
   assert.equal((await fetch(path.replace("/email/", "/calendar/"))).status, 404);
+});
+
+test("forwards tags, spam labels and counts, changes only for this site", async () => {
+  const { functionApp, sent } = fake();
+  const base = await start({ hosted: false, functionApp });
+
+  for (const path of ["/api/tags", "/api/spam-labels"]) {
+    assert.equal((await fetch(base + path, json("https://evil.example"))).status, 403);
+    assert.equal((await fetch(base + path, json(base))).status, 200);
+  }
+  for (const list of ["items", "tasks", "spam"]) await fetch(`${base}/api/facets/${list}?tag=a`);
+  assert.equal((await fetch(`${base}/api/facets/chats`)).status, 404);
+  assert.deepEqual(urls(sent),
+    ["tags", "spam-labels", "data/facets/items?tag=a", "data/facets/tasks?tag=a", "data/facets/spam?tag=a"]);
 });
 
 test("reads tasks and a mailbox's task lists from the Function App", async () => {
