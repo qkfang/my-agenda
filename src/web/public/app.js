@@ -1137,14 +1137,24 @@ function showSpam(record, typed) {
   });
   const move = button("Not spam", () => changeSpam("notSpam", [record.id], data.subject));
   move.title = "Report this email as not spam, and move it to your Inbox";
-  const report = button("Report phishing", () => changeSpam("reportPhishing", [record.id], data.subject), "danger");
-  report.title = "Report this email to Microsoft, and move it to Deleted Items";
+  const gmail = record.mailbox.provider === "gmail";
+  // The link a pull saves opens All Mail, which leaves spam out, in whichever account is first.
+  const webLink = gmail
+    ? `https://mail.google.com/mail/u/?authuser=${encodeURIComponent(record.mailbox.address)}` +
+      `#spam/${encodeURIComponent(record.sourceId)}`
+    : data.webLink;
+  const report = button("Report phishing", () => {
+    // Gmail lets no app report phishing, so it is done there.
+    if (gmail) window.open(webLink, "_blank", "noopener,noreferrer");
+    else changeSpam("reportPhishing", [record.id], data.subject);
+  }, "danger");
+  report.title = gmail ? "Open this email in Gmail, to report it there"
+    : "Report this email to Microsoft, and move it to Deleted Items";
   const remove = button("Delete", () => changeSpam("deleteSpam", [record.id], data.subject), "danger");
   remove.title = "Move this email to Deleted Items or Trash";
   const check = button("Check with spam agent", () => checkSpam([record.id]));
   const actions = element("div", undefined, "row");
-  // Gmail has no way for an app to report phishing.
-  actions.append(move, ...(record.mailbox.provider === "gmail" ? [] : [report]), remove, check);
+  actions.append(move, report, remove, check);
   actions.querySelectorAll("button").forEach((node) => { node.disabled = spamBusy; });
   const head = definitions([
     ["Mailbox", `${record.mailbox.name} (${record.mailbox.address})`],
@@ -1155,6 +1165,8 @@ function showSpam(record, typed) {
     ["Checked by", agent && [agent.name, agent.model, when(agent.decidedAt)].filter(Boolean).join(" · ")],
   ]);
   const parts = [close, element("h2", data.subject || "(no subject)"), verdict, actions,
+    ...(gmail ? [element("p", "To report phishing, Gmail needs you to do it there: in the opened email, choose " +
+      "More ⋮, then Report phishing.", "about")] : []),
     labelled("Label", label), tagsForm("spam", record, (tags) => {
       const item = spamItems.get(record.id);
       if (!item) return;
@@ -1162,9 +1174,9 @@ function showSpam(record, typed) {
       renderSpam();
       refreshSide();
     }, typed), head];
-  if (data.webLink?.startsWith("https://")) {
+  if (webLink?.startsWith("https://")) {
     const link = element("a", "Open in mailbox");
-    link.href = data.webLink;
+    link.href = webLink;
     link.target = "_blank";
     link.rel = "noopener noreferrer";
     parts.push(link);
@@ -1239,8 +1251,18 @@ async function changeSpam(action, ids, subject = spamItems.get(ids[0])?.subject)
   const change = SPAM_CHANGES[action];
   if (spamBusy || !await readyForBulk(spamGrid, spamBulkStatus) || spamBusy) return;
   spamBulkStatus.textContent = "";
+  // Gmail lets no app report phishing, so its emails are left to be reported there.
+  const inGmail = action === "reportPhishing"
+    ? ids.filter((id) => spamItems.get(id)?.mailbox.provider === "gmail") : [];
+  const left = inGmail.length && `${inGmail.length} Gmail not reported: open each one and choose Report phishing.`;
+  ids = ids.filter((id) => !inGmail.includes(id));
+  if (!ids.length) {
+    spamAgentStatus.textContent = left;
+    return;
+  }
   if (change.question) {
-    const what = ids.length === 1 ? `"${subject || "(no subject)"}"` : `${ids.length} emails`;
+    const title = spamItems.get(ids[0])?.subject ?? subject;
+    const what = ids.length === 1 ? `"${title || "(no subject)"}"` : `${ids.length} emails`;
     if (!await ask(change.question(what), change.label) || spamBusy) return;
   }
   holdSpam(change.busy);
@@ -1266,6 +1288,7 @@ async function changeSpam(action, ids, subject = spamItems.get(ids[0])?.subject)
     unreported.length && `${unreported.length} moved without being reported: ${unreported[0]}`,
     queued && `${queued} queued; it will be done shortly.`,
     failures.length && `${failures.length} ${change.failed}: ${failures[0]}`,
+    left,
   ].filter(Boolean).join(" ");
   await releaseSpam();
   if (done) load();

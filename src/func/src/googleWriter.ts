@@ -152,7 +152,8 @@ export function googleWriter(token: string, options: RequestOptions = {}): Write
     // Gmail has no report to send. Removing the SPAM label, above, is all an app can tell it.
     async reportNotSpam() {},
     async reportPhishing() {
-      throw new IntegrationError("Gmail does not let apps report phishing. Report it in Gmail itself.", 501);
+      throw new IntegrationError(
+        "Gmail lets no app report phishing. Open the email in Gmail, then choose More, Report phishing.", 501);
     },
     async deleteMessage(id) {
       await gmail("POST", `messages/${encodeURIComponent(id)}/trash`);

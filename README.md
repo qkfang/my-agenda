@@ -574,7 +574,9 @@ phishing** first reports it to Microsoft as phishing (Graph
 [`reportMessage`](https://learn.microsoft.com/en-us/graph/api/message-reportmessage)),
 then deletes it the same way. If the report is refused, nothing is deleted. Both ask
 first, and both move the saved copy to the `archive` container. Gmail has no way for an
-app to report phishing, so report Gmail messages in Gmail.
+app to report phishing. For a Gmail message, **Report phishing** on the opened email opens it
+in Gmail, where you choose **More ⋮ > Report phishing**; then **Delete** it here if you like.
+Ticking several skips the Gmail ones.
 
 The agent holds only the key of `mailSpamLabels`, which can set `Spam` or `Normal` on
 saved spam and nothing else. Publish the Function App, then deploy it with
