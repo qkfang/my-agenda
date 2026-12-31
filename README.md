@@ -311,16 +311,18 @@ to see it whole.
 ### Lists and grids
 
 Email, the Calendar **List**, [Tasks](#tasks) and [Spam](#spam) show as a **Grid** or a **List**,
-as last chosen (top left). The grid saves each cell as you change it: email read, flag,
+as last chosen (top left). The grid saves each cell as you change it: email flag,
 category and folder; event title, times and location; task title, done, due, importance and
 notes; the spam label; and tags on all four. Other fields are read-only. A row that was not
 saved turns red and says why. Click a column header to sort the rows shown.
 
-The pencil on a row opens it in a popup. In the grid, a record always opens there.
+The pencil on a row opens it in a popup. In the grid, a record always opens there. The
+Email grid has no open icon: click the subject. Subjects are shown in full, bold when unread.
+An email's popup fills the screen. **Esc** closes a popup.
 
 The panel on the left filters by folder, category and tag (spam: by label and tag), with
 counts of everything the other filters match, not only of the rows loaded. Drag its edge to
-resize it. Drag a row's open icon (in a list, the row) onto an entry to move, categorize, label
+resize it. Drag a row's open icon (in the Email grid its subject, in a list the row) onto an entry to move, categorize, label
 or tag it; ticked rows go together. On a narrow screen the panel opens with **☰**.
 
 **Tags** are the app's own: they are saved with the item, not in the mailbox, and pulls keep
@@ -527,7 +529,8 @@ keys it needs.
 
 ### Tasks
 
-Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes, from all their task
+Lists the Microsoft To Do tasks of your Outlook and Hotmail mailboxes with the **Task**
+[scope](#mailbox-scope), from all their task
 lists. Filter by mailbox or group, status (open, completed or all) or words in the title and notes.
 A task's round button completes or reopens it; open it to change or delete it, or add one with **New task**.
 Changes are made in To Do at once and saved in the `tasks` container. **Pull tasks** (or
@@ -587,6 +590,7 @@ successfully. **Group** puts it in a [mailbox group](#mailbox-groups).
 The pull icon on a mailbox's row fetches that mailbox straight away, and the one above the
 list pulls every mailbox in turn. Both have the same menu: **Pull all** (email, calendar,
 spam and tasks), **Email and calendar**, **Spam** and **Tasks** (Outlook and Hotmail only).
+A choice the mailbox's [scope](#mailbox-scope) does not cover is turned off.
 
 **Pull emails from** sets how far back the pull menus read: the last 7,
 30, 90, 120 or 240 days, or custom dates, by when each email was received. It does not change the
@@ -602,8 +606,8 @@ The scheduled pull leaves spam alone. Outlook
 and Gmail delete old spam themselves (after about 30 days), but the saved copies stay.
 After updating from a version without it, run `deploy.ps1` and publish both apps.
 
-**Connect new mailbox** adds an Outlook, Microsoft 365 or Gmail account: choose the type, sign
-in, and it is saved and pulled. Without a name, one is made from the address, such as
+**Connect new mailbox** adds an Outlook, Microsoft 365 or Gmail account: choose the type and
+[scope](#mailbox-scope), sign in, and it is saved and pulled. Without a name, one is made from the address, such as
 `hotmail-jo`. An address that is already connected is refused. The first Microsoft mailbox of a
 type needs its [register script](#mailboxes), which creates the app registration.
 
@@ -637,6 +641,24 @@ page follows the run for up to 20 minutes; leaving or reloading it does not stop
 It needs the Function App, so it is not available with `run.ps1 -ReadOnly`. After
 updating from a version without it, run `deploy.ps1` and publish both apps. The
 agent boxes and buttons also need the [agent deployed](#deploy-it).
+
+#### Mailbox scope
+
+**Scope** on the Control plane sets what each mailbox is used for, and so what its sign-in
+asks for. For example, tick **Calendar** and **Task** only on your main mailbox.
+
+| Scope | Outlook / Hotmail | Microsoft 365 | Gmail |
+| --- | --- | --- | --- |
+| **General** (always on) | `openid`, `profile`, `offline_access` | the same | `openid`, `email`, only when **Email** is off |
+| **Email** (with spam) | `Mail.Read`, `Mail.ReadWrite` | the same | `gmail.modify` |
+| **Calendar** | `Calendars.Read`, `Calendars.ReadWrite` | the same | `calendar.readonly`, `calendar.events` |
+| **Task** | `Tasks.ReadWrite` | not offered | not offered |
+
+A mailbox saved without a choice has every scope its type offers. A new one added with
+**Connect new mailbox** starts with **Email** ticked. A scope that is off is not pulled or
+changed, and its status and errors are hidden. What was already saved stays. After ticking
+a scope the mailbox has not allowed before, choose **Sign in**. Turning one off takes effect
+at once, but does not withdraw what Microsoft or Google already granted.
 
 ### Changes you can make
 

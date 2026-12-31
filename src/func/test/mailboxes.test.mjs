@@ -54,7 +54,16 @@ test("lists every configured mailbox, without removed ones or database fields", 
   ]);
 
   assert.deepEqual(JSON.parse(JSON.stringify(listed)), [
-    { name: "home", provider: "outlook", group: "Focus" },
-    { name: "work", provider: "microsoft365", lastError: "No sign-in." },
+    { name: "home", provider: "outlook", group: "Focus", scopes: ["Email", "Calendar", "Task"] },
+    { name: "work", provider: "microsoft365", scopes: ["Email", "Calendar"], lastError: "No sign-in." },
   ]);
+});
+
+test("forgets what was noted of a scope that is turned off", () => {
+  const [listed] = listMailboxes([{ ...home, scopes: ["Calendar"] }], [{
+    id: "home", emails: 2, events: 3, spam: { emails: 1 }, tasks: { lastError: "No access to tasks." },
+  }]);
+
+  assert.deepEqual(JSON.parse(JSON.stringify(listed)),
+    { name: "home", provider: "outlook", scopes: ["Calendar"], events: 3 });
 });

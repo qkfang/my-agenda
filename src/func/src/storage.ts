@@ -96,8 +96,8 @@ export function accountStore(): AccountStore | undefined {
   return {
     async list() {
       // "group" is a keyword, so it is named in brackets.
-      const query = 'SELECT c.id AS name, c.provider, c.clientId, c.address, c["group"], c.addedAt FROM c ' +
-        "WHERE c.type = 'account'";
+      const query = 'SELECT c.id AS name, c.provider, c.clientId, c.address, c["group"], c.scopes, c.addedAt ' +
+        "FROM c WHERE c.type = 'account'";
       return (await config.items.query<SavedAccount>(query).fetchAll()).resources;
     },
     async create(account) {

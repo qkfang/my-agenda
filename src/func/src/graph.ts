@@ -120,16 +120,19 @@ export async function pullSpam(token: string, options: RequestOptions = {}, rang
   return { pulledAt: window.pulledAt, emails: await folderEmails(SPAM, token, options, window) };
 }
 
-export async function pullSnapshot(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
+export async function pullSnapshot(
+  token: string, options: RequestOptions = {}, range?: MailRange, read = { email: true, calendar: true },
+): Promise<Snapshot> {
   const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
   const list = <T extends { id: string }>(path: string, query: Record<string, string>) =>
     getAll<T>(`${path}?${new URLSearchParams(query)}`, token, options);
 
-  const emails = await folderEmails(INBOX, token, options, { mailStart, ...(mailEnd && { mailEnd }) });
+  const emails = read.email
+    ? await folderEmails(INBOX, token, options, { mailStart, ...(mailEnd && { mailEnd }) }) : [];
   const calendars: Snapshot["calendars"] = [];
-  for (const { id, name } of await list<{ id: string; name?: string }>("me/calendars", {
+  for (const { id, name } of read.calendar ? await list<{ id: string; name?: string }>("me/calendars", {
     $select: "id,name", $top: "100",
-  })) {
+  }) : []) {
     const events = await list<CalendarEvent>(`me/calendars/${encodeURIComponent(id)}/calendarView`, {
       startDateTime: pulledAt,
       endDateTime: calendarEnd,

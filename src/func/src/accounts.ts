@@ -3,11 +3,46 @@ import { IntegrationError } from "./errors.js";
 export const PROVIDERS = ["outlook", "microsoft365", "gmail"] as const;
 export type Provider = typeof PROVIDERS[number];
 
+/** What a mailbox's sign-in can be allowed to use, besides "General": who signed in, which every one has. */
+export const SCOPES = ["Email", "Calendar", "Task"] as const;
+export type Scope = typeof SCOPES[number];
+
 export interface Account {
   /** Identifies the mailbox in blob names, Cosmos DB items and requests. */
   name: string;
   provider: Provider;
   clientId: string;
+  /** The chosen scopes. Left out for all that the provider has. */
+  scopes?: Scope[];
+}
+
+/** Tasks are Microsoft To Do, which only personal Microsoft accounts are asked for. */
+const providerScopes = (provider: Provider): readonly Scope[] =>
+  provider === "outlook" ? SCOPES : SCOPES.filter((scope) => scope !== "Task");
+
+export function scopesOf({ provider, scopes }: Pick<Account, "provider" | "scopes">): Scope[] {
+  return providerScopes(provider).filter((scope) => !scopes || scopes.includes(scope));
+}
+
+export const allows = (account: Pick<Account, "provider" | "scopes">, scope: Scope) =>
+  scopesOf(account).includes(scope);
+
+/** Whether a pull of this folder has anything to read from the mailbox. */
+export function pulls(account: Account, folder: "inbox" | "spam" | "tasks"): boolean {
+  if (folder === "tasks") return allows(account, "Task");
+  return allows(account, "Email") || (folder === "inbox" && allows(account, "Calendar"));
+}
+
+/** A list or comma-separated text of scopes. "General" may be among them, as every sign-in has it. */
+export function parseScopes(value: unknown, provider: Provider): Scope[] {
+  const list = typeof value === "string" ? value.split(",") : value;
+  const names = Array.isArray(list)
+    ? list.map((each) => String(each).trim()).filter((each) => each && each !== "General") : undefined;
+  const offered = providerScopes(provider);
+  if (!names || names.some((name) => !offered.includes(name as Scope))) {
+    throw new IntegrationError(`The scopes of a ${provider} mailbox are: General, ${offered.join(", ")}.`, 400);
+  }
+  return offered.filter((scope) => names.includes(scope));
 }
 
 /** What a mailbox can be grouped as, to filter a large amount of mail: those to attend to, and the rest. */
@@ -58,6 +93,14 @@ export async function setGroup(name: string, group: unknown, store: AccountStore
   const chosen = group === "" ? undefined : parseGroup(group);
   const { group: _, ...account } = findAccount(await store.list(), name) as SavedAccount;
   await store.save({ ...account, ...(chosen && { group: chosen }) });
+}
+
+/** Chooses what a mailbox is used for. A scope it has not allowed yet needs a new sign-in. */
+export async function setScopes(name: string, value: unknown, store: AccountStore): Promise<Scope[]> {
+  const account = findAccount(await store.list(), name) as SavedAccount;
+  const scopes = parseScopes(value, account.provider);
+  await store.save({ ...account, scopes });
+  return scopes;
 }
 
 /** Without a name, returns the only mailbox. */

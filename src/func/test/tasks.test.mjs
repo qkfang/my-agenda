@@ -26,8 +26,17 @@ function memoryStore() {
 }
 
 test("only Outlook and Hotmail sign-ins ask for tasks", () => {
-  assert.ok(signInScopes("outlook").includes(TASK_SCOPES[0]));
-  assert.ok(!signInScopes("microsoft365").includes(TASK_SCOPES[0]));
+  assert.ok(signInScopes({ provider: "outlook" }).includes(TASK_SCOPES[0]));
+  assert.ok(!signInScopes({ provider: "microsoft365" }).includes(TASK_SCOPES[0]));
+});
+
+test("a sign-in asks only for the mailbox's scopes", () => {
+  const asked = (scopes) => signInScopes({ provider: "outlook", scopes })
+    .filter((scope) => scope.startsWith("https:")).map((scope) => scope.split("/").at(-1));
+
+  assert.deepEqual(asked(["Email"]), ["Mail.Read", "Mail.ReadWrite"]);
+  assert.deepEqual(asked(["Calendar", "Task"]), ["Calendars.Read", "Calendars.ReadWrite", "Tasks.ReadWrite"]);
+  assert.deepEqual(asked([]), []);
 });
 
 test("a due date is kept as the day it was set on", () => {

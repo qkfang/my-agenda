@@ -3,27 +3,35 @@ import {
   AuthError, CryptoProvider, InteractionRequiredAuthError, PublicClientApplication, ResponseMode,
 } from "@azure/msal-node";
 import type { IPublicClientApplication } from "@azure/msal-node";
-import type { Account } from "./accounts.js";
+import { allows, scopesOf } from "./accounts.js";
+import type { Account, Scope } from "./accounts.js";
 import { IntegrationError } from "./errors.js";
 import type { TextFile } from "./storage.js";
 
+type Chosen = Pick<Account, "provider" | "scopes">;
+
+const GRAPH_SCOPE = "https://graph.microsoft.com/";
+const graphScopes = (account: Chosen, names: Partial<Record<Scope, string>>) =>
+  scopesOf(account).flatMap((scope) => names[scope] ? [GRAPH_SCOPE + names[scope]] : []);
+
 /** What a pull asks for, so sign-ins made before write access keep working. */
-export const SCOPES = [
-  "https://graph.microsoft.com/Mail.Read",
-  "https://graph.microsoft.com/Calendars.Read",
-];
+export const readScopes = (account: Chosen) =>
+  graphScopes(account, { Email: "Mail.Read", Calendar: "Calendars.Read" });
 /** What an action asks for. Neither permission can send mail. */
-export const WRITE_SCOPES = [
-  "https://graph.microsoft.com/Mail.ReadWrite",
-  "https://graph.microsoft.com/Calendars.ReadWrite",
-];
+export const writeScopes = (account: Chosen) =>
+  graphScopes(account, { Email: "Mail.ReadWrite", Calendar: "Calendars.ReadWrite" });
 
 /** What the tasks of an Outlook mailbox ask for, apart, so a sign-in without it still reads mail. */
-export const TASK_SCOPES = ["https://graph.microsoft.com/Tasks.ReadWrite"];
+export const TASK_SCOPES = [`${GRAPH_SCOPE}Tasks.ReadWrite`];
+
+/** What every sign-in asks for, the "General" scope. */
+const GENERAL_SCOPES = ["openid", "profile", "offline_access"];
+const ALL: Chosen = { provider: "outlook" };
 
 /** What a sign-in asks for. */
-export const signInScopes = (provider: Account["provider"]) =>
-  [...SCOPES, ...WRITE_SCOPES, ...(provider === "outlook" ? TASK_SCOPES : [])];
+export const signInScopes = (account: Chosen) => [
+  ...GENERAL_SCOPES, ...readScopes(account), ...writeScopes(account), ...(allows(account, "Task") ? TASK_SCOPES : []),
+];
 
 export function createClient({ clientId, provider }: Pick<Account, "clientId" | "provider">): PublicClientApplication {
   const tenant = provider === "microsoft365" ? "organizations" : "consumers";
@@ -37,7 +45,7 @@ export async function connect(
   client: IPublicClientApplication,
   file: TextFile,
   openBrowser: (url: string) => Promise<void>,
-  scopes = signInScopes("outlook"),
+  scopes = signInScopes(ALL),
 ): Promise<string> {
   const { account } = await client.acquireTokenInteractive({
     scopes,
@@ -66,7 +74,7 @@ export type SignInReply = { code: string; verifier: string; redirectUri: string 
  * browser must keep to finish. Only the browser that started can finish, as it holds the verifier.
  */
 export async function startSignIn(
-  client: IPublicClientApplication, redirectUri: string, address?: string, scopes = signInScopes("outlook"),
+  client: IPublicClientApplication, redirectUri: string, address?: string, scopes = signInScopes(ALL),
 ) {
   const { verifier, challenge } = await new CryptoProvider().generatePkceCodes();
   const state = randomBytes(24).toString("base64url");
@@ -87,7 +95,7 @@ export async function startSignIn(
 /** Exchanges the code for tokens and saves them, unless another account than `expected` signed in. */
 export async function finishSignIn(
   client: IPublicClientApplication, file: TextFile, { code, verifier, redirectUri }: SignInReply, expected?: string,
-  scopes = signInScopes("outlook"),
+  scopes = signInScopes(ALL),
 ): Promise<string> {
   let result;
   try {
@@ -111,7 +119,7 @@ export async function finishSignIn(
 }
 
 export async function getAccessToken(
-  client: IPublicClientApplication, file: TextFile, name: string, scopes = SCOPES,
+  client: IPublicClientApplication, file: TextFile, name: string, scopes = readScopes(ALL),
 ): Promise<{ token: string; address: string }> {
   const saved = await file.read();
   if (!saved) throw reconnect(name, "is not connected yet");
@@ -128,7 +136,7 @@ export async function getAccessToken(
   } catch (error) {
     if (error instanceof InteractionRequiredAuthError ||
         (error instanceof AuthError && error.errorCode === "invalid_grant")) {
-      throw reconnect(name, scopes === SCOPES ? "has a sign-in that expired or was revoked"
+      throw reconnect(name, scopes.every((scope) => scope.endsWith(".Read")) ? "has a sign-in that expired or was revoked"
         : `has not allowed ${scopes === TASK_SCOPES ? "access to tasks" : "changes"} yet, or its sign-in expired`);
     }
     throw error;

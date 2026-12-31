@@ -69,6 +69,24 @@ test("a web sign-in saves tokens only for the expected account with every permis
   assert.equal(JSON.parse(file.text).refreshToken, "refresh");
 });
 
+test("a Gmail calendar without email signs in and pulls with only the calendar", async () => {
+  const redirectUri = "https://example.net/";
+  const { url, verifier } = startGoogleSignIn("client", redirectUri, undefined, ["Calendar"]);
+  const scope = new URL(url).searchParams.get("scope");
+  assert.match(scope, /^openid email \S+calendar\.readonly \S+calendar\.events$/);
+
+  const asked = [];
+  const fakeFetch = async (input) => {
+    asked.push(String(input));
+    if (String(input).includes("/token")) return Response.json({ access_token: "a", refresh_token: "r", scope });
+    return Response.json(String(input).includes("userinfo") ? { email: "me@gmail.com" } : { items: [] });
+  };
+  assert.equal(await finishGoogleSignIn("client", "secret", memoryFile(), { code: "c", verifier, redirectUri },
+    undefined, { fetch: fakeFetch }, ["Calendar"]), "me@gmail.com");
+  await pullGoogle("a", { now, fetch: fakeFetch }, undefined, { email: false, calendar: true });
+  assert.ok(!asked.some((each) => each.includes("gmail.googleapis.com")));
+});
+
 test("takes only a web application client for web sign-ins", () => {
   assert.deepEqual(parseWebClient('{"web":{"client_id":"a","client_secret":"b"}}'), { clientId: "a", clientSecret: "b" });
   for (const json of ['{"installed":{"client_id":"a","client_secret":"b"}}', "not json"]) {

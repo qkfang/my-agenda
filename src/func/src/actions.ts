@@ -259,7 +259,7 @@ export async function withCalendar(value: unknown, open: Dependencies["open"]): 
   const body = (value ?? {}) as Record<string, unknown>;
   if (body.type !== "calendar" || body.action !== "create" || body.calendarId !== undefined) return value;
   const name = body.calendar === undefined ? undefined : text(body.calendar, "calendar", 255).toLowerCase();
-  const { writer } = await open(text(body.mailbox, "mailbox", 40));
+  const { writer } = await open(text(body.mailbox, "mailbox", 40), "Calendar");
   const calendars = await writer.calendars();
   const found = name === undefined ? calendars[0] : calendars.find((each) => each.name.toLowerCase() === name);
   if (!found) throw invalid("this mailbox has no calendar of that name that can be changed");
@@ -271,7 +271,7 @@ export interface Dependencies extends TaskDependencies {
   /** The emails pulled from spam folders. Missing when there is no container for them. */
   spam?: ItemStore | undefined;
   /** Signs in to the mailbox with permission to change it. */
-  open(mailbox: string): Promise<{ writer: Writer; mailbox: Mailbox }>;
+  open(mailbox: string, scope: "Email" | "Calendar"): Promise<{ writer: Writer; mailbox: Mailbox }>;
   now?: Date;
 }
 
@@ -287,7 +287,7 @@ export async function applyAction(action: Action, dependencies: Dependencies) {
   };
 
   if (action.action === "create") {
-    const { writer, mailbox } = await open(action.mailbox);
+    const { writer, mailbox } = await open(action.mailbox, "Calendar");
     const calendar = find(await writer.calendars(), action.calendarId, "calendarId");
     const item = toEventItem(mailbox, calendar, await writer.createEvent(calendar.id, action.event), changedAt);
     if (!await store.create(item)) return { item: await replaceItem(item, store) };
@@ -296,7 +296,7 @@ export async function applyAction(action: Action, dependencies: Dependencies) {
 
   if (action.action === "draft") {
     // Nothing is saved here, as pulls read only the Inbox.
-    const { writer } = await open(action.mailbox);
+    const { writer } = await open(action.mailbox, "Email");
     await writer.createDraft(action.draft);
     return { drafted: true };
   }
@@ -310,7 +310,7 @@ export async function applyAction(action: Action, dependencies: Dependencies) {
     const saved = await spam.read(action.id, "email");
     if (!saved) throw new IntegrationError("That spam email is not saved.", 404);
     if (!store.archive || !spam.archive) throw noArchive();
-    const { writer } = await open(saved.mailbox.name);
+    const { writer } = await open(saved.mailbox.name, "Email");
     let result;
     if (action.action === "notSpam") {
       // Reported while still in the spam folder. A refused report does not keep a wanted email there.
@@ -350,7 +350,7 @@ export async function applyAction(action: Action, dependencies: Dependencies) {
     await store.archive(item, changedAt);
     return { deleted: true };
   }
-  const { writer } = await open(item.mailbox.name);
+  const { writer } = await open(item.mailbox.name, item.type === "calendar" ? "Calendar" : "Email");
   const data = item.data as { calendar?: Place; folder?: Place };
   const save = async (changed: AgendaItem) => ({ item: await replaceItem(changed, store) });
   const change = (changes: object) => save(changeItem(item, changes, changedAt));

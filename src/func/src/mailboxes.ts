@@ -1,3 +1,4 @@
+import { scopesOf } from "./accounts.js";
 import type { Account, Provider, SavedAccount } from "./accounts.js";
 
 /** One item in the config container: how the last pull of a mailbox went. */
@@ -74,11 +75,25 @@ export async function recordTaskPull(
   await store.save({ ...status, tasks });
 }
 
-/** Every configured mailbox, including those never pulled. Removed mailboxes are left out. */
+/**
+ * Every configured mailbox, including those never pulled. Removed mailboxes are left out, as is
+ * what was known of a scope since turned off.
+ */
 export function listMailboxes(accounts: SavedAccount[], statuses: MailboxStatus[]) {
-  return accounts.map(({ name, provider, group }) => {
+  return accounts.map((account) => {
+    const { name, provider, group } = account;
     const status = statuses.find((item) => item.id === name);
     const { address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks } = status ?? {};
-    return { name, provider, group, address, lastFetchedAt, lastAttemptAt, lastError, emails, events, spam, tasks };
+    const scopes = scopesOf(account);
+    const email = scopes.includes("Email");
+    const calendar = scopes.includes("Calendar");
+    return {
+      name, provider, group, scopes, address, lastFetchedAt, lastAttemptAt,
+      lastError: email || calendar ? lastError : undefined,
+      emails: email ? emails : undefined,
+      events: calendar ? events : undefined,
+      spam: email ? spam : undefined,
+      tasks: scopes.includes("Task") ? tasks : undefined,
+    };
   });
 }

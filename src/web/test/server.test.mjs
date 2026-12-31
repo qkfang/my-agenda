@@ -211,11 +211,11 @@ test("saves tag colors and forwards mailbox sign-ins only for requests made by t
   const base = await start({ hosted: false, functionApp });
 
   for (const path of ["/api/control/colors", "/api/control/connect", "/api/control/connect/finish",
-    "/api/control/group"]) {
+    "/api/control/group", "/api/control/scopes"]) {
     assert.equal((await fetch(base + path, json("https://evil.example"))).status, 403);
     assert.equal((await fetch(base + path, json(base))).status, 200);
   }
-  assert.deepEqual(urls(sent), ["colors", "connect", "connect/finish", "mailboxes"]);
+  assert.deepEqual(urls(sent), ["colors", "connect", "connect/finish", "mailboxes", "mailboxes"]);
 });
 
 test("serves an email's HTML as a locked-down page, or an empty one without it", async () => {

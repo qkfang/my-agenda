@@ -339,7 +339,9 @@ export function createPopup(dialog, ask) {
     control.click();
     discarding = false;
   }, true);
-  dialog.addEventListener("keydown", (event) => {
+  // On the document, as the focus falls to the body when what had it in the popup is redrawn.
+  document.addEventListener("keydown", (event) => {
+    if (!panel || !(dialog.contains(event.target) || event.target === document.body)) return;
     // An open menu takes the Escape itself.
     if (event.key !== "Escape" || event.isComposing || dialog.querySelector(":popover-open")) return;
     event.preventDefault();

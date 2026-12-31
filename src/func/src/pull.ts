@@ -1,5 +1,6 @@
-import type { Account } from "./accounts.js";
-import { createClient, getAccessToken, TASK_SCOPES, WRITE_SCOPES } from "./auth.js";
+import { allows } from "./accounts.js";
+import type { Account, Scope } from "./accounts.js";
+import { createClient, getAccessToken, readScopes, TASK_SCOPES, writeScopes } from "./auth.js";
 import { IntegrationError } from "./errors.js";
 import { getGoogleToken, pullGoogle, pullGoogleSpam } from "./google.js";
 import { googleWriter } from "./googleWriter.js";
@@ -9,9 +10,15 @@ import { graphWriter } from "./graphWriter.js";
 import { markOrphans, saveItems, toItems } from "./items.js";
 import type { AgendaItem } from "./items.js";
 import { itemStore, snapshotFile, spamStore, taskStore, tokenFile } from "./storage.js";
-import { graphTasks, hasTasks, syncTasks } from "./tasks.js";
+import { graphTasks, syncTasks } from "./tasks.js";
 
-async function signIn(account: Account, scopes?: string[]) {
+function checkScope(account: Account, scope: Scope) {
+  if (allows(account, scope)) return;
+  throw new IntegrationError(`Mailbox "${account.name}" has ${scope} turned off. ` +
+    "To use it, tick it on the Control plane, then choose Sign in.", 400);
+}
+
+async function signIn(account: Account, scopes = readScopes(account)) {
   const file = tokenFile(account.name);
   // A Google refresh token carries every permission given at sign-in.
   return account.provider === "gmail"
@@ -23,15 +30,19 @@ const writerFor = (account: Account, token: string) =>
   account.provider === "gmail" ? googleWriter(token) : graphWriter(token);
 
 /** A writer for listing folders and calendars, or with write access, for changing them. */
-export async function openMailbox(account: Account, write: boolean) {
-  const { token, address } = await signIn(account, write ? WRITE_SCOPES : undefined);
+export async function openMailbox(account: Account, write: boolean, scope: "Email" | "Calendar") {
+  checkScope(account, scope);
+  const { token, address } = await signIn(account, write ? writeScopes(account) : undefined);
   const mailbox = { name: account.name, provider: account.provider, address };
   return { writer: writerFor(account, token), mailbox };
 }
 
 /** A writer for a mailbox's tasks. */
 export async function openTaskMailbox(account: Account) {
-  if (!hasTasks(account)) throw new IntegrationError("Tasks are only for Outlook and Hotmail mailboxes.", 400);
+  if (account.provider !== "outlook") {
+    throw new IntegrationError("Tasks are only for Outlook and Hotmail mailboxes.", 400);
+  }
+  checkScope(account, "Task");
   const { token, address } = await signIn(account, TASK_SCOPES);
   const mailbox = { name: account.name, provider: account.provider, address };
   return { writer: graphTasks(token), mailbox };
@@ -60,14 +71,17 @@ export async function pullSpamAccount(account: Account, range?: MailRange) {
 
 export async function pullAccount(account: Account, range?: MailRange, added?: AgendaItem[]) {
   const { token, address } = await signIn(account);
+  const read = { email: allows(account, "Email"), calendar: allows(account, "Calendar") };
   const snapshot = await (account.provider === "gmail"
-    ? pullGoogle(token, {}, range)
-    : pullSnapshot(token, {}, range));
+    ? pullGoogle(token, {}, range, read)
+    : pullSnapshot(token, {}, range, read));
   const store = itemStore();
   const mailbox = { name: account.name, provider: account.provider, address };
   const items = store && {
     ...await saveItems(toItems(snapshot, mailbox), store, added),
-    orphaned: await markOrphans(snapshot, mailbox, store, writerFor(account, token).findEvent),
+    // Without the calendars, no saved event is listed, and that says nothing about it.
+    orphaned: read.calendar
+      ? await markOrphans(snapshot, mailbox, store, writerFor(account, token).findEvent) : 0,
   };
   await snapshotFile(account.name).write(JSON.stringify(snapshot));
   return {

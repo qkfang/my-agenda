@@ -1,7 +1,7 @@
 import { app, output } from "@azure/functions";
 import type { HttpRequest, HttpResponseInit, InvocationContext } from "@azure/functions";
 import { DefaultAzureCredential } from "@azure/identity";
-import { findAccount, setGroup } from "./accounts.js";
+import { allows, findAccount, pulls, scopesOf, setGroup, setScopes } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { parseAction, text, withCalendar } from "./actions.js";
 import { parseTriage, readTriage, runTriage, startTriage } from "./agent.js";
@@ -118,7 +118,8 @@ function stores() {
 
 function worker(context: InvocationContext): Worker {
   const { queue, items, spam, tasks } = stores();
-  const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), true);
+  const open: Worker["open"] = async (name, scope) =>
+    openMailbox(findAccount(await allAccounts(), name), true, scope);
   const openTasks = async (name: string) => openTaskMailbox(findAccount(await allAccounts(), name));
   return { queue, store: items, spam, tasks, open, openTasks, report: (error) => report(error, context) };
 }
@@ -157,8 +158,11 @@ api("mailPull", async (request, context) => {
   const folder = parseFolder(body);
   const accounts = await allAccounts();
   const name = request.query.get("account");
-  const chosen = name ? [findAccount(accounts, name)]
-    : folder === "tasks" ? accounts.filter(hasTasks) : accounts;
+  const chosen = name ? [findAccount(accounts, name)] : accounts.filter((account) => pulls(account, folder));
+  // Refused before it is tried, so no error is noted in the mailbox's status.
+  if (name && !pulls(chosen[0]!, folder)) {
+    throw new IntegrationError(`Mailbox "${name}" has nothing to pull there with its scopes.`, 400);
+  }
   const { results, failures } = await pull(chosen, context, range, folder);
   const status = failures.length && failures.length === results.length ? failures[0]!.status : 200;
   return { status, jsonBody: { accounts: results } };
@@ -168,13 +172,16 @@ async function mailboxStatuses() {
   return listMailboxes(await allAccounts(), await statusStore()?.list() ?? []);
 }
 
-// POST puts a mailbox in a group.
+// POST puts a mailbox in a group, or with "scopes" chooses what it is used for.
 api("mailMailboxes", async (request) => {
   if (request.method === "GET") return { jsonBody: await mailboxStatuses() };
   const body = (await requestBody(request) ?? {}) as Record<string, unknown>;
   const name = text(body.account, "account", 40);
   const store = accountStore();
   if (!store) throw new IntegrationError("Cosmos DB is not configured.", 500);
+  if (body.scopes !== undefined) {
+    return { jsonBody: { account: name, scopes: await setScopes(name, body.scopes, store) } };
+  }
   // An MCP call leaves out an empty argument.
   const group = body.group ?? "";
   await setGroup(name, group, store);
@@ -248,18 +255,18 @@ api("mailConnect", async (request) => {
   const mailbox = added ?? account;
   return {
     jsonBody: mailbox.provider === "gmail"
-      ? startGoogleSignIn(mailbox.clientId, redirectUri, address)
-      : await startSignIn(createClient(mailbox), redirectUri, address, signInScopes(mailbox.provider)),
+      ? startGoogleSignIn(mailbox.clientId, redirectUri, address, scopesOf(mailbox))
+      : await startSignIn(createClient(mailbox), redirectUri, address, signInScopes(mailbox)),
   };
 });
 
 api("mailConnectFinish", async (request) => {
   const { body, added, account, accounts, google, redirectUri, address } = await signInRequest(request);
   const reply = { code: text(body.code, "code", 8000), verifier: text(body.verifier, "verifier", 128, 43), redirectUri };
-  const finish = (mailbox: Pick<Account, "clientId" | "provider">, file: TextFile, expected?: string) =>
+  const finish = (mailbox: Pick<Account, "clientId" | "provider" | "scopes">, file: TextFile, expected?: string) =>
     mailbox.provider === "gmail"
-      ? finishGoogleSignIn(mailbox.clientId, google!.clientSecret, file, reply, expected)
-      : finishSignIn(createClient(mailbox), file, reply, expected, signInScopes(mailbox.provider));
+      ? finishGoogleSignIn(mailbox.clientId, google!.clientSecret, file, reply, expected, {}, scopesOf(mailbox))
+      : finishSignIn(createClient(mailbox), file, reply, expected, signInScopes(mailbox));
   if (!added) return { jsonBody: { address: await finish(account, tokenFile(account.name), address) } };
   const store = accountStore();
   const statuses = statusStore();
@@ -286,8 +293,11 @@ api("mailOptions", async (request) => {
     const { writer } = await openTaskMailbox(account);
     return { jsonBody: { lists: await writer.lists() } };
   }
-  const { writer } = await openMailbox(account, false);
-  const [folders, calendars] = await Promise.all([writer.folders(), writer.calendars()]);
+  const email = allows(account, "Email");
+  if (!email && !allows(account, "Calendar")) return { jsonBody: { folders: [], calendars: [] } };
+  const { writer } = await openMailbox(account, false, email ? "Email" : "Calendar");
+  const [folders, calendars] = await Promise.all(
+    [email ? writer.folders() : [], allows(account, "Calendar") ? writer.calendars() : []]);
   return { jsonBody: { folders, calendars } };
 });
 
@@ -295,7 +305,7 @@ api("mailOptions", async (request) => {
 api("mailBody", async (request) => {
   const account = findAccount(await allAccounts(), request.query.get("account") ?? undefined);
   const id = text(request.query.get("id"), "id", 1024);
-  const { writer } = await openMailbox(account, false);
+  const { writer } = await openMailbox(account, false, "Email");
   return { jsonBody: { html: await writer.html(id) } };
 });
 
@@ -320,7 +330,8 @@ api("mailActions", async (request, context) => {
 // Changes suggested by agents. Give an agent this function's own key, so it cannot approve them.
 api("mailProposals", async (request, context) => {
   const body = await requestBody(request);
-  const open = async (name: string) => openMailbox(findAccount(await allAccounts(), name), false);
+  const open: Worker["open"] = async (name, scope) =>
+    openMailbox(findAccount(await allAccounts(), name), false, scope);
   const action = parseAction(await withCalendar(body, open));
   const requester = parseRequester(body);
   if (action.action === "create" || action.action === "draft") findAccount(await allAccounts(), action.mailbox);
@@ -493,7 +504,8 @@ app.timer("mailScheduledPull", {
   handler: async (_timer, context) => {
     const accounts = await allAccounts();
     const added: AgendaItem[] = [];
-    const { results, failures } = await pull(accounts, context, undefined, "inbox", added);
+    const { results, failures } = await pull(
+      accounts.filter((account) => pulls(account, "inbox")), context, undefined, "inbox", added);
     context.log("Mail pull finished.", results);
     // A mailbox not yet signed in for tasks shows that in its status, without failing the timer.
     if (taskStore()) {

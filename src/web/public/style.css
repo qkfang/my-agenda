@@ -304,6 +304,7 @@ th, td { padding: 8px; text-align: left; vertical-align: top; border-bottom: 1px
 td { overflow-wrap: anywhere; }
 td .about { display: block; }
 td .row { margin: 0; }
+.scopes { display: grid; grid-template-columns: repeat(2, max-content); gap: 2px 12px; font-size: 13px; }
 .failed { color: #dc2626; }
 .hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 dialog { max-width: min(420px, 90vw); padding: 16px; border: 1px solid var(--line); border-radius: 10px; }
@@ -347,7 +348,11 @@ button.done { align-self: flex-start; margin: 10px 6px 0 0; color: #16a34a; }
 .grid th[aria-sort="ascending"] .sort::after { content: " ▲" / ""; }
 .grid th[aria-sort="descending"] .sort::after { content: " ▼" / ""; }
 .grid th.narrow, .grid td.narrow, .grid .pick { width: 1px; text-align: center; }
-.grid input[type="checkbox"].pick, .grid input.select-all { width: 16px; height: 16px; }
+.grid input[type="checkbox"].pick, .grid input.select-all { width: 16px; height: 16px; margin: 0; }
+/* The tick boxes and flags take no more room than they need. */
+.grid th.pick, .grid td.pick, .grid .flag-cell { padding-inline: 2px; }
+.grid .flag-cell .sort { padding-inline: 0; }
+.grid .flag-cell .toggle.symbol { width: 16px; }
 .grid input:not([type="checkbox"]), .grid select, .grid textarea {
   border: 1px solid transparent; border-radius: 4px; background: transparent; color: inherit; font: inherit;
 }
@@ -355,7 +360,13 @@ button.done { align-self: flex-start; margin: 10px 6px 0 0; color: #16a34a; }
 .grid select option { background: Canvas; color: CanvasText; }
 .grid .title input { width: 28ch; }
 .grid .title span:not(.tag) { display: inline-block; max-width: 40ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
-.grid span.unread { font-weight: 700; }
+/* An email's subject is shown whole, on as many lines as it takes. */
+.grid a.subject {
+  display: block; width: max-content; max-width: 48ch; color: inherit; text-decoration: none; white-space: normal;
+  overflow-wrap: anywhere;
+}
+.grid a.subject:hover { text-decoration: underline; }
+.grid a.subject.unread { font-weight: 700; }
 .grid td .from, .grid td .tag.account { display: inline-block; max-width: 18ch; overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
 .grid .notes textarea { display: block; width: 24ch; min-height: 2rem; max-height: 8rem; field-sizing: content; }
 .grid .tags-cell input { width: 18ch; }
@@ -375,6 +386,7 @@ button.done { align-self: flex-start; margin: 10px 6px 0 0; color: #16a34a; }
 /* The popup of a record. */
 #popup { width: min(64rem, calc(100vw - 32px)); max-width: none; height: min(44rem, calc(100vh - 32px)); max-height: none; padding: 0; overflow: hidden; background: Canvas; color: CanvasText; }
 #popup[open] { display: flex; flex-direction: column; }
+#popup:has(> #detail[data-type="email"]) { width: 100vw; height: 100vh; height: 100dvh; border: 0; border-radius: 0; }
 #popup > article { flex: 1; min-height: 0; overflow-y: auto; padding: 16px; border: 0; }
 #toast { position: fixed; bottom: 24px; left: 50%; translate: -50% 0; max-width: 90vw; padding: 8px 16px; border-radius: 8px; background: CanvasText; color: Canvas; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
 #toast.show { opacity: 1; }

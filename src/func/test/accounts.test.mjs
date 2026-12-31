@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findAccount, registerAccount, setGroup } from "../dist/accounts.js";
+import { findAccount, registerAccount, setGroup, setScopes } from "../dist/accounts.js";
 
 const home = { name: "home", provider: "outlook", clientId: "a" };
 const work = { name: "work", provider: "microsoft365", clientId: "b" };
@@ -24,6 +24,21 @@ test("puts a mailbox in a group, or takes it out, keeping what else is saved", a
 
   await assert.rejects(setGroup("home", "Other", store), (error) => error.status === 400);
   await assert.rejects(setGroup("gone", "Focus", store), (error) => error.status === 404);
+  assert.equal(saved.length, 2);
+});
+
+test("saves the scopes chosen for a mailbox, of those its provider has", async () => {
+  const saved = [];
+  const gmail = { name: "gmail", provider: "gmail", clientId: "g", group: "Spare" };
+  const store = { list: async () => [home, gmail], save: async (account) => saved.push(account) };
+
+  assert.deepEqual(await setScopes("home", "General, Task,Email", store), ["Email", "Task"]);
+  assert.deepEqual(await setScopes("gmail", ["General"], store), []);
+  assert.deepEqual(saved, [{ ...home, scopes: ["Email", "Task"] }, { ...gmail, scopes: [] }]);
+
+  for (const [name, scopes] of [["gmail", ["Task"]], ["home", ["Contacts"]], ["home", 1]]) {
+    await assert.rejects(setScopes(name, scopes, store), (error) => error.status === 400);
+  }
   assert.equal(saved.length, 2);
 });
 

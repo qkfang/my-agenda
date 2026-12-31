@@ -39,13 +39,19 @@
       </select>
       <input name="name" placeholder="Name (optional)" aria-label="Mailbox name" maxlength="40"
         pattern="[a-z0-9\-][a-z0-9_\-]*" title="Lowercase letters, digits, hyphens and underscores, not starting with an underscore">
+      <span class="row" role="group" aria-label="Scope">
+        <label title="Who is signed in; always on"><input type="checkbox" checked disabled> General</label>
+        <label><input type="checkbox" name="scopes" value="Email" checked> Email</label>
+        <label><input type="checkbox" name="scopes" value="Calendar"> Calendar</label>
+        <label title="Outlook and Hotmail only"><input type="checkbox" name="scopes" value="Task"> Task</label>
+      </span>
       <button>Sign in and add</button>
     </form>
     <p id="control-status" role="status"></p>
     <p id="signin-status" role="status"></p>
     <table>
       <thead>
-        <tr><th>Mailbox</th><th>Group</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
+        <tr><th>Mailbox</th><th>Group</th><th>Scope</th><th>Last fetched</th><th>Status</th><th><span class="hidden-label">Actions</span></th></tr>
       </thead>
       <tbody id="mailbox-rows"></tbody>
     </table>

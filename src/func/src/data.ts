@@ -52,8 +52,8 @@ export interface DataDependencies {
   data(): DataStore;
   /** The configured tag colors. */
   colors(): Promise<object>;
-  /** Every configured mailbox, with its group and how its last pull went. */
-  status(): Promise<{ name: string; group?: string | undefined }[]>;
+  /** Every configured mailbox, with its group, scopes and how its last pull went. */
+  status(): Promise<{ name: string; group?: string | undefined; scopes?: string[] }[]>;
 }
 
 export interface DataRequest {
@@ -183,8 +183,8 @@ export async function readData(request: DataRequest, dependencies: DataDependenc
     case "mailboxes": {
       const [saved, configured] = await Promise.all([dependencies.data().mailboxes(), dependencies.status()]);
       return (saved as { name: string }[]).map((mailbox) => {
-        const group = configured.find(({ name }) => name === mailbox.name)?.group;
-        return { ...mailbox, ...(group && { group }) };
+        const { group, scopes } = configured.find(({ name }) => name === mailbox.name) ?? {};
+        return { ...mailbox, ...(group && { group }), ...(scopes && { scopes }) };
       });
     }
     case "approvals":

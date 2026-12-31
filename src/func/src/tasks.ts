@@ -1,4 +1,5 @@
 // Microsoft To Do tasks of Outlook and Hotmail mailboxes: pulls, changes and their saved copies.
+import { allows } from "./accounts.js";
 import type { Account } from "./accounts.js";
 import { invalid } from "./actions.js";
 import { IntegrationError } from "./errors.js";
@@ -11,8 +12,8 @@ import type { AgendaItem, ItemStore, Mailbox } from "./items.js";
 const MAX_NOTES = 20_000;
 const IMPORTANCE = ["low", "normal", "high"] as const;
 
-/** Only personal Microsoft accounts are asked for To Do access. */
-export const hasTasks = ({ provider }: Pick<Account, "provider">) => provider === "outlook";
+/** Outlook and Hotmail mailboxes with the Task scope. */
+export const hasTasks = (account: Pick<Account, "provider" | "scopes">) => allows(account, "Task");
 
 export type TaskList = { id: string; name: string; isDefault: boolean };
 

@@ -51,6 +51,7 @@ const signIn = [
   arg("account", "Saved mailbox to sign in to again"),
   arg("provider", "Instead of account, to add a mailbox: gmail, outlook or m365"),
   arg("name", "Name for a new mailbox"),
+  list(arg("scopes", "For a new mailbox: Email, Calendar, Task (Outlook and Hotmail only); left out for all")),
 ];
 
 export const APIS: Record<string, { route: string; tools: Tool[] }> = {
@@ -67,11 +68,17 @@ export const APIS: Record<string, { route: string; tools: Tool[] }> = {
   mailMailboxes: { route: "mailboxes", tools: [
     {
       name: "list_mailboxes", method: "GET",
-      description: "List the mailboxes with their address, group, last fetch, last error and counts.",
+      description: "List the mailboxes with their address, group, scopes, last fetch, last error and counts.",
     },
     {
       name: "set_mailbox_group", method: "POST", description: "Put a mailbox in a group, used to filter.",
       args: [account, arg("group", "Focus or Spare; empty for none")],
+    },
+    {
+      name: "set_mailbox_scopes", method: "POST",
+      description: "Choose what a mailbox is used for. A scope it has not allowed yet needs a new sign-in.",
+      args: [account, list(required("scopes",
+        "All that apply: General (always on), Email, Calendar, Task (Outlook and Hotmail only)"))],
     },
   ] },
   mailColors: { route: "colors", tools: [

@@ -25,8 +25,8 @@ def _given(values: dict) -> dict:
 
 @tool
 async def list_mailboxes() -> list[dict]:
-    """List the mailboxes with their address, last successful fetch and last error."""
-    fields = ("name", "provider", "address", "lastFetchedAt", "lastError")
+    """List the mailboxes with their address, scopes (what each is used for), last successful fetch and last error."""
+    fields = ("name", "provider", "scopes", "address", "lastFetchedAt", "lastError")
     return [{field: box[field] for field in fields if field in box} for box in await fetch("status")]
 
 

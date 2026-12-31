@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Scope } from "./accounts.js";
 import { reconnect } from "./auth.js";
 import type { SignInReply } from "./auth.js";
 import { IntegrationError } from "./errors.js";
@@ -12,13 +13,17 @@ import type { TextFile } from "./storage.js";
 
 /**
  * Google has no narrower scope than gmail.modify for labels. It also permits sending,
- * which this app never does.
+ * which this app never does. Gmail mailboxes have no tasks here.
  */
-export const GOOGLE_SCOPES = [
-  "https://www.googleapis.com/auth/gmail.modify",
-  "https://www.googleapis.com/auth/calendar.readonly",
-  "https://www.googleapis.com/auth/calendar.events",
-];
+const GOOGLE_SCOPES: Partial<Record<Scope, string[]>> = {
+  Email: ["https://www.googleapis.com/auth/gmail.modify"],
+  Calendar: ["https://www.googleapis.com/auth/calendar.readonly", "https://www.googleapis.com/auth/calendar.events"],
+};
+const ALL: Scope[] = ["Email", "Calendar"];
+const apiScopes = (scopes: Scope[]) => scopes.flatMap((scope) => GOOGLE_SCOPES[scope] ?? []);
+// Gmail's profile tells the address of a mailbox with email; without it, these do.
+const IDENTITY = ["openid", "email"];
+const USERINFO = "https://openidconnect.googleapis.com/v1/userinfo";
 const AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN = "https://oauth2.googleapis.com/token";
 export const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me/";
@@ -44,12 +49,14 @@ export function parseWebClient(json: string): { clientId: string; clientSecret: 
   return { clientId: web.client_id, clientSecret: web.client_secret };
 }
 
-function authorizeUrl(clientId: string, redirectUri: string, state: string, verifier: string, address?: string) {
+function authorizeUrl(
+  clientId: string, redirectUri: string, state: string, verifier: string, scopes: Scope[], address?: string,
+) {
   return `${AUTHORIZE}?${new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: "code",
-    scope: GOOGLE_SCOPES.join(" "),
+    scope: [...(scopes.includes("Email") ? [] : IDENTITY), ...apiScopes(scopes)].join(" "),
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
     code_challenge_method: "S256",
     access_type: "offline",
@@ -62,6 +69,7 @@ function authorizeUrl(clientId: string, redirectUri: string, state: string, veri
 
 async function redeemCode(
   clientId: string, clientSecret: string, { code, verifier, redirectUri }: SignInReply, options: RequestOptions,
+  scopes: Scope[],
 ): Promise<SavedSignIn> {
   const tokens = await requestToken({
     client_id: clientId, client_secret: clientSecret, code, code_verifier: verifier,
@@ -72,27 +80,30 @@ async function redeemCode(
   }
   // Google lets the user untick permissions.
   const granted = tokens.scope?.split(" ");
-  if (granted && !GOOGLE_SCOPES.every((scope) => granted.includes(scope))) {
+  if (granted && !apiScopes(scopes).every((scope) => granted.includes(scope))) {
     throw new IntegrationError("Sign in again and allow every permission Google lists.", 400);
   }
-  const profile = await getJson("Gmail", `${GMAIL}profile`,
-    { Authorization: `Bearer ${tokens.access_token}` }, options) as { emailAddress: string };
-  return { address: profile.emailAddress, clientSecret, refreshToken: tokens.refresh_token };
+  const email = scopes.includes("Email");
+  const profile = await getJson(email ? "Gmail" : "Google", email ? `${GMAIL}profile` : USERINFO,
+    { Authorization: `Bearer ${tokens.access_token}` }, options) as { emailAddress?: string; email?: string };
+  const address = email ? profile.emailAddress : profile.email;
+  if (!address) throw new IntegrationError("Google did not return an account.", 502);
+  return { address, clientSecret, refreshToken: tokens.refresh_token };
 }
 
 /** The Google page the web app opens, and what the browser must keep to finish. */
-export function startGoogleSignIn(clientId: string, redirectUri: string, address?: string) {
+export function startGoogleSignIn(clientId: string, redirectUri: string, address?: string, scopes = ALL) {
   const verifier = randomBytes(48).toString("base64url");
   const state = randomBytes(24).toString("base64url");
-  return { url: authorizeUrl(clientId, redirectUri, state, verifier, address), state, verifier };
+  return { url: authorizeUrl(clientId, redirectUri, state, verifier, scopes, address), state, verifier };
 }
 
 /** Exchanges the code for tokens and saves them, unless another account than `expected` signed in. */
 export async function finishGoogleSignIn(
   clientId: string, clientSecret: string, file: TextFile, reply: SignInReply, expected?: string,
-  options: RequestOptions = {},
+  options: RequestOptions = {}, scopes = ALL,
 ): Promise<string> {
-  const saved = await redeemCode(clientId, clientSecret, reply, options);
+  const saved = await redeemCode(clientId, clientSecret, reply, options, scopes);
   if (expected && saved.address.toLowerCase() !== expected.toLowerCase()) {
     throw new IntegrationError(
       `You signed in as ${saved.address}, but this mailbox is ${expected}. Nothing was changed.`, 409);
@@ -108,6 +119,7 @@ export async function connectGoogle(
   file: TextFile,
   openBrowser: (url: string) => Promise<void>,
   options: RequestOptions = {},
+  scopes = ALL,
 ): Promise<string> {
   const verifier = randomBytes(48).toString("base64url");
   const state = randomBytes(24).toString("base64url");
@@ -132,7 +144,7 @@ export async function connectGoogle(
         else reject(new Error("Google did not allow the sign-in."));
       });
     });
-    await openBrowser(authorizeUrl(clientId, redirectUri, state, verifier));
+    await openBrowser(authorizeUrl(clientId, redirectUri, state, verifier, scopes));
     code = await redirected;
   } finally {
     clearTimeout(timeout);
@@ -140,7 +152,7 @@ export async function connectGoogle(
     server.closeAllConnections();
   }
 
-  const saved = await redeemCode(clientId, clientSecret, { code, verifier, redirectUri }, options);
+  const saved = await redeemCode(clientId, clientSecret, { code, verifier, redirectUri }, options, scopes);
   await file.write(JSON.stringify(saved));
   return saved.address;
 }
@@ -262,14 +274,17 @@ export async function pullGoogleSpam(token: string, options: RequestOptions = {}
   };
 }
 
-export async function pullGoogle(token: string, options: RequestOptions = {}, range?: MailRange): Promise<Snapshot> {
+export async function pullGoogle(
+  token: string, options: RequestOptions = {}, range?: MailRange, read = { email: true, calendar: true },
+): Promise<Snapshot> {
   const { pulledAt, mailStart, mailEnd, calendarEnd } = pullWindow(options.now, range);
   const headers = { Authorization: `Bearer ${token}` };
-  const emails = await labelEmails("INBOX", INBOX, { mailStart, ...(mailEnd && { mailEnd }) }, headers, options);
+  const emails = read.email
+    ? await labelEmails("INBOX", INBOX, { mailStart, ...(mailEnd && { mailEnd }) }, headers, options) : [];
 
   const calendars: Snapshot["calendars"] = [];
-  for (const { id, summary } of await list<{ id: string; summary?: string }>(
-    "Google Calendar", `${CALENDAR}users/me/calendarList`, { maxResults: "250" }, "items", headers, options)) {
+  for (const { id, summary } of read.calendar ? await list<{ id: string; summary?: string }>(
+    "Google Calendar", `${CALENDAR}users/me/calendarList`, { maxResults: "250" }, "items", headers, options) : []) {
     const events = await list<GoogleEvent>("Google Calendar", `${CALENDAR}calendars/${encodeURIComponent(id)}/events`, {
       timeMin: pulledAt, timeMax: calendarEnd, singleEvents: "true", orderBy: "startTime", maxResults: "250",
     }, "items", headers, options);

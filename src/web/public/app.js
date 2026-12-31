@@ -666,7 +666,7 @@ function mailboxAgentMenu(name) {
 function mailboxPullMenu(mailbox) {
   const menu = pullMenu.cloneNode(true);
   menu.id = `mailbox-pull-${mailbox.name}`;
-  menu.querySelector('[data-pull="tasks"]').disabled = mailbox.provider !== "outlook";
+  showPulls(menu, [mailbox]);
   for (const option of menu.querySelectorAll("button")) {
     option.addEventListener("click", () => {
       menu.hidePopover();
@@ -677,8 +677,21 @@ function mailboxPullMenu(mailbox) {
   trigger.removeAttribute("id");
   trigger.setAttribute("popovertarget", menu.id);
   trigger.setAttribute("aria-label", `Pull ${mailbox.name}`);
-  trigger.disabled = pulling.has(mailbox.name);
+  trigger.disabled = pulling.has(mailbox.name) || !["inbox", "tasks"].some((folder) => canPull(mailbox, folder));
   return [trigger, menu];
+}
+
+/** Whether a mailbox's scopes give a pull anything to read there: "inbox", "spam" or "tasks". */
+function canPull({ scopes = [] }, folder) {
+  if (folder === "tasks") return scopes.includes("Task");
+  return scopes.includes("Email") || (folder === "inbox" && scopes.includes("Calendar"));
+}
+
+/** Turns off the choices of a pull menu that none of these mailboxes has the scope for. */
+function showPulls(menu, accounts) {
+  for (const option of menu.querySelectorAll("button")) {
+    option.disabled = !option.dataset.pull.split(" ").some((folder) => accounts.some((each) => canPull(each, folder)));
+  }
 }
 
 // Microsoft To Do tasks have their own list too.
@@ -802,7 +815,7 @@ async function loadTasks(offset = 0) {
     tasksMore.hidden = tasksNext === null;
     renderTasks();
     tasksStatus.textContent = tasks.size ? shownText(tasks.size, tasksNext)
-      : "No tasks here. Use Pull tasks to fetch them from an Outlook or Hotmail mailbox.";
+      : "No tasks here. Use Pull tasks to fetch them from a mailbox with the Task scope.";
   } catch (error) {
     if (request !== tasksRequest) return;
     tasksStatus.textContent = `Could not load: ${error.message}`;
@@ -811,7 +824,7 @@ async function loadTasks(offset = 0) {
 
 async function loadTaskMailboxes() {
   try {
-    taskMailboxes = (await api("/api/control/mailboxes")).filter(({ provider }) => provider === "outlook");
+    taskMailboxes = (await api("/api/control/mailboxes")).filter(({ scopes }) => scopes?.includes("Task"));
   } catch (error) {
     tasksStatus.textContent = `Could not load mailboxes: ${error.message}`;
     return;
@@ -1609,7 +1622,10 @@ function toggleInput(field, checked, label, symbol) {
   return node;
 }
 
-/** The icon that opens a row's item, and by which the row is dragged onto the navigation. */
+/**
+ * A link that opens a row's item, and by which the row is dragged onto the navigation. It shows a
+ * symbol, or an email's subject.
+ */
 function openIcon(item, symbol, onOpen) {
   const link = element("a", symbol, "open");
   link.href = location.hash || "#";
@@ -1667,18 +1683,18 @@ function folderSelect(item) {
 function emailColumns() {
   return [
     {
-      key: "flag", label: "Flag", heading: "⚑", className: "narrow", value: (item) => (item.isFlagged ? "0" : "1"),
+      key: "flag", label: "Flag", heading: "⚑", className: "narrow flag-cell",
+      value: (item) => (item.isFlagged ? "0" : "1"),
       cell: (item) => toggleInput("flag", Boolean(item.isFlagged), "Flag", "⚑"),
     },
-    openColumn("✉", openInPopup),
-    subjectColumn((item) => element("span", item.subject || "(no subject)", item.isRead === false ? "unread" : "")),
-    fromColumn,
-    {
-      key: "read", label: "Read", className: "narrow", value: (item) => (item.isRead === false ? "0" : "1"),
-      cell: (item) => toggleInput("read", item.isRead !== false, "Read"),
-    },
-    receivedColumn,
     mailboxColumn,
+    subjectColumn((item) => {
+      const link = openIcon(item, item.subject || "(no subject)", () => openInPopup(item));
+      link.className = item.isRead === false ? "subject unread" : "subject";
+      return link;
+    }),
+    fromColumn,
+    receivedColumn,
     // The view of one category or folder hides its column.
     ...(categoryList.querySelectorAll(":checked").length === 1 ? [] : [{
       key: "category", label: "Category", value: triageLabel,
@@ -2431,6 +2447,7 @@ function eventForm(record, slot) {
   detailRequest++;
   shownId = null;
   const typed = typedTags(detail, record?.id);
+  detail.dataset.type = "calendar";
   usePopup(detail);
   detail.hidden = false;
   openId = record?.id ?? null;
@@ -2475,7 +2492,8 @@ function eventForm(record, slot) {
   const calendar = element("select");
   calendar.required = true;
   if (!record) {
-    mailbox.append(...mailboxes.map((item) => new Option(`${item.name} (${item.address})`, item.name)));
+    const withCalendar = mailboxes.filter(({ scopes }) => !scopes || scopes.includes("Calendar"));
+    mailbox.append(...withCalendar.map((item) => new Option(`${item.name} (${item.address})`, item.name)));
     const fillCalendars = () => {
       const name = mailbox.value;
       calendar.replaceChildren(new Option("Loading calendars…", ""));
@@ -2640,6 +2658,12 @@ function emailBody(record) {
       !page.querySelector('meta[name="rich-email"]')) return;
     prepared = page;
     done();
+    // Keys pressed in the frame stay there, so Escape is passed on for a popup to close by.
+    page.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      frame.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
     for (const link of page.querySelectorAll("a[href], area[href]")) {
       link.target = link.getAttribute("href").startsWith("#") ? "_self" : "_blank";
       link.rel = "noopener noreferrer";
@@ -2675,6 +2699,8 @@ function show(record, message = "") {
   const typed = typedTags(detail, record.id);
   shownId = record.id;
   openId = record.id;
+  // An email's popup fills the screen.
+  detail.dataset.type = record.type;
   detail.hidden = false;
   highlight(record.id);
   // Placed before it is filled, as moving an email's frame loads it again.
@@ -2695,6 +2721,7 @@ async function open(item, edit = false) {
   const request = ++detailRequest;
   shownId = null;
   openId = item.id;
+  detail.dataset.type = item.type;
   // The record is read after the grid's edits to it are saved.
   await saves.settled();
   if (request !== detailRequest) return;
@@ -2784,7 +2811,51 @@ function groupCell(name, group) {
   return cell;
 }
 
-function mailboxRow({ name, address, provider, group, lastFetchedAt, lastError, emails, events, spam, tasks }) {
+/** The tick boxes of what a mailbox is used for. General, who is signed in, is always on. */
+function scopeCell({ name, provider, scopes = [] }) {
+  const group = element("div", undefined, "scopes");
+  group.setAttribute("role", "group");
+  group.setAttribute("aria-label", `Scope of ${name}`);
+  group.append(...["General", "Email", "Calendar", "Task"].map((scope) => {
+    const box = element("input");
+    box.type = "checkbox";
+    box.value = scope;
+    box.checked = scope === "General" || scopes.includes(scope);
+    const offered = scope !== "Task" || provider === "outlook";
+    box.disabled = scope === "General" || !offered;
+    box.addEventListener("change", () => saveScopes(name, group, box));
+    const label = element("label", ` ${scope}`);
+    label.prepend(box);
+    if (!offered) label.title = "Tasks are only for Outlook and Hotmail mailboxes";
+    return label;
+  }));
+  const cell = element("td");
+  cell.dataset.label = "Scope";
+  cell.append(group);
+  return cell;
+}
+
+async function saveScopes(name, group, box) {
+  const scopes = [...group.querySelectorAll(":checked")].map((each) => each.value);
+  // One change at a time, as each saves the whole choice.
+  for (const each of group.querySelectorAll("input")) each.disabled = true;
+  let message = "";
+  try {
+    await api("/api/control/scopes", { account: name, scopes });
+    for (const errors of [pullErrors, spamErrors, taskErrors]) errors.delete(name);
+    if (box.checked) message = `If ${name} has not allowed ${box.value} before, choose Sign in.`;
+  } catch (error) {
+    message = `Could not set the scope of ${name}: ${error.message}`;
+  }
+  await loadStatuses();
+  controlStatus.textContent = message;
+  mailboxRows.querySelector(`[aria-label="Scope of ${name}"] [value="${box.value}"]`)?.focus();
+  loadTaskMailboxes();
+  loadMailboxes();
+}
+
+function mailboxRow(mailbox) {
+  const { name, address, provider, group, scopes = [], lastFetchedAt, lastError, emails, events, spam, tasks } = mailbox;
   const account = element("td");
   account.append(element("strong", address || name),
     element("span", [address ? name : "", provider].filter(Boolean).join(" · "), "about"));
@@ -2793,10 +2864,15 @@ function mailboxRow({ name, address, provider, group, lastFetchedAt, lastError, 
   fetched.dataset.label = "Last fetched";
 
   const running = pulling.get(name);
-  const failure = pullErrors.get(name) ?? lastError;
+  const counts = [
+    ...(scopes.includes("Email") ? [`${emails ?? 0} emails`] : []),
+    ...(scopes.includes("Calendar") ? [`${events ?? 0} events`] : []),
+  ].join(", ");
+  const failure = counts ? pullErrors.get(name) ?? lastError : undefined;
   const state = running === "inbox" ? "Pulling…"
+    : !counts ? "Email and calendar off"
     : failure ? failure
-    : lastFetchedAt ? `OK · ${emails ?? 0} emails, ${events ?? 0} events` : "Not pulled yet";
+    : lastFetchedAt ? `OK · ${counts}` : "Not pulled yet";
   const result = element("td", state, failure && running !== "inbox" ? "failed" : undefined);
   result.dataset.label = "Status";
   const spamFailure = spamErrors.get(name) ?? spam?.lastError;
@@ -2818,7 +2894,7 @@ function mailboxRow({ name, address, provider, group, lastFetchedAt, lastError, 
 
   const action = element("td");
   const buttons = element("div", undefined, "row");
-  buttons.append(...mailboxPullMenu({ name, provider }), ...mailboxAgentMenu(name));
+  buttons.append(...mailboxPullMenu(mailbox), ...mailboxAgentMenu(name));
   const connect = button("Sign in", () => signIn({ account: name }));
   connect.title = "Sign in to this mailbox, or renew its sign-in";
   connect.setAttribute("aria-label", `Sign in to ${name}`);
@@ -2826,14 +2902,14 @@ function mailboxRow({ name, address, provider, group, lastFetchedAt, lastError, 
   action.append(buttons);
 
   const line = element("tr");
-  line.append(account, groupCell(name, group), fetched, result, action);
+  line.append(account, groupCell(name, group), scopeCell(mailbox), fetched, result, action);
   return line;
 }
 
 function renderMailboxes() {
   mailboxRows.replaceChildren(...statuses.map(mailboxRow));
   pullButton.disabled = pulling.size > 0 || statuses.length === 0;
-  pullMenu.querySelector('[data-pull="tasks"]').disabled = !statuses.some(({ provider }) => provider === "outlook");
+  showPulls(pullMenu, statuses);
 }
 
 async function loadStatuses() {
@@ -2902,8 +2978,10 @@ async function finishSignIn() {
     // A new mailbox is named by the service.
     const account = target.account ?? result.account;
     signInStatus.textContent = `${account} is signed in as ${result.address}.`;
-    // Shows that the new sign-in works, and clears the old error.
+    // Shows that the new sign-in works, and clears the old errors.
+    await loadStatuses();
     await pull(account);
+    await pull(account, "tasks");
   } catch (error) {
     signInStatus.textContent = `Could not sign in to ${label}: ${error.message}`;
   }
@@ -2911,7 +2989,8 @@ async function finishSignIn() {
 
 /** Pulls one mailbox: its Inbox and calendars, or with "spam" only its spam folder, or with "tasks" its tasks. */
 async function pull(name, folder = "inbox") {
-  if (pulling.has(name)) return;
+  const mailbox = statuses.find((each) => each.name === name);
+  if (pulling.has(name) || (mailbox && !canPull(mailbox, folder))) return;
   // Every task is pulled, whatever its date.
   const days = folder === "tasks" ? null : chosenDays(pullRange, false);
   if (!days && folder !== "tasks") {
@@ -2947,10 +3026,8 @@ async function pullChosen(choice, accounts) {
     return;
   }
   // One request per mailbox and folder, so each shows its own progress and stays within the request time limit.
-  for (const { name, provider } of accounts) {
-    for (const folder of folders) {
-      if (folder !== "tasks" || provider === "outlook") await pull(name, folder);
-    }
+  for (const { name } of accounts) {
+    for (const folder of folders) await pull(name, folder);
   }
 }
 
@@ -4183,10 +4260,17 @@ addMailbox.addEventListener("click", () => {
   addForm.hidden = !addForm.hidden;
   addMailbox.setAttribute("aria-expanded", String(!addForm.hidden));
 });
+addForm.elements.provider.addEventListener("change", showOfferedScopes);
 addForm.addEventListener("submit", (event) => {
   event.preventDefault();
-  signIn({ provider: addForm.elements.provider.value, name: addForm.elements.name.value });
+  const scopes = [...addForm.querySelectorAll('[name="scopes"]:checked:enabled')].map((box) => box.value);
+  signIn({ provider: addForm.elements.provider.value, name: addForm.elements.name.value, scopes });
 });
+showOfferedScopes();
+
+function showOfferedScopes() {
+  addForm.querySelector('[value="Task"]').disabled = addForm.elements.provider.value !== "outlook";
+}
 pullRange.addEventListener("input", () => showDates(pullRange));
 pullRange.addEventListener("submit", (event) => event.preventDefault());
 for (const option of pullMenu.querySelectorAll("button")) {

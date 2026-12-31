@@ -161,8 +161,8 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
   }
   if (!allowed(request, options)) return json(response, 403, { error: "You are not allowed to see this data." });
   const posts = ["/api/actions", "/api/decisions", "/api/control/pull", "/api/control/triage",
-    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/control/group", "/api/chat",
-    "/api/tags", "/api/spam-labels"];
+    "/api/control/connect", "/api/control/connect/finish", "/api/control/colors", "/api/control/group",
+    "/api/control/scopes", "/api/chat", "/api/tags", "/api/spam-labels"];
   if (request.method === "POST" && posts.includes(url.pathname)) {
     if (!sameOrigin(request)) return json(response, 403, { error: "The request did not come from this site." });
     const body = await readBody(request, url.pathname === "/api/control/triage" ? MAX_AGENT_REQUEST : MAX_REQUEST);
@@ -174,7 +174,9 @@ async function handle(request: IncomingMessage, response: ServerResponse, option
     if (url.pathname === "/api/tags") return forward(response, options, "tags", body);
     if (url.pathname === "/api/spam-labels") return forward(response, options, "spam-labels", body);
     if (url.pathname === "/api/control/colors") return forward(response, options, "colors", body);
-    if (url.pathname === "/api/control/group") return forward(response, options, "mailboxes", body);
+    if (url.pathname === "/api/control/group" || url.pathname === "/api/control/scopes") {
+      return forward(response, options, "mailboxes", body);
+    }
     if (url.pathname.startsWith("/api/control/connect")) {
       return forward(response, options, url.pathname.slice("/api/control/".length), body);
     }
