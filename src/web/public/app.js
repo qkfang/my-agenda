@@ -608,6 +608,7 @@ async function processWithAgent(agent, ids) {
   let summary;
   try {
     summary = triageSummary(await AGENTS[agent]({ ids }));
+    for (const id of ids) untick(listPane, selected, id);
   } catch (error) {
     summary = `Agent: ${error.message}`;
   }
@@ -1410,6 +1411,12 @@ async function eachTarget(targets, say, change) {
   return failures.length;
 }
 
+/** Unticks a changed row, so that the next change takes only what is ticked for it. Failed ones stay ticked. */
+function untick(pane, ticked, id) {
+  ticked.delete(id);
+  for (const box of pane.querySelectorAll(`[data-row="${CSS.escape(id)}"] input.pick`)) box.checked = false;
+}
+
 /** Sends each target's changes in turn. `change` is one, or gives those of a target. */
 async function bulkAct(targets, change) {
   if (bulkBusy || targets.length === 0) return;
@@ -1426,6 +1433,7 @@ async function bulkAct(targets, change) {
         else if (result.deleted) removeRow(id);
         else waiting = true;
       }
+      untick(listPane, selected, id);
       return waiting;
     });
     refreshSide();
@@ -1448,16 +1456,19 @@ const TAGGED = {
   items: {
     grid: () => itemsGrid, status: () => bulkStatus, type: (item) => item.type, data: () => items,
     update: (item) => updateItem(item), busy: () => bulkBusy,
+    untick: (id) => untick(listPane, selected, id),
     hold: (busy) => { bulkBusy = busy; renderBulk(); },
   },
   tasks: {
     grid: () => taskGrid, status: () => taskBulkStatus, type: () => "task", data: () => tasks,
     update: (item) => { tasks.set(item.id, item); renderTasks(); }, busy: () => taskBusy,
+    untick: (id) => untick(tasksPane, taskSelected, id),
     hold: (busy) => { taskBusy = busy; renderTaskControls(); },
   },
   spam: {
     grid: () => spamGrid, status: () => spamBulkStatus, type: () => "spam", data: () => spamItems,
     update: (item) => { spamItems.set(item.id, item); renderSpam(); }, busy: () => spamBusy,
+    untick: (id) => untick(spamPane, spamSelected, id),
     hold: (busy) => { spamBusy = busy; renderSpamControls(); },
   },
 };
@@ -1484,6 +1495,7 @@ async function bulkTags(kind, targets, change) {
       const { tags } = await api("/api/tags", { type: list.type(target), id: target.id, ...change });
       const item = list.data().get(target.id);
       if (item) list.update({ ...item, tags });
+      list.untick(target.id);
     });
     refreshSide();
   }
@@ -4140,9 +4152,9 @@ async function bulkTasks(targets, change) {
       let waiting = false;
       for (const each of change(item)) {
         const result = await api("/api/actions", { type: "task", id: item.id, ...each });
-        if (result.deleted) taskSelected.delete(item.id);
-        else if (!result.item) waiting = true;
+        if (!result.item && !result.deleted) waiting = true;
       }
+      untick(tasksPane, taskSelected, item.id);
       return waiting;
     });
     await loadTasks();

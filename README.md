@@ -686,8 +686,9 @@ many are selected, in both list and grid:
 - Spam: tags, delete, **Not spam** and **Report phishing**.
 
 It waits for rows still being saved, does not run while a row is red, and says how many
-changed. Changing a filter or tab clears the selection. With nothing ticked, it acts on the
-highlighted row, the one you clicked to open.
+changed. Rows are unticked once changed, by the bar or by a drop, so the next change takes only
+those you tick for it; any that failed stay ticked. Changing a filter or tab clears the
+selection. With nothing ticked, it acts on the highlighted row, the one you clicked to open.
 
 The folder choices start with **Drawer**, the folder or label for emails you have reviewed and
 want to keep; in an opened email it has the focus, so Enter moves there. A mailbox needs
